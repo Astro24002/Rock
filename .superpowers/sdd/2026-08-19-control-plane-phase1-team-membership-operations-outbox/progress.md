@@ -43,7 +43,10 @@
   - Implementer commit: `9087e09`
   - Review: Approved with no Critical/Important/Minor findings.
   - Verification: persistence race/focused tests, `go test ./internal/controlplane/...`, `go vet ./...`, `git diff --check`, migration isolation scan
-- Task 3: pending
+- Task 3: complete
+  - Implementer commit: `2cd6085`
+  - Review: Approved with no Critical/Important/Minor findings.
+  - Verification: focused authorization/team/scope/persistence tests, `go test ./internal/controlplane/...`, `go vet ./...`, `git diff --check`, isolation scans
 - Task 4: pending
 - Task 5: pending
 - Task 6: pending
