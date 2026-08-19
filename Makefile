@@ -7,8 +7,8 @@ GO := go
 
 help:
 	@printf '%s\n' 'Rock Control Plane commands:'
-	@printf '%s\n' '  make controlplane-test   Run Phase 0 tests'
-	@printf '%s\n' '  make controlplane-race   Run Phase 0 race tests'
+	@printf '%s\n' '  make controlplane-test   Run control-plane tests'
+	@printf '%s\n' '  make controlplane-race   Run control-plane race tests'
 	@printf '%s\n' '  make controlplane-build  Build both control-plane binaries'
 	@printf '%s\n' '  make controlplane-migrate Apply the dedicated control-plane migration'
 	@printf '%s\n' '  make controlplane-run     Run the standalone control-plane API'

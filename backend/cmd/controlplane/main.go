@@ -15,6 +15,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"rock/internal/controlplane/authn"
+	"rock/internal/controlplane/authorization"
+	"rock/internal/controlplane/command"
 	"rock/internal/controlplane/config"
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/identity"
@@ -62,13 +64,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("configure identity authentication: %w", err)
 	}
-	router := httpapi.NewRouter(httpapi.Dependencies{
-		Authenticator: authenticator,
-		Identity:      identity.NewService(repository),
-		Teams:         team.NewService(repository, clock),
-		Scope:         scope.NewResolver(repository, clock),
-		Readiness:     repository,
-	})
+	router := buildRouter(repository, authenticator, clock)
 	srv := &http.Server{
 		Addr: cfg.HTTPAddress, Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
@@ -95,6 +91,19 @@ func run() error {
 		return fmt.Errorf("shut down control-plane API: %w", err)
 	}
 	return nil
+}
+
+func buildRouter(repository *persistence.Repository, authenticator authn.Authenticator, clock interface{ Now() time.Time }) *gin.Engine {
+	authorizer := authorization.NewService(repository, repository, clock)
+	commands := command.NewService(repository, authorizer, clock)
+	return httpapi.NewRouter(httpapi.Dependencies{
+		Authenticator: authenticator,
+		Identity:      identity.NewService(repository),
+		Teams:         team.NewService(repository, clock),
+		Scope:         scope.NewResolver(repository, clock),
+		Readiness:     repository,
+		Commands:      commands,
+	})
 }
 
 func openDatabase(cfg config.Database) (*gorm.DB, error) {

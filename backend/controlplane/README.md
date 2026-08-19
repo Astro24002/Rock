@@ -1,6 +1,6 @@
 # Rock 独立控制面
 
-本目录对应 Rock 新控制面的阶段 0 实现：UUID 用户身份、团队租户、团队成员关系、独立平台角色、显式团队请求范围和只读身份查询 API。
+本目录对应 Rock 独立控制面的阶段 1 实现：UUID 用户身份、团队租户、团队成员关系、独立平台角色、显式团队请求范围、只读身份查询 API，以及团队和成员关系命令。
 
 控制面是独立进程和独立数据库。它不启动、调用或读取旧 `cmd/server` 服务，也不要求旧应用、流水线、环境、集群或制品表存在。
 
@@ -64,6 +64,8 @@ make controlplane-migrate
 - `teams`
 - `team_memberships`
 - `platform_role_bindings`
+- `operations`（迁移 `000002_operation_outbox`）
+- `outbox_messages`（迁移 `000002_operation_outbox`）
 
 迁移目录为 `backend/controlplane/migrations`，不会执行 `backend/migrations` 中的旧迁移。专用数据库中的迁移版本表也与旧服务隔离。
 
@@ -144,3 +146,54 @@ curl -H "Authorization: Bearer $CONTROL_PLANE_TOKEN" \
 ```
 
 JWT 中即使包含团队或角色字段也不会授予权限。团队访问始终由控制面数据库中的当前有效 Membership 决定，平台角色不会隐式产生团队成员关系。
+
+## 团队和成员关系命令
+
+所有写命令要求恰好一个非空的 `Idempotency-Key`。同一 actor 使用相同 key 重试等价请求时，服务返回原始 Operation；同一 key 用于不同命令或不同 payload 时返回 `409 OPERATION_IDEMPOTENCY_CONFLICT`。缺失、重复、空白或包含首尾空白的 key 返回 `400 IDEMPOTENCY_KEY_REQUIRED`。
+
+每个成功命令只返回 Operation UUID：
+
+```json
+{
+  "data": {
+    "operation_id": "33333333-3333-4333-8333-333333333333"
+  },
+  "request_id": "..."
+}
+```
+
+成功的 Team 或 Membership 变更、`operations` 记录和对应的 `outbox_messages` 记录在一个本地数据库事务中持久化。此阶段 Outbox 仅作为本地持久交接记录，不会被分发或发送。
+
+创建 Team 仅限 active `platform_admin`，使用平台 scope，不需要也不会创建 Team Membership：
+
+```bash
+curl -X POST http://127.0.0.1:8090/v1/teams \
+  -H "Authorization: Bearer $CONTROL_PLANE_TOKEN" \
+  -H "Idempotency-Key: create-platform-team-001" \
+  -H 'Content-Type: application/json' \
+  -d '{"slug":"platform-team","name":"Platform Team"}'
+```
+
+授予或撤销 Membership 可由 active `platform_admin`（平台 scope）执行，也可由目标 Team 的 active `admin` Membership 执行。Team admin 必须提供与路径 UUID 相同的 `X-Active-Team-Id`；平台 admin 不会因该 header 获得或模拟 Membership。
+
+```bash
+export ACTIVE_TEAM_ID='22222222-2222-4222-8222-222222222222'
+
+curl -X POST "http://127.0.0.1:8090/v1/teams/$ACTIVE_TEAM_ID/memberships" \
+  -H "Authorization: Bearer $CONTROL_PLANE_TOKEN" \
+  -H "Idempotency-Key: grant-developer-001" \
+  -H "X-Active-Team-Id: $ACTIVE_TEAM_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"11111111-1111-4111-8111-111111111111","role":"developer"}'
+
+export MEMBERSHIP_ID='33333333-3333-4333-8333-333333333333'
+
+curl -X POST "http://127.0.0.1:8090/v1/teams/$ACTIVE_TEAM_ID/memberships/$MEMBERSHIP_ID/revoke" \
+  -H "Authorization: Bearer $CONTROL_PLANE_TOKEN" \
+  -H "Idempotency-Key: revoke-membership-001" \
+  -H "X-Active-Team-Id: $ACTIVE_TEAM_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"expected_version":1}'
+```
+
+命令校验错误返回 `400 INVALID_COMMAND`。授权失败返回 `403 PLATFORM_ROLE_REQUIRED` 或 `403 TEAM_ADMIN_REQUIRED`；不存在或不可用的对象分别返回 `404 USER_NOT_FOUND`、`403 USER_INACTIVE`、`404 TEAM_NOT_FOUND`；并发和状态冲突返回 `409 TEAM_SLUG_ALREADY_EXISTS`、`MEMBERSHIP_ALREADY_ACTIVE`、`MEMBERSHIP_NOT_ACTIVE` 或 `CONCURRENT_MODIFICATION`。所有错误使用控制面 envelope 并包含 `request_id`，不返回数据库或 token 细节。
