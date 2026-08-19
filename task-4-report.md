@@ -101,3 +101,24 @@ Fix-round-2 verification commands:
 - `cd backend && go vet ./...`
 - `git diff --check`
 - Legacy import and table-name isolation searches.
+
+## Fix Round 3
+
+Corrected Grant Membership preparation for invalid Teams without extending Task 4 scope.
+
+- Grant now resolves Team and User independently inside the command transaction before selecting an expected failure. A missing or inactive Team still produces `TEAM_NOT_FOUND`, preserving its deterministic precedence over User errors.
+- An existing resolved User is persisted as `TargetUserID` even when the Team is missing or inactive. `TeamID` remains null in those invalid-Team cases because only an active Team is a valid resolved membership target. No membership mutation or Outbox message is written.
+
+Fix-round-3 RED evidence:
+
+```text
+cd backend && go test -count=1 ./internal/controlplane/command -run 'TestRepositoryBackedGrantTo(Unknown|Inactive)Team' -v
+```
+
+Observed before the fix: the missing-Team Operation had a nil `TargetUserID`; the inactive-Team Operation retained `TeamID` instead of recording only the resolved User reference.
+
+Fix-round-3 verification commands:
+
+- `cd backend && go test -count=1 -race ./internal/controlplane/command ./internal/controlplane/persistence ./internal/controlplane/operation`
+- `cd backend && go vet ./internal/controlplane/command ./internal/controlplane/persistence ./internal/controlplane/operation`
+- `git diff --check`

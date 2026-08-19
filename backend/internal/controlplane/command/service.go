@@ -113,28 +113,35 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 	}
 	op := newOperation(actor, operation.TypeMembershipGrant, idempotencyKey, payload, hash, nil, nil, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
-		value, err := tx.FindTeam(ctx, command.TeamID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return expected(CodeTeamNotFound, ErrTeamNotFound)
+		value, teamErr := tx.FindTeam(ctx, command.TeamID)
+		var resolvedTeamID *uuid.UUID
+		teamInvalid := errors.Is(teamErr, gorm.ErrRecordNotFound)
+		if teamErr != nil && !teamInvalid {
+			return teamErr
 		}
-		if err != nil {
-			return err
+		if !teamInvalid && value.Status == team.TeamStatusActive {
+			resolvedTeamID = &value.ID
+		} else {
+			teamInvalid = true
 		}
-		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, nil, now); err != nil {
-			return err
-		}
-		if value.Status != team.TeamStatusActive {
-			return expected(CodeTeamNotFound, ErrTeamNotFound)
-		}
+
 		user, err := tx.FindUser(ctx, command.UserID)
-		if errors.Is(err, identity.ErrUserNotFound) {
+		userMissing := errors.Is(err, identity.ErrUserNotFound)
+		if err != nil && !userMissing {
+			return err
+		}
+		var resolvedUserID *uuid.UUID
+		if !userMissing {
+			resolvedUserID = &user.ID
+		}
+		if err := tx.UpdateOperationTargets(ctx, op.ID, resolvedTeamID, resolvedUserID, now); err != nil {
+			return err
+		}
+		if teamInvalid {
+			return expected(CodeTeamNotFound, ErrTeamNotFound)
+		}
+		if userMissing {
 			return expected(CodeUserNotFound, identity.ErrUserNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, &user.ID, now); err != nil {
-			return err
 		}
 		if !user.IsActive() {
 			return expected(CodeUserInactive, ErrUserInactive)
