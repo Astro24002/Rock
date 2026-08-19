@@ -194,6 +194,7 @@ Add these error codes to the Phase 0 envelope contract:
 | 404 | `USER_NOT_FOUND` | Target User is not registered |
 | 403 | `USER_INACTIVE` | Target User is not active |
 | 404 | `TEAM_NOT_FOUND` | Target Team is not available |
+| 409 | `TEAM_SLUG_ALREADY_EXISTS` | Team slug is already in use |
 | 409 | `MEMBERSHIP_ALREADY_ACTIVE` | An active User/Team Membership already exists |
 | 409 | `MEMBERSHIP_NOT_ACTIVE` | The target Membership cannot be revoked |
 | 409 | `OPERATION_IDEMPOTENCY_CONFLICT` | Key reused with a different command |

@@ -47,6 +47,23 @@ func TestCreateTeamCommandRequiresOneCleanIdempotencyKey(t *testing.T) {
 	require.Empty(t, service.createCalls)
 }
 
+func TestCreateTeamCommandLimitsIdempotencyKeyTo255Bytes(t *testing.T) {
+	service := &fakeCommandService{operationID: uuid.New()}
+	router := newCommandTestRouter(t, commandFixture{commands: service})
+	body := `{"slug":"platform-team","name":"Platform Team"}`
+
+	acceptedKey := strings.Repeat("a", 255)
+	accepted := performJSONRequest(router, http.MethodPost, "/v1/teams", body, "Bearer valid-token", map[string][]string{"Idempotency-Key": {acceptedKey}})
+	require.Equal(t, http.StatusOK, accepted.Code)
+	require.Len(t, service.createCalls, 1)
+	require.Equal(t, acceptedKey, service.createCalls[0].key)
+
+	rejected := performJSONRequest(router, http.MethodPost, "/v1/teams", body, "Bearer valid-token", map[string][]string{"Idempotency-Key": {strings.Repeat("a", 256)}})
+	require.Equal(t, http.StatusBadRequest, rejected.Code)
+	requireJSONError(t, rejected, "IDEMPOTENCY_KEY_REQUIRED")
+	require.Len(t, service.createCalls, 1)
+}
+
 func TestCreateTeamCommandUsesPlatformScopeAndReturnsOnlyOperationID(t *testing.T) {
 	operationID := uuid.New()
 	service := &fakeCommandService{operationID: operationID}
@@ -63,6 +80,7 @@ func TestCreateTeamCommandUsesPlatformScopeAndReturnsOnlyOperationID(t *testing.
 	require.Len(t, data, 1)
 	require.Len(t, service.createCalls, 1)
 	require.Equal(t, "create-team-1", service.createCalls[0].key)
+	require.Equal(t, command.CreateTeam{Slug: "platform-team", Name: "Platform Team"}, service.createCalls[0].create)
 	require.Equal(t, scope.ScopePlatform, service.createCalls[0].actor.Scope.ScopeType)
 	require.Nil(t, service.createCalls[0].actor.Scope.ActiveTeamID)
 	require.Nil(t, service.createCalls[0].actor.Scope.MembershipID)
@@ -93,7 +111,8 @@ func TestTeamAdminCommandRequiresMatchingExplicitScope(t *testing.T) {
 	service := &fakeCommandService{operationID: uuid.New()}
 	router := newCommandTestRouter(t, commandFixture{commands: service, membershipRole: team.RoleAdmin, requireTeamScope: true})
 	path := "/v1/teams/" + httpTeamID.String() + "/memberships"
-	body := `{"user_id":"` + uuid.NewString() + `","role":"developer"}`
+	targetUserID := uuid.New()
+	body := `{"user_id":"` + targetUserID.String() + `","role":"developer"}`
 
 	missing := performJSONRequest(router, http.MethodPost, path, body, "Bearer valid-token", map[string][]string{"Idempotency-Key": {"grant-missing-scope"}})
 	require.Equal(t, http.StatusForbidden, missing.Code)
@@ -114,6 +133,9 @@ func TestTeamAdminCommandRequiresMatchingExplicitScope(t *testing.T) {
 	require.Equal(t, scope.ScopeTeam, service.grantCalls[1].actor.Scope.ScopeType)
 	require.Equal(t, httpTeamID, *service.grantCalls[1].actor.Scope.ActiveTeamID)
 	require.Equal(t, team.RoleAdmin, *service.grantCalls[1].actor.Scope.MembershipRole)
+	require.Equal(t, httpTeamID, service.grantCalls[1].grant.TeamID)
+	require.Equal(t, targetUserID, service.grantCalls[1].grant.UserID)
+	require.Equal(t, team.RoleDeveloper, service.grantCalls[1].grant.Role)
 }
 
 func TestPlatformAdminCommandUsesPlatformScopeWithoutMembership(t *testing.T) {
@@ -130,6 +152,42 @@ func TestPlatformAdminCommandUsesPlatformScopeWithoutMembership(t *testing.T) {
 	require.Nil(t, service.grantCalls[0].actor.Scope.ActiveTeamID)
 	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipID)
 	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipRole)
+}
+
+func TestRevokeMembershipCommandForwardsPathUUIDsAndReturnsOperationID(t *testing.T) {
+	operationID := uuid.New()
+	service := &fakeCommandService{operationID: operationID}
+	router := newCommandTestRouter(t, commandFixture{commands: service, membershipRole: team.RoleAdmin})
+	path := "/v1/teams/" + httpTeamID.String() + "/memberships/" + httpMemberID.String() + "/revoke"
+
+	response := performJSONRequest(router, http.MethodPost, path, `{"expected_version":7}`, "Bearer valid-token", map[string][]string{
+		"Idempotency-Key": {"revoke-success"}, "X-Active-Team-Id": {httpTeamID.String()}, "X-Request-ID": {"revoke-success-request"},
+	})
+	require.Equal(t, http.StatusOK, response.Code)
+	body := decodeBody(t, response)
+	require.Equal(t, "revoke-success-request", body["request_id"])
+	data := body["data"].(map[string]any)
+	require.Equal(t, operationID.String(), data["operation_id"])
+	require.Len(t, data, 1)
+	require.Len(t, service.revokeCalls, 1)
+	require.Equal(t, "revoke-success", service.revokeCalls[0].key)
+	require.Equal(t, command.RevokeMembership{TeamID: httpTeamID, MembershipID: httpMemberID, ExpectedVersion: 7}, service.revokeCalls[0].revoke)
+}
+
+func TestCommandRejectsUnauthenticatedAndInvalidPathUUIDRequests(t *testing.T) {
+	service := &fakeCommandService{operationID: uuid.New()}
+	router := newCommandTestRouter(t, commandFixture{commands: service, membershipRole: team.RoleAdmin})
+
+	unauthenticated := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform Team"}`, "", map[string][]string{"Idempotency-Key": {"no-auth"}})
+	require.Equal(t, http.StatusUnauthorized, unauthenticated.Code)
+	requireJSONError(t, unauthenticated, "AUTHENTICATION_REQUIRED")
+
+	invalidMembershipID := performJSONRequest(router, http.MethodPost, "/v1/teams/"+httpTeamID.String()+"/memberships/not-a-uuid/revoke", `{"expected_version":1}`, "Bearer valid-token", map[string][]string{
+		"Idempotency-Key": {"invalid-membership-id"}, "X-Active-Team-Id": {httpTeamID.String()},
+	})
+	require.Equal(t, http.StatusBadRequest, invalidMembershipID.Code)
+	requireJSONError(t, invalidMembershipID, "INVALID_COMMAND")
+	require.Empty(t, service.revokeCalls)
 }
 
 func TestCommandMapsStableErrors(t *testing.T) {
@@ -228,8 +286,11 @@ func newCommandTestRouter(t *testing.T, input commandFixture) http.Handler {
 }
 
 type commandCall struct {
-	actor command.Actor
-	key   string
+	actor  command.Actor
+	key    string
+	create command.CreateTeam
+	grant  command.GrantMembership
+	revoke command.RevokeMembership
 }
 
 type fakeCommandService struct {
@@ -243,21 +304,21 @@ type fakeCommandService struct {
 	revokeCalls      []commandCall
 }
 
-func (s *fakeCommandService) CreateTeam(_ context.Context, actor command.Actor, key string, _ command.CreateTeam) (operation.Operation, error) {
-	s.createCalls = append(s.createCalls, commandCall{actor: actor, key: key})
+func (s *fakeCommandService) CreateTeam(_ context.Context, actor command.Actor, key string, input command.CreateTeam) (operation.Operation, error) {
+	s.createCalls = append(s.createCalls, commandCall{actor: actor, key: key, create: input})
 	return operation.Operation{ID: s.operationID}, s.createErr
 }
 
-func (s *fakeCommandService) GrantMembership(_ context.Context, actor command.Actor, key string, _ command.GrantMembership) (operation.Operation, error) {
-	s.grantCalls = append(s.grantCalls, commandCall{actor: actor, key: key})
+func (s *fakeCommandService) GrantMembership(_ context.Context, actor command.Actor, key string, input command.GrantMembership) (operation.Operation, error) {
+	s.grantCalls = append(s.grantCalls, commandCall{actor: actor, key: key, grant: input})
 	if s.requireTeamScope && actor.Scope.ScopeType != scope.ScopeTeam {
 		return operation.Operation{}, authorization.ErrTeamAdminRequired
 	}
 	return operation.Operation{ID: s.operationID}, s.grantErr
 }
 
-func (s *fakeCommandService) RevokeMembership(_ context.Context, actor command.Actor, key string, _ command.RevokeMembership) (operation.Operation, error) {
-	s.revokeCalls = append(s.revokeCalls, commandCall{actor: actor, key: key})
+func (s *fakeCommandService) RevokeMembership(_ context.Context, actor command.Actor, key string, input command.RevokeMembership) (operation.Operation, error) {
+	s.revokeCalls = append(s.revokeCalls, commandCall{actor: actor, key: key, revoke: input})
 	return operation.Operation{ID: s.operationID}, s.revokeErr
 }
 

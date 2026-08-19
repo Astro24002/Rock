@@ -23,6 +23,8 @@ const (
 	contextSession        = "controlplane.session"
 	contextScope          = "controlplane.scope"
 	contextIdempotencyKey = "controlplane.idempotency_key"
+
+	maxIdempotencyKeyBytes = 255
 )
 
 type session struct {
@@ -146,7 +148,7 @@ func teamScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
 func idempotencyKeyMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		values := c.Request.Header.Values(headerIdempotencyKey)
-		if len(values) != 1 || values[0] == "" || strings.TrimSpace(values[0]) != values[0] {
+		if len(values) != 1 || values[0] == "" || len(values[0]) > maxIdempotencyKeyBytes || strings.TrimSpace(values[0]) != values[0] {
 			writeError(c, http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED", "idempotency key is required")
 			c.Abort()
 			return
