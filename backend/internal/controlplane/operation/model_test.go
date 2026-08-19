@@ -46,3 +46,20 @@ func TestOperationValidatesRequiredFieldsAndFailedErrorCode(t *testing.T) {
 		t.Fatal("failed operation without error code accepted")
 	}
 }
+
+func TestMembershipOperationAllowsMissingTargetOnlyBeforeSuccess(t *testing.T) {
+	teamID := uuid.New()
+	base := operation.Operation{
+		ID: uuid.New(), Type: operation.TypeMembershipGrant, ActorUserID: uuid.New(), ScopeType: scope.ScopePlatform,
+		TeamID: &teamID, RequestID: "req", IdempotencyKey: "key", CommandHash: [32]byte{1}, CommandPayload: []byte(`{}`),
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	base.Status = operation.StatusPending
+	if err := base.Validate(); err != nil {
+		t.Fatalf("pending operation without target rejected: %v", err)
+	}
+	base.Status = operation.StatusSucceeded
+	if err := base.Validate(); err == nil {
+		t.Fatal("succeeded operation without target accepted")
+	}
+}

@@ -48,7 +48,10 @@ func ExpectedFailure(code string, err error) error {
 	return &ExpectedFailureError{Code: code, Err: err}
 }
 
-var ErrMembershipVersionConflict = errors.New("membership version conflict")
+var (
+	ErrMembershipVersionConflict = errors.New("membership version conflict")
+	ErrTeamSlugAlreadyExists     = errors.New("team slug already exists")
+)
 
 // OperationStore and TeamStore are narrow application-owned interfaces for command services.
 type OperationStore interface {
@@ -65,7 +68,18 @@ type TeamStore interface {
 	FindUser(context.Context, uuid.UUID) (identity.User, error)
 	FindTeam(context.Context, uuid.UUID) (team.Team, error)
 	FindActiveMembership(context.Context, uuid.UUID, uuid.UUID) (team.Membership, error)
+	FindActiveOrAnyMembership(context.Context, uuid.UUID) (team.Membership, error)
 	FindEffectivePlatformAdmin(context.Context, uuid.UUID, time.Time) (team.PlatformRoleBinding, error)
+}
+
+// CommandStore is the transaction-scoped persistence contract for command services.
+type CommandStore interface {
+	OperationStore
+	TeamStore
+}
+
+type CommandTransactionRunner interface {
+	RunCommand(context.Context, operation.Operation, func(CommandStore) error) (operation.Operation, error)
 }
 
 func (r *Repository) RunOperation(ctx context.Context, op operation.Operation, fn func(*Repository) error) (operation.Operation, error) {
@@ -81,6 +95,40 @@ func (r *Repository) RunOperation(ctx context.Context, op operation.Operation, f
 		if err := fn(tr); err != nil {
 			if errors.As(err, &expected) {
 				if rollbackErr := tx.RollbackTo("operation_business").Error; rollbackErr != nil {
+					return rollbackErr
+				}
+				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, time.Now().UTC())
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return operation.Operation{}, err
+	}
+	got, findErr := r.findOperation(ctx, op.ID)
+	if findErr != nil {
+		return operation.Operation{}, findErr
+	}
+	if expected != nil {
+		return got, expected
+	}
+	return got, nil
+}
+
+func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, fn func(CommandStore) error) (operation.Operation, error) {
+	var expected *ExpectedFailureError
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tr := NewRepository(tx)
+		if err := tr.CreateOperation(ctx, op); err != nil {
+			return err
+		}
+		if err := tx.SavePoint("command_business").Error; err != nil {
+			return err
+		}
+		if err := fn(tr); err != nil {
+			if errors.As(err, &expected) {
+				if rollbackErr := tx.RollbackTo("command_business").Error; rollbackErr != nil {
 					return rollbackErr
 				}
 				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, time.Now().UTC())
@@ -253,7 +301,11 @@ func (r *Repository) CreateOutbox(ctx context.Context, value outbox.Message) err
 
 func (r *Repository) CreateTeam(ctx context.Context, value team.Team) error {
 	row := rowFromTeam(value)
-	return r.db.WithContext(ctx).Create(&row).Error
+	err := r.db.WithContext(ctx).Create(&row).Error
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") && strings.Contains(strings.ToLower(err.Error()), "slug") {
+		return ErrTeamSlugAlreadyExists
+	}
+	return err
 }
 
 func (r *Repository) CreateMembership(ctx context.Context, value team.Membership) error {
