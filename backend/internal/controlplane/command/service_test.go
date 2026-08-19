@@ -220,8 +220,11 @@ func newMemoryStore() *memoryStore {
 
 func (s *memoryStore) RunCommand(ctx context.Context, op operation.Operation, fn func(persistence.CommandStore) error) (operation.Operation, error) {
 	key := operationKey(op.ActorUserID, op.IdempotencyKey)
-	if _, exists := s.operations[key]; exists {
-		return operation.Operation{}, errors.New("duplicate operation")
+	if existing, exists := s.operations[key]; exists {
+		if existing.CommandHash != op.CommandHash {
+			return operation.Operation{}, persistence.ErrOperationIdempotencyConflict
+		}
+		return existing, nil
 	}
 	copy := s.clone()
 	copy.operations[key] = op

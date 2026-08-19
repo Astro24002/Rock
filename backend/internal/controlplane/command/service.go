@@ -18,7 +18,7 @@ import (
 
 var (
 	ErrIdempotencyKeyRequired  = errors.New("idempotency key is required")
-	ErrIdempotencyConflict     = errors.New("operation idempotency conflict")
+	ErrIdempotencyConflict     = persistence.ErrOperationIdempotencyConflict
 	ErrInvalidCommand          = errors.New("invalid command")
 	ErrTeamSlugAlreadyExists   = errors.New("team slug already exists")
 	ErrUserInactive            = errors.New("user is inactive")
@@ -49,9 +49,9 @@ type Clock interface{ Now() time.Time }
 
 type Store interface {
 	persistence.CommandTransactionRunner
-	FindOperationByIdempotency(context.Context, uuid.UUID, string) (operation.Operation, error)
 	FindActiveOrAnyMembership(context.Context, uuid.UUID) (team.Membership, error)
 	FindUser(context.Context, uuid.UUID) (identity.User, error)
+	FindTeam(context.Context, uuid.UUID) (team.Team, error)
 }
 
 type Service struct {
@@ -78,10 +78,6 @@ func (s *Service) CreateTeam(ctx context.Context, actor Actor, idempotencyKey st
 	if err != nil {
 		return operation.Operation{}, ErrInvalidCommand
 	}
-	if existing, replay, err := s.replay(ctx, actor, idempotencyKey, hash); replay || err != nil {
-		return existing, err
-	}
-
 	now := s.clock.Now().UTC()
 	op := newOperation(actor, operation.TypeTeamCreate, idempotencyKey, payload, hash, nil, nil, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
@@ -113,14 +109,16 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 	if err != nil {
 		return operation.Operation{}, ErrInvalidCommand
 	}
-	if existing, replay, err := s.replay(ctx, actor, idempotencyKey, hash); replay || err != nil {
-		return existing, err
-	}
-
 	now := s.clock.Now().UTC()
 	effectiveAt := command.EffectiveAt
 	if effectiveAt.IsZero() {
 		effectiveAt = now
+	}
+	var operationTeamID *uuid.UUID
+	if _, err := s.store.FindTeam(ctx, command.TeamID); err == nil {
+		operationTeamID = &command.TeamID
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return operation.Operation{}, err
 	}
 	var targetUserID *uuid.UUID
 	if _, err := s.store.FindUser(ctx, command.UserID); err == nil {
@@ -128,8 +126,11 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 	} else if !errors.Is(err, identity.ErrUserNotFound) {
 		return operation.Operation{}, err
 	}
-	op := newOperation(actor, operation.TypeMembershipGrant, idempotencyKey, payload, hash, &command.TeamID, targetUserID, now)
+	op := newOperation(actor, operation.TypeMembershipGrant, idempotencyKey, payload, hash, operationTeamID, targetUserID, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
+		if command.ExpiresAt != nil && !command.ExpiresAt.After(effectiveAt) {
+			return ErrInvalidCommand
+		}
 		if err := requireActiveTeam(ctx, tx, command.TeamID); err != nil {
 			return err
 		}
@@ -150,6 +151,9 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 		}
 		membership := team.Membership{ID: uuid.New(), TeamID: command.TeamID, UserID: command.UserID, Role: command.Role, Status: team.MembershipStatusActive, EffectiveAt: effectiveAt, ExpiresAt: command.ExpiresAt, Source: "control-plane-command", Version: 1, CreatedAt: now, UpdatedAt: now}
 		if err := tx.CreateMembership(ctx, membership); err != nil {
+			if errors.Is(err, persistence.ErrMembershipAlreadyActive) {
+				return expected(CodeMembershipAlreadyActive, ErrMembershipAlreadyActive)
+			}
 			return err
 		}
 		if err := tx.CreateOutbox(ctx, newOutbox(op.ID, outbox.EventMembershipGranted, outbox.AggregateTypeMembership, membership.ID, now)); err != nil {
@@ -173,18 +177,20 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 	if err != nil {
 		return operation.Operation{}, ErrInvalidCommand
 	}
-	if existing, replay, err := s.replay(ctx, actor, idempotencyKey, hash); replay || err != nil {
-		return existing, err
-	}
-
 	now := s.clock.Now().UTC()
+	var operationTeamID *uuid.UUID
+	if _, err := s.store.FindTeam(ctx, command.TeamID); err == nil {
+		operationTeamID = &command.TeamID
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return operation.Operation{}, err
+	}
 	var targetUserID *uuid.UUID
 	if membership, err := s.store.FindActiveOrAnyMembership(ctx, command.MembershipID); err == nil {
 		targetUserID = &membership.UserID
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return operation.Operation{}, err
 	}
-	op := newOperation(actor, operation.TypeMembershipRevoke, idempotencyKey, payload, hash, &command.TeamID, targetUserID, now)
+	op := newOperation(actor, operation.TypeMembershipRevoke, idempotencyKey, payload, hash, operationTeamID, targetUserID, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
 		if err := requireActiveTeam(ctx, tx, command.TeamID); err != nil {
 			return err
@@ -211,20 +217,6 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 		}
 		return tx.UpdateOperationStatus(ctx, op.ID, operation.StatusSucceeded, "", now)
 	})
-}
-
-func (s *Service) replay(ctx context.Context, actor Actor, key string, hash [32]byte) (operation.Operation, bool, error) {
-	existing, err := s.store.FindOperationByIdempotency(ctx, actor.UserID, key)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return operation.Operation{}, false, nil
-	}
-	if err != nil {
-		return operation.Operation{}, false, err
-	}
-	if existing.CommandHash != hash {
-		return operation.Operation{}, true, ErrIdempotencyConflict
-	}
-	return existing, true, nil
 }
 
 func requireKey(key string) error {

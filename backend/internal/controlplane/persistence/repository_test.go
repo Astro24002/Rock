@@ -71,6 +71,32 @@ func TestMembershipRevokeRequiresExpectedVersion(t *testing.T) {
 	require.Equal(t, 2, revoked.Version)
 }
 
+func TestCreateMembershipMapsActivePairUniquenessToStableError(t *testing.T) {
+	db := newTestDB(t)
+	user := seedUser(t, db, identity.UserStatusActive, "membership-duplicate@example.com")
+	target := seedTeam(t, db, "membership-duplicate", team.TeamStatusActive)
+	repo := NewRepository(db)
+	now := time.Now().UTC()
+	require.NoError(t, repo.CreateMembership(context.Background(), team.Membership{ID: uuid.New(), UserID: uuid.MustParse(user.ID), TeamID: uuid.MustParse(target.ID), Role: team.RoleViewer, Status: team.MembershipStatusActive, EffectiveAt: now, Source: "test", Version: 1, CreatedAt: now, UpdatedAt: now}))
+
+	err := repo.CreateMembership(context.Background(), team.Membership{ID: uuid.New(), UserID: uuid.MustParse(user.ID), TeamID: uuid.MustParse(target.ID), Role: team.RoleAdmin, Status: team.MembershipStatusActive, EffectiveAt: now, Source: "test", Version: 1, CreatedAt: now, UpdatedAt: now})
+	require.ErrorIs(t, err, ErrMembershipAlreadyActive)
+}
+
+func TestRunCommandUsesOperationTimestampForExpectedFailure(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "command-timestamp@example.com")
+	repo := NewRepository(db)
+	at := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	op := testOperation(actor.ID, "command-timestamp-key", at)
+
+	got, err := repo.RunCommand(context.Background(), op, func(CommandStore) error {
+		return ExpectedFailure("EXPECTED", errors.New("expected"))
+	})
+	require.Error(t, err)
+	require.Equal(t, at, got.UpdatedAt)
+}
+
 func TestOperationSchemaChecksAndForeignKeys(t *testing.T) {
 	db := newTestDB(t)
 	actor := seedUser(t, db, identity.UserStatusActive, "operation-fk@example.com")
@@ -125,6 +151,7 @@ func TestExpectedOperationFailureCommitsWithoutBusinessMutation(t *testing.T) {
 	require.NoError(t, db.First(&failed, "id = ?", op.ID.String()).Error)
 	require.Equal(t, string(operation.StatusFailed), failed.Status)
 	require.Equal(t, "TEAM_EXISTS", failed.ErrorCode)
+	require.Equal(t, now, failed.UpdatedAt.UTC())
 	var count int64
 	db.Model(&teamRow{}).Where("id = ?", teamRecord.ID.String()).Count(&count)
 	require.Zero(t, count)

@@ -49,8 +49,10 @@ func ExpectedFailure(code string, err error) error {
 }
 
 var (
-	ErrMembershipVersionConflict = errors.New("membership version conflict")
-	ErrTeamSlugAlreadyExists     = errors.New("team slug already exists")
+	ErrMembershipVersionConflict    = errors.New("membership version conflict")
+	ErrTeamSlugAlreadyExists        = errors.New("team slug already exists")
+	ErrMembershipAlreadyActive      = errors.New("membership already active")
+	ErrOperationIdempotencyConflict = errors.New("operation idempotency conflict")
 )
 
 // OperationStore and TeamStore are narrow application-owned interfaces for command services.
@@ -97,7 +99,7 @@ func (r *Repository) RunOperation(ctx context.Context, op operation.Operation, f
 				if rollbackErr := tx.RollbackTo("operation_business").Error; rollbackErr != nil {
 					return rollbackErr
 				}
-				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, time.Now().UTC())
+				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, op.UpdatedAt)
 			}
 			return err
 		}
@@ -117,9 +119,32 @@ func (r *Repository) RunOperation(ctx context.Context, op operation.Operation, f
 }
 
 func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, fn func(CommandStore) error) (operation.Operation, error) {
+	for attempt := 0; attempt < 5; attempt++ {
+		got, err := r.runCommand(ctx, op, fn)
+		if !isRetryableTransactionError(err) || attempt == 4 {
+			return got, err
+		}
+		time.Sleep(time.Duration(attempt+1) * 5 * time.Millisecond)
+	}
+	return operation.Operation{}, errors.New("unreachable command transaction retry")
+}
+
+func (r *Repository) runCommand(ctx context.Context, op operation.Operation, fn func(CommandStore) error) (operation.Operation, error) {
 	var expected *ExpectedFailureError
+	var replay operation.Operation
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tr := NewRepository(tx)
+		existing, err := tr.FindOperationByIdempotency(ctx, op.ActorUserID, op.IdempotencyKey)
+		if err == nil {
+			if existing.CommandHash != op.CommandHash {
+				return ErrOperationIdempotencyConflict
+			}
+			replay = existing
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 		if err := tr.CreateOperation(ctx, op); err != nil {
 			return err
 		}
@@ -131,14 +156,27 @@ func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, fn 
 				if rollbackErr := tx.RollbackTo("command_business").Error; rollbackErr != nil {
 					return rollbackErr
 				}
-				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, time.Now().UTC())
+				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, op.UpdatedAt)
 			}
 			return err
 		}
 		return nil
 	})
+	if isOperationIdempotencyKeyError(err) {
+		existing, findErr := r.FindOperationByIdempotency(ctx, op.ActorUserID, op.IdempotencyKey)
+		if findErr != nil {
+			return operation.Operation{}, findErr
+		}
+		if existing.CommandHash != op.CommandHash {
+			return operation.Operation{}, ErrOperationIdempotencyConflict
+		}
+		return existing, nil
+	}
 	if err != nil {
 		return operation.Operation{}, err
+	}
+	if replay.ID != uuid.Nil {
+		return replay, nil
 	}
 	got, findErr := r.findOperation(ctx, op.ID)
 	if findErr != nil {
@@ -310,7 +348,39 @@ func (r *Repository) CreateTeam(ctx context.Context, value team.Team) error {
 
 func (r *Repository) CreateMembership(ctx context.Context, value team.Membership) error {
 	row := rowFromMembership(value)
-	return r.db.WithContext(ctx).Omit("Team", "User").Create(&row).Error
+	err := r.db.WithContext(ctx).Omit("Team", "User").Create(&row).Error
+	if isActiveMembershipKeyError(err) {
+		return ErrMembershipAlreadyActive
+	}
+	return err
+}
+
+func isOperationIdempotencyKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_operations_actor_key") ||
+		(strings.Contains(message, "operations") && strings.Contains(message, "idempotency")))
+}
+
+func isActiveMembershipKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_memberships_one_active") ||
+		(strings.Contains(message, "team_memberships") && strings.Contains(message, "user_id") && strings.Contains(message, "team_id")))
+}
+
+func isRetryableTransactionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "database is locked") || strings.Contains(message, "database table is locked")
 }
 
 func (r *Repository) FindTeam(ctx context.Context, id uuid.UUID) (team.Team, error) {

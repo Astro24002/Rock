@@ -40,3 +40,37 @@ Observed failure: the failed Operation had a non-nil target user ID. The final i
 - `cd backend && go vet ./...`
 - `git diff --check`
 - Legacy import and table-name isolation searches: no matches.
+
+## Fix Round
+
+Addressed the Task 4 review findings without extending Task 5, Task 6, or legacy scope.
+
+- Idempotency lookup now belongs to `Repository.RunCommand`'s transaction. A losing unique-key insert reloads the committed Operation and returns it for a matching hash; a mismatched hash returns the stable `operation idempotency conflict` sentinel. SQLite lock errors are retried with bounded backoff at the command-transaction boundary.
+- Membership Operation foreign keys remain valid whenever the target resolves. Successful membership Operations require both Team and target-user references. For failed commands whose requested Team, user, or Membership cannot resolve, the corresponding reference is null: this is the only referentially valid representation. The requested identifiers remain in the original canonical payload, so `TEAM_NOT_FOUND` can commit without an `operations.team_id` foreign-key violation.
+- Grant hashing is performed from the normalized original DTO before an omitted `EffectiveAt` is resolved from the service clock. A future expiry with omitted effective time is valid; expiry must be strictly after the resolved effective time.
+- Repository active-membership unique violations map to `persistence.ErrMembershipAlreadyActive`, allowing a distinct-key concurrent grant to commit a failed `MEMBERSHIP_ALREADY_ACTIVE` Operation with no extra Outbox event.
+- Expected-failure status updates now use the command Operation timestamp, including the older `RunOperation` compatibility runner.
+- Added real SQLite repository-backed coverage for concurrent replay/conflict, unknown-Team failure recording, resolved effective time, active-membership concurrency, revoke history, mutation/outbox counts, and exact canonical event JSON.
+
+Fix-round RED evidence:
+
+```text
+cd backend && go test -count=1 ./internal/controlplane/command -run 'TestRepositoryBacked' -v
+```
+
+Observed before implementation: a raw `UNIQUE constraint failed: operations.actor_user_id, operations.idempotency_key`, an `operations.team_id` foreign-key failure for an unknown Team, and rejection of omitted `EffectiveAt` with future expiry.
+
+```text
+cd backend && go test -count=1 ./internal/controlplane/persistence -run TestExpectedOperationFailureCommitsWithoutBusinessMutation -v
+```
+
+Observed before the runner timestamp fix: failed `updated_at` differed from the fixed command timestamp because the runner called `time.Now`.
+
+Fix-round verification commands:
+
+- `cd backend && go test -count=20 ./internal/controlplane/command -run 'TestRepositoryBacked(CreateTeamConcurrentReplayAndConflict|ConcurrentGrantsPersistMembershipAlreadyActiveFailure)'`
+- `cd backend && go test -count=1 -race ./internal/controlplane/...`
+- `cd backend && go test -count=1 ./...`
+- `cd backend && go vet ./...`
+- `git diff --check`
+- Legacy import and table-name isolation searches.

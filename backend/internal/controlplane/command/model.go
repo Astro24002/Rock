@@ -50,7 +50,7 @@ func (c *GrantMembership) Normalize() error {
 	return c.Validate()
 }
 func (c GrantMembership) Validate() error {
-	if c.TeamID == uuid.Nil || c.UserID == uuid.Nil || !c.Role.Valid() || (!c.EffectiveAt.IsZero() && c.EffectiveAt.Location() != time.UTC) || (c.ExpiresAt != nil && (c.EffectiveAt.IsZero() || !c.ExpiresAt.After(c.EffectiveAt) || c.ExpiresAt.Location() != time.UTC)) {
+	if c.TeamID == uuid.Nil || c.UserID == uuid.Nil || !c.Role.Valid() || (!c.EffectiveAt.IsZero() && c.EffectiveAt.Location() != time.UTC) || (c.ExpiresAt != nil && c.ExpiresAt.Location() != time.UTC) || (c.ExpiresAt != nil && !c.EffectiveAt.IsZero() && !c.ExpiresAt.After(c.EffectiveAt)) {
 		return errors.New("invalid grant membership command")
 	}
 	return nil

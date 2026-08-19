@@ -105,14 +105,14 @@ func (o Operation) Validate() error {
 			return errors.New("team creation operation has invalid scope or targets")
 		}
 	case TypeMembershipGrant, TypeMembershipRevoke:
-		if o.TeamID == nil || *o.TeamID == uuid.Nil {
-			return errors.New("membership operation requires a team")
+		if o.TeamID != nil && *o.TeamID == uuid.Nil {
+			return errors.New("membership operation team is invalid")
 		}
 		if o.TargetUserID != nil && *o.TargetUserID == uuid.Nil {
 			return errors.New("membership operation target user is invalid")
 		}
-		if o.Status == StatusSucceeded && o.TargetUserID == nil {
-			return errors.New("successful membership operation requires a target user")
+		if o.Status == StatusSucceeded && (o.TeamID == nil || o.TargetUserID == nil) {
+			return errors.New("successful membership operation requires team and target user")
 		}
 	}
 	return nil
