@@ -51,6 +51,9 @@
   - Implementer commits: `7433dfc`, fixes `7b160f2`, `f988540`, `50035b8`
   - Review: initial and two re-reviews found idempotency, failure-reference, and transaction-resolution gaps; final scoped re-review approved with no findings.
   - Verification: real repository concurrency stress tests, `go test -count=1 -race ./internal/controlplane/...`, `go test -count=1 ./...`, `go vet ./...`, `git diff --check`, isolation scans
-- Task 5: pending
+- Task 5: complete
+  - Implementer commits: `82cdc41`, follow-up `24e6bb9`
+  - Review: Spec passed; follow-up closed idempotency key length, stable-code documentation, and router regression-test gaps.
+  - Verification: focused HTTP/command/authorization tests, full control-plane/race tests, `go vet`, `git diff --check`, isolation scans
 - Task 6: pending
 - Task 7: pending
