@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -11,8 +12,143 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"rock/internal/controlplane/identity"
+	"rock/internal/controlplane/operation"
+	"rock/internal/controlplane/outbox"
 	"rock/internal/controlplane/team"
 )
+
+func TestOperationIdempotencyIsUniquePerActor(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "operation@example.com")
+	repo := NewRepository(db)
+	now := time.Now().UTC()
+	first := testOperation(actor.ID, "same-key", now)
+	require.NoError(t, repo.CreateOperation(context.Background(), first))
+	require.Error(t, repo.CreateOperation(context.Background(), first))
+
+	otherActor := seedUser(t, db, identity.UserStatusActive, "other-operation@example.com")
+	second := testOperation(otherActor.ID, "same-key", now)
+	require.NoError(t, repo.CreateOperation(context.Background(), second))
+
+	got, err := repo.FindOperationByIdempotency(context.Background(), uuid.MustParse(actor.ID), "same-key")
+	require.NoError(t, err)
+	require.Equal(t, first.ID, got.ID)
+}
+
+func TestOutboxUniquenessAndForeignKeys(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "outbox@example.com")
+	repo := NewRepository(db)
+	now := time.Now().UTC()
+	op := testOperation(actor.ID, "outbox-key", now)
+	require.NoError(t, repo.CreateOperation(context.Background(), op))
+	message := testOutbox(op.ID, now)
+	require.NoError(t, repo.CreateOutbox(context.Background(), message))
+	require.Error(t, repo.CreateOutbox(context.Background(), message))
+
+	badOperation := message
+	badOperation.ID = uuid.New()
+	badOperation.OperationID = uuid.New()
+	require.Error(t, repo.CreateOutbox(context.Background(), badOperation))
+}
+
+func TestMembershipRevokeRequiresExpectedVersion(t *testing.T) {
+	db := newTestDB(t)
+	user := seedUser(t, db, identity.UserStatusActive, "revoke@example.com")
+	target := seedTeam(t, db, "revoke", team.TeamStatusActive)
+	membership := seedMembership(t, db, user.ID, target.ID, team.RoleAdmin, team.MembershipStatusActive, time.Now().Add(-time.Hour), nil)
+	repo := NewRepository(db)
+
+	_, err := repo.RevokeMembership(context.Background(), uuid.MustParse(membership.ID), 2, time.Now().UTC())
+	require.Error(t, err)
+	got, err := repo.FindActiveMembershipByID(context.Background(), uuid.MustParse(membership.ID))
+	require.NoError(t, err)
+	require.Equal(t, team.MembershipStatusActive, got.Status)
+
+	revoked, err := repo.RevokeMembership(context.Background(), uuid.MustParse(membership.ID), 1, time.Now().UTC())
+	require.NoError(t, err)
+	require.Equal(t, team.MembershipStatusRevoked, revoked.Status)
+	require.Equal(t, 2, revoked.Version)
+}
+
+func TestOperationSchemaChecksAndForeignKeys(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "operation-fk@example.com")
+	now := time.Now().UTC()
+	valid := testOperation(actor.ID, "schema-key", now)
+	require.Error(t, db.Create(&operationRow{ID: valid.ID.String(), Type: "invalid", Status: string(operation.StatusPending), ActorUserID: actor.ID, ScopeType: string(operation.ScopePlatform), RequestID: "request", IdempotencyKey: valid.IdempotencyKey, CommandHash: valid.CommandHash[:], CommandPayload: valid.CommandPayload, CreatedAt: now, UpdatedAt: now}).Error)
+	require.Error(t, db.Create(&operationRow{ID: uuid.NewString(), Type: string(operation.TypeTeamCreate), Status: string(operation.StatusPending), ActorUserID: uuid.NewString(), ScopeType: string(operation.ScopePlatform), RequestID: "request", IdempotencyKey: "foreign-key", CommandHash: valid.CommandHash[:], CommandPayload: valid.CommandPayload, CreatedAt: now, UpdatedAt: now}).Error)
+}
+
+func TestTransactionCommitsBusinessOperationAndOutbox(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "commit@example.com")
+	repo := NewRepository(db)
+	now := time.Now().UTC()
+	op := testOperation(actor.ID, "commit-key", now)
+	teamRecord := team.Team{ID: uuid.New(), Slug: "committed", Name: "Committed", Status: team.TeamStatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now}
+	message := testOutbox(op.ID, now)
+
+	_, err := repo.RunOperation(context.Background(), op, func(tx *Repository) error {
+		require.NoError(t, tx.CreateTeam(context.Background(), teamRecord))
+		message.AggregateID = teamRecord.ID
+		require.NoError(t, tx.CreateOutbox(context.Background(), message))
+		return tx.UpdateOperationStatus(context.Background(), op.ID, operation.StatusSucceeded, "", now)
+	})
+	require.NoError(t, err)
+
+	var operationCount, outboxCount, teamCount int64
+	db.Model(&operationRow{}).Count(&operationCount)
+	db.Model(&outboxRow{}).Count(&outboxCount)
+	db.Model(&teamRow{}).Where("id = ?", teamRecord.ID.String()).Count(&teamCount)
+	require.Equal(t, int64(1), operationCount)
+	require.Equal(t, int64(1), outboxCount)
+	require.Equal(t, int64(1), teamCount)
+}
+
+func TestExpectedOperationFailureCommitsWithoutBusinessMutation(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "expected-failure@example.com")
+	repo := NewRepository(db)
+	now := time.Now().UTC()
+	op := testOperation(actor.ID, "expected-failure-key", now)
+	teamRecord := team.Team{ID: uuid.New(), Slug: "must-not-commit", Name: "Must Not Commit", Status: team.TeamStatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now}
+
+	_, err := repo.RunOperation(context.Background(), op, func(tx *Repository) error {
+		if err := tx.CreateTeam(context.Background(), teamRecord); err != nil {
+			return err
+		}
+		return ExpectedFailure("TEAM_EXISTS", errors.New("team already exists"))
+	})
+	require.Error(t, err)
+	var failed operationRow
+	require.NoError(t, db.First(&failed, "id = ?", op.ID.String()).Error)
+	require.Equal(t, string(operation.StatusFailed), failed.Status)
+	require.Equal(t, "TEAM_EXISTS", failed.ErrorCode)
+	var count int64
+	db.Model(&teamRow{}).Where("id = ?", teamRecord.ID.String()).Count(&count)
+	require.Zero(t, count)
+}
+
+func TestInfrastructureFailureRollsBackOperationAndBusinessMutation(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "rollback@example.com")
+	repo := NewRepository(db)
+	now := time.Now().UTC()
+	op := testOperation(actor.ID, "rollback-key", now)
+	teamRecord := team.Team{ID: uuid.New(), Slug: "rolled-back", Name: "Rolled Back", Status: team.TeamStatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now}
+
+	_, err := repo.RunOperation(context.Background(), op, func(tx *Repository) error {
+		require.NoError(t, tx.CreateTeam(context.Background(), teamRecord))
+		return errors.New("database unavailable")
+	})
+	require.EqualError(t, err, "database unavailable")
+	var count int64
+	db.Model(&operationRow{}).Where("id = ?", op.ID.String()).Count(&count)
+	require.Zero(t, count)
+	db.Model(&teamRow{}).Where("id = ?", teamRecord.ID.String()).Count(&count)
+	require.Zero(t, count)
+}
 
 func TestRepositoryListsOnlyEffectiveTeamsInSlugOrder(t *testing.T) {
 	db := newTestDB(t)
@@ -129,6 +265,14 @@ func newTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	require.NoError(t, AutoMigrateForTest(db))
 	return db
+}
+
+func testOperation(actorID, key string, now time.Time) operation.Operation {
+	return operation.Operation{ID: uuid.New(), Type: operation.TypeTeamCreate, Status: operation.StatusPending, ActorUserID: uuid.MustParse(actorID), ScopeType: operation.ScopePlatform, RequestID: "request-1", IdempotencyKey: key, CommandHash: [32]byte{1}, CommandPayload: []byte(`{"slug":"team"}`), CreatedAt: now, UpdatedAt: now}
+}
+
+func testOutbox(operationID uuid.UUID, now time.Time) outbox.Message {
+	return outbox.Message{ID: uuid.New(), OperationID: operationID, EventType: outbox.EventTeamCreated, AggregateType: outbox.AggregateTypeTeam, AggregateID: uuid.New(), Payload: []byte(`{"id":"team"}`), Status: outbox.StatusPending, AvailableAt: now, CreatedAt: now, UpdatedAt: now}
 }
 
 func seedUser(t *testing.T, db *gorm.DB, status identity.UserStatus, email string) userRow {

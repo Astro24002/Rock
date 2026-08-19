@@ -60,3 +60,43 @@ type platformRoleBindingRow struct {
 }
 
 func (platformRoleBindingRow) TableName() string { return "platform_role_bindings" }
+
+type operationRow struct {
+	ID             string    `gorm:"type:char(36);primaryKey"`
+	Type           string    `gorm:"type:varchar(40);not null;index:idx_operations_type_status,priority:1;check:chk_operations_type,type IN ('team.create','membership.grant','membership.revoke')"`
+	Status         string    `gorm:"type:varchar(20);not null;index:idx_operations_type_status,priority:2;check:chk_operations_status,status IN ('pending','succeeded','failed')"`
+	ActorUserID    string    `gorm:"type:char(36);not null;uniqueIndex:uk_operations_actor_key,priority:1"`
+	ScopeType      string    `gorm:"type:varchar(20);not null;check:chk_operations_scope,scope_type IN ('platform','team')"`
+	TeamID         *string   `gorm:"type:char(36)"`
+	TargetUserID   *string   `gorm:"type:char(36)"`
+	RequestID      string    `gorm:"type:varchar(255);not null"`
+	IdempotencyKey string    `gorm:"type:varchar(255);not null;uniqueIndex:uk_operations_actor_key,priority:2"`
+	CommandHash    []byte    `gorm:"type:binary(32);not null"`
+	CommandPayload []byte    `gorm:"type:json;not null"`
+	ErrorCode      string    `gorm:"type:varchar(100)"`
+	CreatedAt      time.Time `gorm:"not null;index:idx_operations_created_status,priority:1"`
+	UpdatedAt      time.Time `gorm:"not null;index:idx_operations_created_status,priority:2"`
+	Actor          userRow   `gorm:"foreignKey:ActorUserID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
+	Team           teamRow   `gorm:"foreignKey:TeamID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
+	TargetUser     userRow   `gorm:"foreignKey:TargetUserID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
+}
+
+func (operationRow) TableName() string { return "operations" }
+
+type outboxRow struct {
+	ID            string       `gorm:"type:char(36);primaryKey"`
+	OperationID   string       `gorm:"type:char(36);not null;uniqueIndex:uk_outbox_operation_event,priority:1;index:idx_outbox_status_available,priority:1"`
+	EventType     string       `gorm:"type:varchar(40);not null;uniqueIndex:uk_outbox_operation_event,priority:2;check:chk_outbox_event_type,event_type IN ('team.created','membership.granted','membership.revoked')"`
+	AggregateType string       `gorm:"type:varchar(20);not null;check:chk_outbox_aggregate_type,aggregate_type IN ('team','membership')"`
+	AggregateID   string       `gorm:"type:char(36);not null"`
+	Payload       []byte       `gorm:"type:json;not null"`
+	Status        string       `gorm:"type:varchar(20);not null;index:idx_outbox_status_available,priority:2;check:chk_outbox_status,status IN ('pending','processing','published','failed')"`
+	Attempts      int          `gorm:"not null;default:0;check:chk_outbox_attempts,attempts >= 0"`
+	AvailableAt   time.Time    `gorm:"not null;index:idx_outbox_status_available,priority:3"`
+	LastError     string       `gorm:"type:varchar(1000)"`
+	CreatedAt     time.Time    `gorm:"not null"`
+	UpdatedAt     time.Time    `gorm:"not null"`
+	Operation     operationRow `gorm:"foreignKey:OperationID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
+}
+
+func (outboxRow) TableName() string { return "outbox_messages" }
