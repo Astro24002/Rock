@@ -40,9 +40,7 @@ type GrantMembership struct {
 }
 
 func (c *GrantMembership) Normalize() error {
-	if c.EffectiveAt.IsZero() {
-		c.EffectiveAt = time.Now().UTC()
-	} else {
+	if !c.EffectiveAt.IsZero() {
 		c.EffectiveAt = c.EffectiveAt.UTC()
 	}
 	if c.ExpiresAt != nil {
@@ -52,7 +50,7 @@ func (c *GrantMembership) Normalize() error {
 	return c.Validate()
 }
 func (c GrantMembership) Validate() error {
-	if c.TeamID == uuid.Nil || c.UserID == uuid.Nil || !c.Role.Valid() || c.EffectiveAt.IsZero() || c.EffectiveAt.Location() != time.UTC || (c.ExpiresAt != nil && (!c.ExpiresAt.After(c.EffectiveAt) || c.ExpiresAt.Location() != time.UTC)) {
+	if c.TeamID == uuid.Nil || c.UserID == uuid.Nil || !c.Role.Valid() || (!c.EffectiveAt.IsZero() && c.EffectiveAt.Location() != time.UTC) || (c.ExpiresAt != nil && (c.EffectiveAt.IsZero() || !c.ExpiresAt.After(c.EffectiveAt) || c.ExpiresAt.Location() != time.UTC)) {
 		return errors.New("invalid grant membership command")
 	}
 	return nil
@@ -71,36 +69,29 @@ func (c RevokeMembership) Validate() error {
 	return nil
 }
 
-func CanonicalPayload(value any) []byte {
-	copyValue := value
-	switch typed := value.(type) {
-	case CreateTeam:
-		_ = typed.Normalize()
-		copyValue = typed
-	case GrantMembership:
-		_ = typed.Normalize()
-		copyValue = typed
-	}
-	payload, _ := json.Marshal(copyValue)
-	return payload
+type canonicalCommand struct {
+	Type    string          `json:"type"`
+	Payload json.RawMessage `json:"payload"`
 }
 
-func Canonicalize(value any) ([]byte, error) {
+func CanonicalPayload(value any) ([]byte, error) {
+	var commandType string
 	switch typed := value.(type) {
 	case CreateTeam:
 		if err := typed.Normalize(); err != nil {
 			return nil, err
 		}
-		value = typed
+		value, commandType = typed, "team.create"
 	case GrantMembership:
 		if err := typed.Normalize(); err != nil {
 			return nil, err
 		}
-		value = typed
+		value, commandType = typed, "membership.grant"
 	case RevokeMembership:
 		if err := typed.Validate(); err != nil {
 			return nil, err
 		}
+		value, commandType = typed, "membership.revoke"
 	default:
 		return nil, errors.New("unsupported command type")
 	}
@@ -108,11 +99,15 @@ func Canonicalize(value any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return payload, nil
+	return json.Marshal(canonicalCommand{Type: commandType, Payload: payload})
+}
+
+func Canonicalize(value any) ([]byte, error) {
+	return CanonicalPayload(value)
 }
 
 func Hash(value any) ([32]byte, error) {
-	payload, err := Canonicalize(value)
+	payload, err := CanonicalPayload(value)
 	if err != nil {
 		return [32]byte{}, err
 	}
