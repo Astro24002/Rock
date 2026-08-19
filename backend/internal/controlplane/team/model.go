@@ -7,7 +7,10 @@ import (
 	"github.com/google/uuid"
 )
 
-var ErrAccessDenied = errors.New("team access denied")
+var (
+	ErrAccessDenied         = errors.New("team access denied")
+	ErrPlatformRoleRequired = errors.New("platform role required")
+)
 
 type TeamStatus string
 
@@ -120,4 +123,9 @@ type PlatformRoleBinding struct {
 	Version        int
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+func (b PlatformRoleBinding) EffectiveAtTime(now time.Time) bool {
+	return b.Status == BindingStatusActive && b.Role == PlatformRoleAdmin && b.Scope == PlatformScopePlatform &&
+		!now.Before(b.EffectiveAt) && (b.ExpiresAt == nil || now.Before(*b.ExpiresAt))
 }

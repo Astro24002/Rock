@@ -324,7 +324,7 @@ func (r *Repository) FindEffectivePlatformAdmin(ctx context.Context, userID uuid
 		Where("platform_role_bindings.user_id = ? AND platform_role_bindings.role = ? AND platform_role_bindings.scope = ? AND platform_role_bindings.status = ?", userID.String(), string(team.PlatformRoleAdmin), string(team.PlatformScopePlatform), string(team.BindingStatusActive)).
 		Where("users.status = ? AND platform_role_bindings.effective_at <= ? AND (platform_role_bindings.expires_at IS NULL OR platform_role_bindings.expires_at > ?)", string(identity.UserStatusActive), now.UTC(), now.UTC()).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return team.PlatformRoleBinding{}, gorm.ErrRecordNotFound
+		return team.PlatformRoleBinding{}, team.ErrPlatformRoleRequired
 	}
 	if err != nil {
 		return team.PlatformRoleBinding{}, fmt.Errorf("find effective platform admin: %w", err)
