@@ -39,7 +39,10 @@
   - Implementer commits: `f7b43ce`, fix round `fb8b5bb`
   - Review: initial review found important hash/default-time issues; scoped re-review passed with no Critical/Important/Minor findings.
   - Verification: focused tests, `go test ./...`, `go vet ./...`, `git diff --check`
-- Task 2: pending
+- Task 2: complete
+  - Implementer commit: `9087e09`
+  - Review: Approved with no Critical/Important/Minor findings.
+  - Verification: persistence race/focused tests, `go test ./internal/controlplane/...`, `go vet ./...`, `git diff --check`, migration isolation scan
 - Task 3: pending
 - Task 4: pending
 - Task 5: pending
