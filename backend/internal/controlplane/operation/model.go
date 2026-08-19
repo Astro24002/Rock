@@ -52,9 +52,11 @@ func (s Status) Valid() bool { return s == StatusPending || s == StatusSucceeded
 
 // Input is the validated command identity and canonical payload used for hashing.
 type Input struct {
-	Type           Type
-	ActorUserID    uuid.UUID
-	ScopeType      scope.ScopeType
+	Type        Type
+	ActorUserID uuid.UUID
+	ScopeType   scope.ScopeType
+	// TeamID and TargetUserID are resolved foreign-key references. They are required
+	// for successful membership operations and may be nil for unresolved failures.
 	TeamID         *uuid.UUID
 	TargetUserID   *uuid.UUID
 	RequestID      string
@@ -64,11 +66,13 @@ type Input struct {
 }
 
 type Operation struct {
-	ID             uuid.UUID
-	Type           Type
-	Status         Status
-	ActorUserID    uuid.UUID
-	ScopeType      scope.ScopeType
+	ID          uuid.UUID
+	Type        Type
+	Status      Status
+	ActorUserID uuid.UUID
+	ScopeType   scope.ScopeType
+	// TeamID and TargetUserID are resolved foreign-key references. They are required
+	// for successful membership operations and may be nil for unresolved failures.
 	TeamID         *uuid.UUID
 	TargetUserID   *uuid.UUID
 	RequestID      string

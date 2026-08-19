@@ -218,7 +218,7 @@ func newMemoryStore() *memoryStore {
 	return &memoryStore{operations: map[string]operation.Operation{}, teams: map[uuid.UUID]team.Team{}, users: map[uuid.UUID]identity.User{}, memberships: map[uuid.UUID]team.Membership{}}
 }
 
-func (s *memoryStore) RunCommand(ctx context.Context, op operation.Operation, fn func(persistence.CommandStore) error) (operation.Operation, error) {
+func (s *memoryStore) RunCommand(ctx context.Context, op operation.Operation, prepare, fn func(persistence.CommandStore) error) (operation.Operation, error) {
 	key := operationKey(op.ActorUserID, op.IdempotencyKey)
 	if existing, exists := s.operations[key]; exists {
 		if existing.CommandHash != op.CommandHash {
@@ -228,12 +228,23 @@ func (s *memoryStore) RunCommand(ctx context.Context, op operation.Operation, fn
 	}
 	copy := s.clone()
 	copy.operations[key] = op
+	if err := prepare(copy); err != nil {
+		if expected, ok := err.(*persistence.ExpectedFailureError); ok {
+			current := copy.operations[key]
+			current.Status, current.ErrorCode = operation.StatusFailed, expected.Code
+			copy.operations[key] = current
+			s.operations = copy.operations
+			return current, expected
+		}
+		return operation.Operation{}, err
+	}
 	err := fn(copy)
 	if expected, ok := err.(*persistence.ExpectedFailureError); ok {
-		op.Status, op.ErrorCode = operation.StatusFailed, expected.Code
-		copy.operations[key] = op
+		current := copy.operations[key]
+		current.Status, current.ErrorCode = operation.StatusFailed, expected.Code
+		copy.operations[key] = current
 		s.operations = copy.operations
-		return op, expected
+		return current, expected
 	}
 	if err != nil {
 		return operation.Operation{}, err
@@ -256,6 +267,16 @@ func (s *memoryStore) UpdateOperationStatus(_ context.Context, id uuid.UUID, sta
 	for key, op := range s.operations {
 		if op.ID == id {
 			op.Status, op.ErrorCode = status, code
+			s.operations[key] = op
+			return nil
+		}
+	}
+	return gorm.ErrRecordNotFound
+}
+func (s *memoryStore) UpdateOperationTargets(_ context.Context, id uuid.UUID, teamID, targetUserID *uuid.UUID, _ time.Time) error {
+	for key, op := range s.operations {
+		if op.ID == id {
+			op.TeamID, op.TargetUserID = teamID, targetUserID
 			s.operations[key] = op
 			return nil
 		}

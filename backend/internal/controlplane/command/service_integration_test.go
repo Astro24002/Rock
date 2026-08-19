@@ -54,6 +54,45 @@ func TestRepositoryBackedCreateTeamConcurrentReplayAndConflict(t *testing.T) {
 	require.ErrorIs(t, err, ErrIdempotencyConflict)
 }
 
+func TestRepositoryBackedConcurrentDifferentPayloadsReturnOneConflict(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	db, repo := newCommandDB(t)
+	actorID := seedCommandUser(t, db, "actor@example.com")
+	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
+	actor := platformActor(actorID, "request-concurrent-conflict")
+
+	start := make(chan struct{})
+	results := make(chan commandResult, 2)
+	var ready sync.WaitGroup
+	ready.Add(2)
+	for _, command := range []CreateTeam{{Slug: "first", Name: "First"}, {Slug: "second", Name: "Second"}} {
+		go func(command CreateTeam) {
+			ready.Done()
+			<-start
+			op, err := service.CreateTeam(context.Background(), actor, "conflicting-key", command)
+			results <- commandResult{operation: op, err: err}
+		}(command)
+	}
+	ready.Wait()
+	close(start)
+	first, second := <-results, <-results
+
+	var succeeded, conflicted int
+	for _, result := range []commandResult{first, second} {
+		if result.err == nil {
+			succeeded++
+			continue
+		}
+		require.ErrorIs(t, result.err, ErrIdempotencyConflict)
+		conflicted++
+	}
+	require.Equal(t, 1, succeeded)
+	require.Equal(t, 1, conflicted)
+	require.Equal(t, int64(1), commandTableCount(t, db, "operations"))
+	require.Equal(t, int64(1), commandTableCount(t, db, "teams"))
+	require.Equal(t, int64(1), commandTableCount(t, db, "outbox_messages"))
+}
+
 func TestRepositoryBackedGrantToUnknownTeamCommitsFailedOperationWithoutForeignKey(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	db, repo := newCommandDB(t)
@@ -72,6 +111,50 @@ func TestRepositoryBackedGrantToUnknownTeamCommitsFailedOperationWithoutForeignK
 	require.Equal(t, int64(1), commandTableCount(t, db, "operations"))
 	require.Equal(t, int64(0), commandTableCount(t, db, "team_memberships"))
 	require.Equal(t, int64(0), commandTableCount(t, db, "outbox_messages"))
+}
+
+func TestRepositoryBackedGrantToUnknownUserCommitsFailedOperationWithoutForeignKey(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	db, repo := newCommandDB(t)
+	actorID := seedCommandUser(t, db, "actor@example.com")
+	teamID := seedCommandTeam(t, db, "target")
+	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
+	missingUserID := uuid.New()
+
+	got, err := service.GrantMembership(context.Background(), platformActor(actorID, "request-missing-user"), "missing-user", GrantMembership{TeamID: teamID, UserID: missingUserID, Role: team.RoleViewer})
+	require.ErrorIs(t, err, identity.ErrUserNotFound)
+	require.Equal(t, operation.StatusFailed, got.Status)
+	require.Equal(t, CodeUserNotFound, got.ErrorCode)
+	require.Equal(t, &teamID, got.TeamID)
+	require.Nil(t, got.TargetUserID)
+	require.Contains(t, string(got.CommandPayload), missingUserID.String())
+	require.Equal(t, int64(1), commandTableCount(t, db, "operations"))
+	require.Equal(t, int64(0), commandTableCount(t, db, "team_memberships"))
+	require.Equal(t, int64(0), commandTableCount(t, db, "outbox_messages"))
+}
+
+func TestRepositoryBackedMembershipTargetsResolveInsideTransaction(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	db, repo := newCommandDB(t)
+	actorID := seedCommandUser(t, db, "actor@example.com")
+	targetID := seedCommandUser(t, db, "target@example.com")
+	teamID := seedCommandTeam(t, db, "target")
+	service := NewService(transactionOnlyStore{repo: repo}, allowAuthorizer{}, fixedClock{now})
+	actor := platformActor(actorID, "request-transaction-targets")
+
+	granted, err := service.GrantMembership(context.Background(), actor, "transaction-grant", GrantMembership{TeamID: teamID, UserID: targetID, Role: team.RoleViewer})
+	require.NoError(t, err)
+	require.Equal(t, operation.StatusSucceeded, granted.Status)
+	require.Equal(t, &teamID, granted.TeamID)
+	require.Equal(t, &targetID, granted.TargetUserID)
+
+	var membershipID string
+	require.NoError(t, db.Table("team_memberships").Select("id").Scan(&membershipID).Error)
+	revoked, err := service.RevokeMembership(context.Background(), actor, "transaction-revoke", RevokeMembership{TeamID: teamID, MembershipID: uuid.MustParse(membershipID), ExpectedVersion: 1})
+	require.NoError(t, err)
+	require.Equal(t, operation.StatusSucceeded, revoked.Status)
+	require.Equal(t, &teamID, revoked.TeamID)
+	require.Equal(t, &targetID, revoked.TargetUserID)
 }
 
 func TestRepositoryBackedGrantRejectsExpiryAtResolvedEffectiveAt(t *testing.T) {
@@ -171,6 +254,29 @@ func TestRepositoryBackedConcurrentGrantsPersistMembershipAlreadyActiveFailure(t
 type commandResult struct {
 	operation operation.Operation
 	err       error
+}
+
+type transactionOnlyStore struct{ repo *persistence.Repository }
+
+func (s transactionOnlyStore) RunCommand(ctx context.Context, op operation.Operation, prepare, fn func(persistence.CommandStore) error) (operation.Operation, error) {
+	if op.Type == operation.TypeMembershipGrant || op.Type == operation.TypeMembershipRevoke {
+		if op.TeamID != nil || op.TargetUserID != nil {
+			return operation.Operation{}, fmt.Errorf("membership targets must resolve inside the command transaction")
+		}
+	}
+	return s.repo.RunCommand(ctx, op, prepare, fn)
+}
+
+func (transactionOnlyStore) FindActiveOrAnyMembership(context.Context, uuid.UUID) (team.Membership, error) {
+	return team.Membership{}, fmt.Errorf("membership must not resolve before the command transaction")
+}
+
+func (transactionOnlyStore) FindUser(context.Context, uuid.UUID) (identity.User, error) {
+	return identity.User{}, fmt.Errorf("user must not resolve before the command transaction")
+}
+
+func (transactionOnlyStore) FindTeam(context.Context, uuid.UUID) (team.Team, error) {
+	return team.Team{}, fmt.Errorf("team must not resolve before the command transaction")
 }
 
 func newCommandDB(t *testing.T) (*gorm.DB, *persistence.Repository) {

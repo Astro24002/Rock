@@ -90,11 +90,30 @@ func TestRunCommandUsesOperationTimestampForExpectedFailure(t *testing.T) {
 	at := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	op := testOperation(actor.ID, "command-timestamp-key", at)
 
-	got, err := repo.RunCommand(context.Background(), op, func(CommandStore) error {
+	got, err := repo.RunCommand(context.Background(), op, func(CommandStore) error { return nil }, func(CommandStore) error {
 		return ExpectedFailure("EXPECTED", errors.New("expected"))
 	})
 	require.Error(t, err)
 	require.Equal(t, at, got.UpdatedAt)
+}
+
+func TestUpdateOperationTargetsPersistsResolvedReferences(t *testing.T) {
+	db := newTestDB(t)
+	actor := seedUser(t, db, identity.UserStatusActive, "operation-targets@example.com")
+	targetUser := seedUser(t, db, identity.UserStatusActive, "operation-target@example.com")
+	targetTeam := seedTeam(t, db, "operation-target", team.TeamStatusActive)
+	repo := NewRepository(db)
+	at := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	op := testOperation(actor.ID, "operation-targets-key", at)
+	op.Type = operation.TypeMembershipGrant
+	require.NoError(t, repo.CreateOperation(context.Background(), op))
+
+	teamID, userID := uuid.MustParse(targetTeam.ID), uuid.MustParse(targetUser.ID)
+	require.NoError(t, repo.UpdateOperationTargets(context.Background(), op.ID, &teamID, &userID, at))
+	got, err := repo.FindOperationByIdempotency(context.Background(), uuid.MustParse(actor.ID), op.IdempotencyKey)
+	require.NoError(t, err)
+	require.Equal(t, uuid.MustParse(targetTeam.ID), *got.TeamID)
+	require.Equal(t, uuid.MustParse(targetUser.ID), *got.TargetUserID)
 }
 
 func TestOperationSchemaChecksAndForeignKeys(t *testing.T) {

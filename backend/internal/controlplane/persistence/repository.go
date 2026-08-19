@@ -59,6 +59,7 @@ var (
 type OperationStore interface {
 	FindOperationByIdempotency(context.Context, uuid.UUID, string) (operation.Operation, error)
 	CreateOperation(context.Context, operation.Operation) error
+	UpdateOperationTargets(context.Context, uuid.UUID, *uuid.UUID, *uuid.UUID, time.Time) error
 	UpdateOperationStatus(context.Context, uuid.UUID, operation.Status, string, time.Time) error
 	CreateOutbox(context.Context, outbox.Message) error
 }
@@ -81,7 +82,7 @@ type CommandStore interface {
 }
 
 type CommandTransactionRunner interface {
-	RunCommand(context.Context, operation.Operation, func(CommandStore) error) (operation.Operation, error)
+	RunCommand(context.Context, operation.Operation, func(CommandStore) error, func(CommandStore) error) (operation.Operation, error)
 }
 
 func (r *Repository) RunOperation(ctx context.Context, op operation.Operation, fn func(*Repository) error) (operation.Operation, error) {
@@ -118,9 +119,9 @@ func (r *Repository) RunOperation(ctx context.Context, op operation.Operation, f
 	return got, nil
 }
 
-func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, fn func(CommandStore) error) (operation.Operation, error) {
+func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, prepare, fn func(CommandStore) error) (operation.Operation, error) {
 	for attempt := 0; attempt < 5; attempt++ {
-		got, err := r.runCommand(ctx, op, fn)
+		got, err := r.runCommand(ctx, op, prepare, fn)
 		if !isRetryableTransactionError(err) || attempt == 4 {
 			return got, err
 		}
@@ -129,7 +130,7 @@ func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, fn 
 	return operation.Operation{}, errors.New("unreachable command transaction retry")
 }
 
-func (r *Repository) runCommand(ctx context.Context, op operation.Operation, fn func(CommandStore) error) (operation.Operation, error) {
+func (r *Repository) runCommand(ctx context.Context, op operation.Operation, prepare, fn func(CommandStore) error) (operation.Operation, error) {
 	var expected *ExpectedFailureError
 	var replay operation.Operation
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -146,6 +147,12 @@ func (r *Repository) runCommand(ctx context.Context, op operation.Operation, fn 
 			return err
 		}
 		if err := tr.CreateOperation(ctx, op); err != nil {
+			return err
+		}
+		if err := prepare(tr); err != nil {
+			if errors.As(err, &expected) {
+				return tr.UpdateOperationStatus(ctx, op.ID, operation.StatusFailed, expected.Code, op.UpdatedAt)
+			}
 			return err
 		}
 		if err := tx.SavePoint("command_business").Error; err != nil {
@@ -319,9 +326,39 @@ func (r *Repository) findOperation(ctx context.Context, id uuid.UUID) (operation
 }
 
 func (r *Repository) UpdateOperationStatus(ctx context.Context, id uuid.UUID, status operation.Status, errorCode string, at time.Time) error {
+	var row operationRow
+	if err := r.db.WithContext(ctx).First(&row, "id = ?", id.String()).Error; err != nil {
+		return err
+	}
+	value, err := mapOperation(row)
+	if err != nil {
+		return err
+	}
+	value.Status, value.ErrorCode, value.UpdatedAt = status, errorCode, at.UTC()
+	if err := value.Validate(); err != nil {
+		return fmt.Errorf("validate operation status: %w", err)
+	}
 	result := r.db.WithContext(ctx).Model(&operationRow{}).Where("id = ?", id.String()).Updates(map[string]any{"status": string(status), "error_code": errorCode, "updated_at": at.UTC()})
 	if result.Error != nil {
 		return fmt.Errorf("update operation status: %w", result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (r *Repository) UpdateOperationTargets(ctx context.Context, id uuid.UUID, teamID, targetUserID *uuid.UUID, at time.Time) error {
+	values := map[string]any{"team_id": nil, "target_user_id": nil, "updated_at": at.UTC()}
+	if teamID != nil {
+		values["team_id"] = teamID.String()
+	}
+	if targetUserID != nil {
+		values["target_user_id"] = targetUserID.String()
+	}
+	result := r.db.WithContext(ctx).Model(&operationRow{}).Where("id = ?", id.String()).Updates(values)
+	if result.Error != nil {
+		return fmt.Errorf("update operation targets: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return gorm.ErrRecordNotFound
@@ -631,6 +668,9 @@ func mapOperation(row operationRow) (operation.Operation, error) {
 			return operation.Operation{}, fmt.Errorf("invalid stored operation target user id: %w", err)
 		}
 		value.TargetUserID = &id
+	}
+	if err := value.Validate(); err != nil {
+		return operation.Operation{}, fmt.Errorf("invalid stored operation: %w", err)
 	}
 	return value, nil
 }

@@ -49,9 +49,6 @@ type Clock interface{ Now() time.Time }
 
 type Store interface {
 	persistence.CommandTransactionRunner
-	FindActiveOrAnyMembership(context.Context, uuid.UUID) (team.Membership, error)
-	FindUser(context.Context, uuid.UUID) (identity.User, error)
-	FindTeam(context.Context, uuid.UUID) (team.Team, error)
 }
 
 type Service struct {
@@ -80,7 +77,7 @@ func (s *Service) CreateTeam(ctx context.Context, actor Actor, idempotencyKey st
 	}
 	now := s.clock.Now().UTC()
 	op := newOperation(actor, operation.TypeTeamCreate, idempotencyKey, payload, hash, nil, nil, now)
-	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
+	return s.store.RunCommand(ctx, op, noPreparation, func(tx persistence.CommandStore) error {
 		created := team.Team{ID: uuid.New(), Slug: command.Slug, Name: command.Name, Status: team.TeamStatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now}
 		if err := tx.CreateTeam(ctx, created); err != nil {
 			if errors.Is(err, persistence.ErrTeamSlugAlreadyExists) {
@@ -114,25 +111,20 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 	if effectiveAt.IsZero() {
 		effectiveAt = now
 	}
-	var operationTeamID *uuid.UUID
-	if _, err := s.store.FindTeam(ctx, command.TeamID); err == nil {
-		operationTeamID = &command.TeamID
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return operation.Operation{}, err
-	}
-	var targetUserID *uuid.UUID
-	if _, err := s.store.FindUser(ctx, command.UserID); err == nil {
-		targetUserID = &command.UserID
-	} else if !errors.Is(err, identity.ErrUserNotFound) {
-		return operation.Operation{}, err
-	}
-	op := newOperation(actor, operation.TypeMembershipGrant, idempotencyKey, payload, hash, operationTeamID, targetUserID, now)
+	op := newOperation(actor, operation.TypeMembershipGrant, idempotencyKey, payload, hash, nil, nil, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
-		if command.ExpiresAt != nil && !command.ExpiresAt.After(effectiveAt) {
-			return ErrInvalidCommand
+		value, err := tx.FindTeam(ctx, command.TeamID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return expected(CodeTeamNotFound, ErrTeamNotFound)
 		}
-		if err := requireActiveTeam(ctx, tx, command.TeamID); err != nil {
+		if err != nil {
 			return err
+		}
+		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, nil, now); err != nil {
+			return err
+		}
+		if value.Status != team.TeamStatusActive {
+			return expected(CodeTeamNotFound, ErrTeamNotFound)
 		}
 		user, err := tx.FindUser(ctx, command.UserID)
 		if errors.Is(err, identity.ErrUserNotFound) {
@@ -141,8 +133,16 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 		if err != nil {
 			return err
 		}
+		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, &user.ID, now); err != nil {
+			return err
+		}
 		if !user.IsActive() {
 			return expected(CodeUserInactive, ErrUserInactive)
+		}
+		return nil
+	}, func(tx persistence.CommandStore) error {
+		if command.ExpiresAt != nil && !command.ExpiresAt.After(effectiveAt) {
+			return ErrInvalidCommand
 		}
 		if _, err := tx.FindActiveMembership(ctx, command.UserID, command.TeamID); err == nil {
 			return expected(CodeMembershipAlreadyActive, ErrMembershipAlreadyActive)
@@ -178,22 +178,20 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 		return operation.Operation{}, ErrInvalidCommand
 	}
 	now := s.clock.Now().UTC()
-	var operationTeamID *uuid.UUID
-	if _, err := s.store.FindTeam(ctx, command.TeamID); err == nil {
-		operationTeamID = &command.TeamID
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return operation.Operation{}, err
-	}
-	var targetUserID *uuid.UUID
-	if membership, err := s.store.FindActiveOrAnyMembership(ctx, command.MembershipID); err == nil {
-		targetUserID = &membership.UserID
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return operation.Operation{}, err
-	}
-	op := newOperation(actor, operation.TypeMembershipRevoke, idempotencyKey, payload, hash, operationTeamID, targetUserID, now)
+	op := newOperation(actor, operation.TypeMembershipRevoke, idempotencyKey, payload, hash, nil, nil, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
-		if err := requireActiveTeam(ctx, tx, command.TeamID); err != nil {
+		value, err := tx.FindTeam(ctx, command.TeamID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return expected(CodeTeamNotFound, ErrTeamNotFound)
+		}
+		if err != nil {
 			return err
+		}
+		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, nil, now); err != nil {
+			return err
+		}
+		if value.Status != team.TeamStatusActive {
+			return expected(CodeTeamNotFound, ErrTeamNotFound)
 		}
 		membership, err := tx.FindActiveOrAnyMembership(ctx, command.MembershipID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -202,10 +200,19 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 		if err != nil {
 			return err
 		}
+		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, &membership.UserID, now); err != nil {
+			return err
+		}
 		if membership.TeamID != command.TeamID || membership.Status != team.MembershipStatusActive {
 			return expected(CodeMembershipNotActive, ErrMembershipNotActive)
 		}
-		revoked, err := tx.RevokeMembership(ctx, command.MembershipID, command.ExpectedVersion, now)
+		return nil
+	}, func(tx persistence.CommandStore) error {
+		membership, err := tx.FindActiveOrAnyMembership(ctx, command.MembershipID)
+		if err != nil {
+			return err
+		}
+		revoked, err := tx.RevokeMembership(ctx, membership.ID, command.ExpectedVersion, now)
 		if errors.Is(err, persistence.ErrMembershipVersionConflict) {
 			return expected(CodeConcurrentModification, ErrConcurrentModification)
 		}
@@ -225,6 +232,7 @@ func requireKey(key string) error {
 	}
 	return nil
 }
+func noPreparation(persistence.CommandStore) error { return nil }
 func payloadAndHash(command any) ([]byte, [32]byte, error) {
 	payload, err := CanonicalPayload(command)
 	if err != nil {
@@ -234,19 +242,6 @@ func payloadAndHash(command any) ([]byte, [32]byte, error) {
 	return payload, hash, err
 }
 func expected(code string, err error) error { return persistence.ExpectedFailure(code, err) }
-func requireActiveTeam(ctx context.Context, tx persistence.CommandStore, id uuid.UUID) error {
-	value, err := tx.FindTeam(ctx, id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return expected(CodeTeamNotFound, ErrTeamNotFound)
-	}
-	if err != nil {
-		return err
-	}
-	if value.Status != team.TeamStatusActive {
-		return expected(CodeTeamNotFound, ErrTeamNotFound)
-	}
-	return nil
-}
 func newOperation(actor Actor, kind operation.Type, key string, payload []byte, hash [32]byte, teamID, targetUserID *uuid.UUID, now time.Time) operation.Operation {
 	return operation.Operation{ID: uuid.New(), Type: kind, Status: operation.StatusPending, ActorUserID: actor.UserID, ScopeType: actor.Scope.ScopeType, TeamID: teamID, TargetUserID: targetUserID, RequestID: actor.Scope.RequestID, IdempotencyKey: key, CommandHash: hash, CommandPayload: payload, CreatedAt: now, UpdatedAt: now}
 }

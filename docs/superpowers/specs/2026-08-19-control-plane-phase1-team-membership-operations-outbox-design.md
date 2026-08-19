@@ -122,8 +122,8 @@ Add an `operations` table:
 | `status` | `pending`, `succeeded`, or `failed` |
 | `actor_user_id` | Required User foreign key |
 | `scope_type` | `platform` or `team` |
-| `team_id` | Required for Membership commands; null for Team creation |
-| `target_user_id` | Required for Membership commands; null for Team creation |
+| `team_id` | Resolved Team foreign-key reference; required for successful Membership commands; null for Team creation and an expected failure whose requested Team cannot resolve |
+| `target_user_id` | Resolved User foreign-key reference; required for successful Membership commands; null for Team creation and an expected failure whose requested User or Membership owner cannot resolve |
 | `request_id` | Correlation identifier |
 | `idempotency_key` | Required retry key |
 | `command_hash` | Hash of canonical command type and payload |
@@ -131,9 +131,9 @@ Add an `operations` table:
 | `error_code` | Stable error code for failed commands |
 | `created_at`, `updated_at` | UTC timestamps |
 
-The uniqueness constraint is `(actor_user_id, idempotency_key)`. The persisted Operation status is `succeeded` for committed commands and `failed` for expected domain rejection. `pending` exists only during the transaction and must not remain after a successful commit.
+The uniqueness constraint is `(actor_user_id, idempotency_key)`. Membership target references are resolved inside the command transaction after the pending Operation is created and before a successful business mutation or status update. The persisted Operation status is `succeeded` for committed commands and `failed` for expected domain rejection. `pending` exists only during the transaction and must not remain after a successful commit.
 
-Expected business failures may commit a failed Operation with no business mutation and no Outbox message. Infrastructure or transaction failures roll back the entire transaction, including the Operation.
+Expected business failures may commit a failed Operation with no business mutation and no Outbox message. When a requested Team, User, or Membership owner does not exist, its resolved foreign-key reference remains null while `command_payload` retains the requested UUID. This preserves Phase 0 foreign-key integrity while retaining an auditable failed-command record. Infrastructure or transaction failures roll back the entire transaction, including the Operation.
 
 ## Outbox Model
 

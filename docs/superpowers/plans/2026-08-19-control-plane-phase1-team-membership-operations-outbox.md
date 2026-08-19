@@ -110,7 +110,7 @@ Canonicalize validated command JSON and hash it with SHA-256 for idempotency com
 
 - [ ] **Step 2: Verify RED.** Run `cd backend && go test ./internal/controlplane/command -v`; expect missing service failures.
 
-- [ ] **Step 3: Implement common command flow.** Require exactly one non-empty idempotency key, normalize/validate the command, calculate its canonical hash, select platform or Team authorization, look up an existing actor-scoped Operation, and execute the mutation through one transaction. An equivalent existing Operation returns unchanged; a different hash returns `ErrIdempotencyConflict`.
+- [ ] **Step 3: Implement common command flow.** Require exactly one non-empty idempotency key, normalize/validate the command, calculate its canonical hash, select platform or Team authorization, and execute the operation through one transaction. The runner resolves Membership Team/User references after creating the pending Operation and before the business savepoint; successful Membership Operations require both resolved foreign keys, while expected failures with impossible targets retain null references and the requested UUIDs in canonical payload. An equivalent existing actor-scoped Operation returns unchanged; a different hash returns `ErrIdempotencyConflict`.
 
 - [ ] **Step 4: Implement Team create.** Generate Team UUID, create active Team version 1 with UTC timestamps, write `team.created`, and mark the Operation succeeded. Map slug uniqueness to a failed Operation with `TEAM_SLUG_ALREADY_EXISTS`.
 

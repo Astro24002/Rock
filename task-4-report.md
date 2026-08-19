@@ -74,3 +74,30 @@ Fix-round verification commands:
 - `cd backend && go vet ./...`
 - `git diff --check`
 - Legacy import and table-name isolation searches.
+
+## Fix Round 2
+
+Addressed the second re-review without adding Task 5, Task 6, runtime, dispatcher, or legacy work.
+
+- Membership commands now create a pending Operation with null target references, then resolve Team, User, and Membership ownership inside `RunCommand`'s transaction. The new preparation phase persists resolved references before the business savepoint and before any successful mutation or status update.
+- `UpdateOperationTargets` updates both resolved references and the command timestamp atomically. Expected failures during preparation commit the resolved references that exist; unknown Team, User, or Membership owner remains null while canonical payload retains the requested UUID.
+- `UpdateOperationStatus` and `mapOperation` validate the successful-membership reference invariant, so a succeeded grant or revoke cannot be persisted or returned without non-null resolved Team and target-user foreign keys.
+- Clarified the approved Operation Model and Task 3 implementation-plan wording in `docs/superpowers`: references are resolved FKs, mandatory on successful membership Operations, optional only for unresolvable expected failures. Migration foreign keys remain unchanged.
+- Added repository-backed tests for transaction-only target resolution, missing User failure recording, and concurrent different-payload idempotency conflict.
+
+Fix-round-2 RED evidence:
+
+```text
+cd backend && go test -count=1 ./internal/controlplane/command -run 'TestRepositoryBacked(MembershipTargetsResolveInsideTransaction|ConcurrentDifferentPayloadsReturnOneConflict|GrantToUnknownUser)' -v
+```
+
+Observed before the transaction-preparation change: `TestRepositoryBackedMembershipTargetsResolveInsideTransaction` failed with `team must not resolve before the command transaction`, proving the service called `FindTeam` before `RunCommand`.
+
+Fix-round-2 verification commands:
+
+- `cd backend && go test -count=20 ./internal/controlplane/command -run 'TestRepositoryBacked(CreateTeamConcurrentReplayAndConflict|ConcurrentDifferentPayloadsReturnOneConflict|MembershipTargetsResolveInsideTransaction|ConcurrentGrantsPersistMembershipAlreadyActiveFailure)'`
+- `cd backend && go test -count=1 -race ./internal/controlplane/...`
+- `cd backend && go test -count=1 ./...`
+- `cd backend && go vet ./...`
+- `git diff --check`
+- Legacy import and table-name isolation searches.

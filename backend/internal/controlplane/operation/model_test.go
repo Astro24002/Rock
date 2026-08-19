@@ -47,19 +47,24 @@ func TestOperationValidatesRequiredFieldsAndFailedErrorCode(t *testing.T) {
 	}
 }
 
-func TestMembershipOperationAllowsMissingTargetOnlyBeforeSuccess(t *testing.T) {
+func TestMembershipOperationAllowsUnresolvedReferencesOnlyBeforeSuccess(t *testing.T) {
 	teamID := uuid.New()
 	base := operation.Operation{
 		ID: uuid.New(), Type: operation.TypeMembershipGrant, ActorUserID: uuid.New(), ScopeType: scope.ScopePlatform,
-		TeamID: &teamID, RequestID: "req", IdempotencyKey: "key", CommandHash: [32]byte{1}, CommandPayload: []byte(`{}`),
+		RequestID: "req", IdempotencyKey: "key", CommandHash: [32]byte{1}, CommandPayload: []byte(`{}`),
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
 	base.Status = operation.StatusPending
 	if err := base.Validate(); err != nil {
-		t.Fatalf("pending operation without target rejected: %v", err)
+		t.Fatalf("pending operation without resolved references rejected: %v", err)
 	}
 	base.Status = operation.StatusSucceeded
 	if err := base.Validate(); err == nil {
-		t.Fatal("succeeded operation without target accepted")
+		t.Fatal("succeeded operation without resolved references accepted")
+	}
+	base.TeamID = &teamID
+	base.TargetUserID = &teamID
+	if err := base.Validate(); err != nil {
+		t.Fatalf("succeeded operation with resolved references rejected: %v", err)
 	}
 }
