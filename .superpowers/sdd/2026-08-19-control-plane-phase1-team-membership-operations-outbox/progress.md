@@ -47,7 +47,10 @@
   - Implementer commit: `2cd6085`
   - Review: Approved with no Critical/Important/Minor findings.
   - Verification: focused authorization/team/scope/persistence tests, `go test ./internal/controlplane/...`, `go vet ./...`, `git diff --check`, isolation scans
-- Task 4: pending
+- Task 4: complete
+  - Implementer commits: `7433dfc`, fixes `7b160f2`, `f988540`, `50035b8`
+  - Review: initial and two re-reviews found idempotency, failure-reference, and transaction-resolution gaps; final scoped re-review approved with no findings.
+  - Verification: real repository concurrency stress tests, `go test -count=1 -race ./internal/controlplane/...`, `go test -count=1 ./...`, `go vet ./...`, `git diff --check`, isolation scans
 - Task 5: pending
 - Task 6: pending
 - Task 7: pending
