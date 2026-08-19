@@ -13,14 +13,16 @@ import (
 )
 
 const (
-	headerRequestID = "X-Request-ID"
-	headerTraceID   = "X-Trace-ID"
-	headerTeamID    = "X-Active-Team-Id"
+	headerRequestID      = "X-Request-ID"
+	headerTraceID        = "X-Trace-ID"
+	headerTeamID         = "X-Active-Team-Id"
+	headerIdempotencyKey = "Idempotency-Key"
 
-	contextRequestID = "controlplane.request_id"
-	contextTraceID   = "controlplane.trace_id"
-	contextSession   = "controlplane.session"
-	contextScope     = "controlplane.scope"
+	contextRequestID      = "controlplane.request_id"
+	contextTraceID        = "controlplane.trace_id"
+	contextSession        = "controlplane.session"
+	contextScope          = "controlplane.scope"
+	contextIdempotencyKey = "controlplane.idempotency_key"
 )
 
 type session struct {
@@ -141,6 +143,72 @@ func teamScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
 	}
 }
 
+func idempotencyKeyMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		values := c.Request.Header.Values(headerIdempotencyKey)
+		if len(values) != 1 || values[0] == "" || strings.TrimSpace(values[0]) != values[0] {
+			writeError(c, http.StatusBadRequest, "IDEMPOTENCY_KEY_REQUIRED", "idempotency key is required")
+			c.Abort()
+			return
+		}
+		c.Set(contextIdempotencyKey, values[0])
+		c.Next()
+	}
+}
+
+func platformCommandScopeMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set(contextScope, platformScope(c))
+		c.Next()
+	}
+}
+
+func commandScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		values := c.Request.Header.Values(headerTeamID)
+		if len(values) == 0 {
+			c.Set(contextScope, platformScope(c))
+			c.Next()
+			return
+		}
+		if len(values) != 1 {
+			writeError(c, http.StatusBadRequest, "INVALID_TEAM_CONTEXT", "active team context is invalid")
+			c.Abort()
+			return
+		}
+
+		currentSession := sessionFrom(c)
+		resolved, err := resolver.ResolveTeam(c.Request.Context(), controlscope.TeamRequest{
+			RequestID: requestIDFrom(c), TraceID: traceIDFrom(c), ActorUserID: currentSession.User.ID,
+			HeaderTeamID: values[0], PathTeamID: c.Param("team_id"), AuthenticatedAt: currentSession.Principal.AuthenticatedAt,
+		})
+		switch {
+		case err == nil:
+			c.Set(contextScope, resolved)
+			c.Next()
+			return
+		case errors.Is(err, controlscope.ErrTeamAccessDenied):
+			// A valid path/header pair without a membership may still be a platform-admin command.
+			c.Set(contextScope, platformScope(c))
+			c.Next()
+			return
+		case errors.Is(err, controlscope.ErrTeamContextRequired), errors.Is(err, controlscope.ErrInvalidTeamContext):
+			writeError(c, http.StatusBadRequest, "INVALID_TEAM_CONTEXT", "active team context is invalid")
+		default:
+			writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+		}
+		c.Abort()
+	}
+}
+
+func platformScope(c *gin.Context) controlscope.RequestScope {
+	currentSession := sessionFrom(c)
+	return controlscope.RequestScope{
+		RequestID: requestIDFrom(c), TraceID: traceIDFrom(c), ActorUserID: currentSession.User.ID,
+		ScopeType: controlscope.ScopePlatform, AuthenticatedAt: currentSession.Principal.AuthenticatedAt.UTC(),
+	}
+}
+
 func safeCorrelationID(values []string) string {
 	if len(values) != 1 {
 		return ""
@@ -184,6 +252,18 @@ func scopeFrom(c *gin.Context) controlscope.RequestScope {
 	result, ok := value.(controlscope.RequestScope)
 	if !ok {
 		panic("request scope has invalid type")
+	}
+	return result
+}
+
+func idempotencyKeyFrom(c *gin.Context) string {
+	value, ok := c.Get(contextIdempotencyKey)
+	if !ok {
+		panic("idempotency key missing")
+	}
+	result, ok := value.(string)
+	if !ok {
+		panic("idempotency key has invalid type")
 	}
 	return result
 }
