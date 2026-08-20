@@ -59,4 +59,19 @@
   - Implementer commit: `851edbb`
   - Review: Approved with no Critical/Important/Minor findings.
   - Verification: `make controlplane-test`, `make controlplane-build`, focused runtime smoke test, `go vet ./...`, `git diff --check`, migration fallback and isolation checks
-- Task 7: pending
+- Task 7: complete
+  - Verification commit: `24f4c4e test: verify control plane command phase`
+  - Scope: report-only documentation commit. The prescribed final command
+    `git add backend docs Makefile` was reconciled against the actual clean
+    implementation tree; it staged no backend, docs, or Makefile changes.
+  - The report and this ledger live under the ignored SDD workspace, so they
+    were explicitly force-added with `git add -f` and are the only files in
+    the Task 7 documentation commits. No implementation code changed.
+  - Fresh evidence: `go test -count=1 -race ./internal/controlplane/...`,
+    `go test -count=1 ./...`, `go build -a ./cmd/controlplane
+    ./cmd/controlplane-bootstrap`, `go vet ./...`, and `git diff --check` all
+    exited 0. Both required isolation scans produced no output (exit 1), as
+    required. Final status was clean after `24f4c4e`; Task 7 evidence is in
+    `task-7-report.md`.
+  - Fix round: ledger/report reconciliation committed separately after review;
+    broad tests were not rerun because implementation code was unchanged.

@@ -111,3 +111,35 @@ test: verify control plane command phase
 No acceptance or isolation concerns remain from the required verification.
 Outbox dispatch remains intentionally out of scope for Phase 1, as documented
 by the Phase 1 architecture and control-plane README.
+
+## Fix-Round Evidence
+
+This focused review fix round changed only the ignored SDD ledger and this
+report. No implementation code was changed, and broad tests were not rerun.
+
+- Updated `progress.md` to mark Task 7 complete with verification commit
+  `24f4c4e`.
+- Reconciled the brief's prescribed `git add backend docs Makefile` wording
+  with repository reality: that command did not stage implementation changes;
+  the actual `24f4c4e` commit was report-only. Because the report and ledger
+  are under the ignored SDD workspace, they require explicit `git add -f`.
+- Focused checks run for this fix round:
+  - `git check-ignore -v .superpowers/sdd/2026-08-19-control-plane-phase1-team-membership-operations-outbox/progress.md .superpowers/sdd/2026-08-19-control-plane-phase1-team-membership-operations-outbox/task-7-report.md` exited 0 and confirmed the ignore rule.
+  - `git diff --check` before staging exited 0.
+  - `git add -f ... && git diff --cached --check` exited 0 before commit.
+  - `git show --format= --name-status 24f4c4e` confirmed the prior commit
+    contains only `task-7-report.md`.
+
+The fix-round commit is intentionally separate and contains only the ledger
+and report updates. Final status and log after the ledger update:
+
+```text
+git status --short --untracked-files=all
+# no output (clean worktree)
+
+357675e (HEAD -> codex/phase1-team-commands) docs: reconcile phase1 task7 ledger
+24f4c4e test: verify control plane command phase
+615914f chore: record phase1 task6 review
+851edbb feat: wire control plane command runtime
+d73ee0b chore: record phase1 task5 review
+```
