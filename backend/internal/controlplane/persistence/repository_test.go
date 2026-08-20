@@ -83,6 +83,27 @@ func TestCreateMembershipMapsActivePairUniquenessToStableError(t *testing.T) {
 	require.ErrorIs(t, err, ErrMembershipAlreadyActive)
 }
 
+func TestTeamSlugDuplicateClassifierRecognizesSQLiteAndMySQLMariaDBFormats(t *testing.T) {
+	tests := []struct {
+		name    string
+		message string
+		want    bool
+	}{
+		{name: "sqlite column", message: "UNIQUE constraint failed: teams.slug", want: true},
+		{name: "sqlite unique index", message: "UNIQUE constraint failed: index 'uk_teams_slug'", want: true},
+		{name: "mysql key", message: "Error 1062 (23000): Duplicate entry 'platform' for key 'uk_teams_slug'", want: true},
+		{name: "mariadb qualified key", message: "Error 1062 (23000): Duplicate entry 'platform' for key 'controlplane.uk_teams_slug'", want: true},
+		{name: "unrelated duplicate", message: "Error 1062 (23000): Duplicate entry 'user@example.com' for key 'uk_users_email'", want: false},
+		{name: "unrelated sqlite unique", message: "UNIQUE constraint failed: users.email", want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, isTeamSlugDuplicateError(errors.New(tt.message)))
+		})
+	}
+}
+
 func TestRunCommandUsesOperationTimestampForExpectedFailure(t *testing.T) {
 	db := newTestDB(t)
 	actor := seedUser(t, db, identity.UserStatusActive, "command-timestamp@example.com")

@@ -182,6 +182,7 @@ type fakeReader struct {
 	userErr       error
 	membership    team.MembershipContext
 	membershipErr error
+	platformRole  team.PlatformRoleBinding
 }
 
 func (r *fakeReader) FindUser(context.Context, uuid.UUID) (identity.User, error) {
@@ -195,6 +196,13 @@ func (r *fakeReader) ListEffectiveMemberships(context.Context, uuid.UUID, time.T
 }
 func (r *fakeReader) FindEffectiveMembership(context.Context, uuid.UUID, uuid.UUID, time.Time) (team.MembershipContext, error) {
 	return r.membership, r.membershipErr
+}
+
+func (r *fakeReader) FindEffectivePlatformAdmin(context.Context, uuid.UUID, time.Time) (team.PlatformRoleBinding, error) {
+	if r.platformRole.ID == uuid.Nil {
+		return team.PlatformRoleBinding{}, team.ErrPlatformRoleRequired
+	}
+	return r.platformRole, nil
 }
 
 type fakePinger struct{ err error }

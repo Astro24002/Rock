@@ -154,6 +154,30 @@ func TestPlatformAdminCommandUsesPlatformScopeWithoutMembership(t *testing.T) {
 	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipRole)
 }
 
+func TestPlatformAdminMembershipCommandPrefersPlatformScopeOverViewerMembership(t *testing.T) {
+	service := &fakeCommandService{operationID: uuid.New()}
+	router := newCommandTestRouter(t, commandFixture{
+		commands:       service,
+		membershipRole: team.RoleViewer,
+		platformRole: team.PlatformRoleBinding{
+			ID: uuid.New(), UserID: httpUserID, Role: team.PlatformRoleAdmin, Scope: team.PlatformScopePlatform,
+			Status: team.BindingStatusActive, EffectiveAt: httpNow.Add(-time.Hour),
+		},
+	})
+	path := "/v1/teams/" + httpTeamID.String() + "/memberships"
+
+	response := performJSONRequest(router, http.MethodPost, path, `{"user_id":"`+uuid.NewString()+`","role":"developer"}`, "Bearer valid-token", map[string][]string{
+		"Idempotency-Key": {"platform-over-viewer"}, "X-Active-Team-Id": {httpTeamID.String()},
+	})
+
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Len(t, service.grantCalls, 1)
+	require.Equal(t, scope.ScopePlatform, service.grantCalls[0].actor.Scope.ScopeType)
+	require.Nil(t, service.grantCalls[0].actor.Scope.ActiveTeamID)
+	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipID)
+	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipRole)
+}
+
 func TestRevokeMembershipCommandForwardsPathUUIDsAndReturnsOperationID(t *testing.T) {
 	operationID := uuid.New()
 	service := &fakeCommandService{operationID: operationID}
@@ -259,6 +283,7 @@ type commandFixture struct {
 	commands         *fakeCommandService
 	membershipErr    error
 	membershipRole   team.Role
+	platformRole     team.PlatformRoleBinding
 	requireTeamScope bool
 }
 
@@ -273,6 +298,7 @@ func newCommandTestRouter(t *testing.T, input commandFixture) http.Handler {
 	reader := &fakeReader{
 		user:          identity.User{ID: httpUserID, Email: "user@example.com", DisplayName: "User", Status: identity.UserStatusActive, ProfileVersion: 1},
 		membershipErr: input.membershipErr,
+		platformRole:  input.platformRole,
 		membership: team.MembershipContext{
 			Team:       team.Team{ID: httpTeamID, Slug: "delivery", Name: "Delivery", Status: team.TeamStatusActive, ConfigVersion: 1},
 			Membership: team.Membership{ID: httpMemberID, UserID: httpUserID, TeamID: httpTeamID, Role: role, Status: team.MembershipStatusActive, EffectiveAt: httpNow.Add(-time.Hour)},
@@ -281,7 +307,11 @@ func newCommandTestRouter(t *testing.T, input commandFixture) http.Handler {
 	return httpapi.NewRouter(httpapi.Dependencies{
 		Authenticator: testkit.Authenticator{Token: "valid-token", Principal: authn.Principal{Subject: httpUserID, AuthenticatedAt: httpNow.Add(-time.Minute)}},
 		Identity:      identity.NewService(reader), Teams: team.NewService(reader, testkit.FixedClock{Time: httpNow}),
-		Scope: scope.NewResolver(reader, testkit.FixedClock{Time: httpNow}), Readiness: fakePinger{}, Commands: input.commands,
+		Scope:         scope.NewResolver(reader, testkit.FixedClock{Time: httpNow}),
+		PlatformRoles: reader,
+		Clock:         testkit.FixedClock{Time: httpNow},
+		Readiness:     fakePinger{},
+		Commands:      input.commands,
 	})
 }
 

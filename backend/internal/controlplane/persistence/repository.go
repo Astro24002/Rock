@@ -377,7 +377,7 @@ func (r *Repository) CreateOutbox(ctx context.Context, value outbox.Message) err
 func (r *Repository) CreateTeam(ctx context.Context, value team.Team) error {
 	row := rowFromTeam(value)
 	err := r.db.WithContext(ctx).Create(&row).Error
-	if err != nil && strings.Contains(strings.ToLower(err.Error()), "unique") && strings.Contains(strings.ToLower(err.Error()), "slug") {
+	if isTeamSlugDuplicateError(err) {
 		return ErrTeamSlugAlreadyExists
 	}
 	return err
@@ -400,6 +400,15 @@ func isOperationIdempotencyKeyError(err error) bool {
 	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
 	return duplicate && (strings.Contains(message, "uk_operations_actor_key") ||
 		(strings.Contains(message, "operations") && strings.Contains(message, "idempotency")))
+}
+
+func isTeamSlugDuplicateError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_teams_slug") || strings.Contains(message, "teams.slug"))
 }
 
 func isActiveMembershipKeyError(err error) bool {

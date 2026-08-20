@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -27,6 +28,14 @@ type TeamScopeResolver interface {
 	ResolveTeam(context.Context, controlscope.TeamRequest) (controlscope.RequestScope, error)
 }
 
+type PlatformRoleReader interface {
+	FindEffectivePlatformAdmin(context.Context, uuid.UUID, time.Time) (team.PlatformRoleBinding, error)
+}
+
+type Clock interface {
+	Now() time.Time
+}
+
 type Readiness interface {
 	Ping(context.Context) error
 }
@@ -42,6 +51,8 @@ type Dependencies struct {
 	Identity      IdentityQueries
 	Teams         TeamQueries
 	Scope         TeamScopeResolver
+	PlatformRoles PlatformRoleReader
+	Clock         Clock
 	Readiness     Readiness
 	Commands      Commands
 }
@@ -61,7 +72,7 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	teamScoped.GET("/context", h.teamContext)
 	commands := authenticated.Group("", idempotencyKeyMiddleware())
 	commands.POST("/teams", platformCommandScopeMiddleware(), h.createTeam)
-	teamCommands := commands.Group("/teams/:team_id", commandScopeMiddleware(dependencies.Scope))
+	teamCommands := commands.Group("/teams/:team_id", commandScopeMiddleware(dependencies.Scope, dependencies.PlatformRoles, dependencies.Clock))
 	teamCommands.POST("/memberships", h.grantMembership)
 	teamCommands.POST("/memberships/:membership_id/revoke", h.revokeMembership)
 	router.NoRoute(func(c *gin.Context) {

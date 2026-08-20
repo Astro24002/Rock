@@ -54,6 +54,25 @@ func TestRepositoryBackedCreateTeamConcurrentReplayAndConflict(t *testing.T) {
 	require.ErrorIs(t, err, ErrIdempotencyConflict)
 }
 
+func TestRepositoryBackedCreateTeamDuplicateSlugPersistsExpectedFailureWithoutOutbox(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	db, repo := newCommandDB(t)
+	actorID := seedCommandUser(t, db, "duplicate-slug@example.com")
+	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
+	actor := platformActor(actorID, "request-duplicate-slug")
+
+	_, err := service.CreateTeam(context.Background(), actor, "duplicate-first", CreateTeam{Slug: "duplicate", Name: "First"})
+	require.NoError(t, err)
+	failed, err := service.CreateTeam(context.Background(), actor, "duplicate-second", CreateTeam{Slug: "duplicate", Name: "Second"})
+
+	require.ErrorIs(t, err, ErrTeamSlugAlreadyExists)
+	require.Equal(t, operation.StatusFailed, failed.Status)
+	require.Equal(t, CodeTeamSlugAlreadyExists, failed.ErrorCode)
+	require.Equal(t, int64(1), commandTableCount(t, db, "teams"))
+	require.Equal(t, int64(2), commandTableCount(t, db, "operations"))
+	require.Equal(t, int64(1), commandTableCount(t, db, "outbox_messages"))
+}
+
 func TestRepositoryBackedConcurrentDifferentPayloadsReturnOneConflict(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	db, repo := newCommandDB(t)

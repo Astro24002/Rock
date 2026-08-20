@@ -101,6 +101,8 @@ func buildRouter(repository *persistence.Repository, authenticator authn.Authent
 		Identity:      identity.NewService(repository),
 		Teams:         team.NewService(repository, clock),
 		Scope:         scope.NewResolver(repository, clock),
+		PlatformRoles: repository,
+		Clock:         clock,
 		Readiness:     repository,
 		Commands:      commands,
 	})

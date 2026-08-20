@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"rock/internal/controlplane/authn"
 	"rock/internal/controlplane/identity"
 	controlscope "rock/internal/controlplane/scope"
+	"rock/internal/controlplane/team"
 )
 
 const (
@@ -165,7 +167,7 @@ func platformCommandScopeMiddleware() gin.HandlerFunc {
 	}
 }
 
-func commandScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
+func commandScopeMiddleware(resolver TeamScopeResolver, platformRoles PlatformRoleReader, clock Clock) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		values := c.Request.Header.Values(headerTeamID)
 		if len(values) == 0 {
@@ -186,6 +188,17 @@ func commandScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
 		})
 		switch {
 		case err == nil:
+			platformAdmin, roleErr := hasActivePlatformAdmin(c.Request.Context(), currentSession.User.ID, platformRoles, clock)
+			if roleErr != nil {
+				writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+				c.Abort()
+				return
+			}
+			if platformAdmin {
+				c.Set(contextScope, platformScope(c))
+				c.Next()
+				return
+			}
 			c.Set(contextScope, resolved)
 			c.Next()
 			return
@@ -201,6 +214,21 @@ func commandScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
 		}
 		c.Abort()
 	}
+}
+
+func hasActivePlatformAdmin(ctx context.Context, userID uuid.UUID, platformRoles PlatformRoleReader, clock Clock) (bool, error) {
+	if platformRoles == nil || clock == nil {
+		return false, nil
+	}
+	now := clock.Now().UTC()
+	binding, err := platformRoles.FindEffectivePlatformAdmin(ctx, userID, now)
+	if errors.Is(err, team.ErrPlatformRoleRequired) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return binding.UserID == userID && binding.EffectiveAtTime(now), nil
 }
 
 func platformScope(c *gin.Context) controlscope.RequestScope {
