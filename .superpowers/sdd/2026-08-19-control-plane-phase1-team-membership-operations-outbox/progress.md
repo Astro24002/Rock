@@ -55,5 +55,8 @@
   - Implementer commits: `82cdc41`, follow-up `24e6bb9`
   - Review: Spec passed; follow-up closed idempotency key length, stable-code documentation, and router regression-test gaps.
   - Verification: focused HTTP/command/authorization tests, full control-plane/race tests, `go vet`, `git diff --check`, isolation scans
-- Task 6: pending
+- Task 6: complete
+  - Implementer commit: `851edbb`
+  - Review: Approved with no Critical/Important/Minor findings.
+  - Verification: `make controlplane-test`, `make controlplane-build`, focused runtime smoke test, `go vet ./...`, `git diff --check`, migration fallback and isolation checks
 - Task 7: pending
