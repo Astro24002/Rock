@@ -137,7 +137,7 @@ and report updates. Final status and log after the ledger update:
 git status --short --untracked-files=all
 # no output (clean worktree)
 
-357675e (HEAD -> codex/phase1-team-commands) docs: reconcile phase1 task7 ledger
+a6896f1 (HEAD -> codex/phase1-team-commands) docs: reconcile phase1 task7 ledger
 24f4c4e test: verify control plane command phase
 615914f chore: record phase1 task6 review
 851edbb feat: wire control plane command runtime
