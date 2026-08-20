@@ -75,3 +75,17 @@
     `task-7-report.md`.
   - Fix round: ledger/report reconciliation committed separately after review;
     broad tests were not rerun because implementation code was unchanged.
+
+## Final Review
+
+- Final whole-branch review initially found two Important production issues:
+  MariaDB/MySQL duplicate Team slug classification and platform-admin scope
+  precedence when a Team Membership is also present.
+- Final fix commit: `3419176 fix: close phase1 command review findings`
+- Scoped re-review: both findings addressed; no Critical/Important/Minor
+  findings remain.
+- Final verification at `3419176`: `go test -count=1 -race
+  ./internal/controlplane/...`, `go test -count=1 ./...`, `go build -a
+  ./cmd/controlplane ./cmd/controlplane-bootstrap`, `go vet ./...`, and
+  `git diff --check` all exited 0. Both isolation scans produced no output
+  (exit 1). Worktree is clean.
