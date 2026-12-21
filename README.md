@@ -1,16 +1,37 @@
 # Rock Control Plane
 
-This repository now contains only the standalone Rock control-plane Phase 0 implementation and its architecture documents.
+Rock is an application delivery and operations platform. Its core workflow is CI/CD, application delivery and runtime visibility. Branch-based cloud Workspaces are optional.
 
-Phase 0 provides:
+Start with the [product and engineering index](docs/README.md) for the target architecture, [implementation plan](docs/rock/implementation.md) and the distinction between shipped foundations and planned capabilities. Run `python3 docs/rock/plan.py` from the repository root to validate the backlog and identify the next task.
+
+For Kubernetes deployment, see the [Rock Helm chart](charts/rock/README.md) and [v0.1.0 release notes](docs/rock/releases/v0.1.0.md). The release includes a Helm package, a Linux/amd64 control-plane image archive and SHA-256 checksums. Production execution remains disabled.
+
+The current backend provides:
 
 - UUID-based user identity
 - Teams and time-bounded memberships
 - Independent platform roles
+- Email/password registration and login, persistent browser sessions, password changes and user/team administration
 - Explicit team request scope
-- RS256 identity-token verification
 - Read-only identity and team-context APIs
 - One-time empty-schema bootstrap
+- Team membership commands with transactional Operations and Outbox records
+- Team-scoped Project registry for multiple Git repositories, with idempotent creation
+- Project CI via Argo Workflows, team workflow definitions, artifact registry browsing, and delivery environment and target configuration
+- Project-scoped Workspace authority records with generated names, pinned Commit/image references, and independent notes
+- Platform and team development-environment catalogues with immutable image versions and pinned Workspace references
+- Versioned project defaults for development environments, with Workspace inheritance and explicit overrides
+- An optional Docker Workspace worker with leased events, persistent code volumes, readiness checks and explicit failure retry
+- An authenticated Web IDE gateway with isolated Workspace origins, single-use tickets and HTTP/WebSocket proxying
+- Personal SSH public keys and a restricted Workspace jump gateway
+- Continuous Workspace health observations with expiry and connection revocation
+- Isolated environment image contract checks with execution history and disposable resources
+- Environment image builds from pinned base versions and explicit scripts, with registry publication and immutable version saving
+- Encrypted Git HTTPS, registry and model credentials with metadata-only queries and transactional revocation
+- Explicit project Git credential grants and private HTTPS checkout in a trusted disposable helper
+- Version-bound Registry pull grants and explicit private publication credentials for reusable environment images
+- Verified personal Codex / Claude Code model bindings, third-party providers and explicit Workspace credential delivery
+- An embedded web console with separate project, Workspace, environment, personal settings and diagnostics routes for exercising the live control-plane API
 
 The removed legacy application service, frontend, workflow service, artifact service, CI foundation, old migrations, and old database are intentionally not part of this repository state. The control plane does not import, start, or inspect them.
 
@@ -20,11 +41,13 @@ The removed legacy application service, frontend, workflow service, artifact ser
 backend/
   cmd/controlplane/              API runtime
   cmd/controlplane-bootstrap/    one-time governance bootstrap
+  cmd/controlplane-worker/       leased Workspace runtime worker
+  cmd/controlplane-gateway/      authenticated Web IDE gateway
   controlplane/migrations/       independent schema migrations
   internal/controlplane/         domain, auth, scope, persistence, HTTP
   controlplane/README.md         deployment and API workflow
-docs/superpowers/specs/          architecture design
-docs/superpowers/plans/          Phase 0 implementation plan
+docs/rock/                       product, architecture, contracts, operations and prioritized backlog
+docs/superpowers/                subsystem designs and historical plans
 ```
 
 ## Requirements
@@ -32,7 +55,6 @@ docs/superpowers/plans/          Phase 0 implementation plan
 - Go 1.25+
 - MariaDB 11+ or compatible MySQL
 - `migrate` CLI for production schema migration
-- An external identity provider issuing RS256 JWTs
 
 ## Verify
 
@@ -45,10 +67,24 @@ git diff --check
 
 ## Run
 
+For an isolated local development environment with a database and a development identity:
+
+```bash
+make controlplane-dev-up
+```
+
+Open `http://127.0.0.1:8090/login`, or register at `/register`. Administrator credentials are stored in the ignored `.local/controlplane-dev/bootstrap.json` and `login-password.txt`. Users register with email/password and administrators assign their teams. See [local development setup](dev/controlplane/README.md) for account configuration, port selection, and persistent state.
+
+For deployment with an external database:
+
 Configure the `ROCK_CONTROL_PLANE_*` variables documented in [backend/controlplane/README.md](backend/controlplane/README.md), migrate the dedicated database, bootstrap the first governance user/team, then run:
 
 ```bash
 make controlplane-run
 ```
 
-Architecture source: [Phase 0 identity and team scope design](docs/superpowers/specs/2026-08-17-control-plane-phase0-identity-team-scope-design.md).
+The web console is served at `/`. Enable the Docker Worker, IDE gateway and local image registry with `make controlplane-dev-worker-up` to prepare a Git repository at the pinned Commit, create a persistent volume, check services and open the Web IDE from the Workspace list. Each Workspace uses an isolated browser origin; the gateway never receives the control-plane login cookie. Owners and administrators can pause, resume and recycle instances while retaining persistent files and notes. Public-key SSH connections use a restricted jump gateway and retain user private keys on the client. Development environments can build and publish new image versions from explicit scripts without exporting Workspace data. Administrators can grant their Git HTTPS credential to a project; a trusted helper prepares private code without exposing the credential to user images. Team environment versions can bind Registry credentials for private image pulls, checks and base-image builds. Builds can explicitly authorize private publication, and the resulting version retains its output credential for later pulls. The Engine receives authentication without exposing it to user containers. See the [private Git design](docs/superpowers/specs/2026-10-30-private-git-workspace-design.md), [private Registry design](docs/superpowers/specs/2026-10-30-private-registry-design.md) and [credential storage design](docs/superpowers/specs/2026-10-30-credential-storage-design.md).
+
+The [Workspace design](docs/superpowers/specs/2026-10-10-ai-workspace-ide-model-provider-design.md) covers the optional development experience. The delivery path connects [tracked artifacts and verification](docs/rock/artifact-plan.md) to application releases, non-production deployments, runtime inspection and rollback.
+
+Implemented governance foundation: [Phase 0 identity and team scope design](docs/superpowers/specs/2026-08-17-control-plane-phase0-identity-team-scope-design.md).

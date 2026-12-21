@@ -1,0 +1,56 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: rock-delivery-smoke
+  namespace: rock-dev-ci
+spec:
+  serviceAccountName: rock-ci
+  entrypoint: publish
+  activeDeadlineSeconds: 600
+  ttlStrategy:
+    secondsAfterCompletion: 3600
+  arguments:
+    parameters:
+      - name: repository
+      - name: branch
+      - name: commit
+      - name: run_id
+      - name: registry
+      - name: registry-namespace
+      - name: image-user
+        value: "1000:1000"
+  templates:
+    - name: publish
+      container:
+        image: registry.invalid/ci-fixture:replace
+        command: [/publish]
+        args:
+          - "{{workflow.parameters.repository}}"
+          - "{{workflow.parameters.branch}}"
+          - "{{workflow.parameters.commit}}"
+          - "{{workflow.parameters.run_id}}"
+          - "{{workflow.parameters.registry}}"
+          - "{{workflow.parameters.registry-namespace}}"
+          - "{{workflow.parameters.image-user}}"
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: "2"
+            memory: 1Gi
+      outputs:
+        parameters:
+          - name: artifact_reference
+            globalName: artifact_reference
+            valueFrom:
+              path: /tmp/artifact-reference
+          - name: artifact_digest
+            globalName: artifact_digest
+            valueFrom:
+              path: /tmp/artifact-digest

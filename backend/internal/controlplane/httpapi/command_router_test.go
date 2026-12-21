@@ -18,6 +18,7 @@ import (
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/identity"
 	"rock/internal/controlplane/operation"
+	"rock/internal/controlplane/repobrowse"
 	"rock/internal/controlplane/scope"
 	"rock/internal/controlplane/team"
 	"rock/internal/controlplane/testkit"
@@ -144,7 +145,7 @@ func TestPlatformAdminCommandUsesPlatformScopeWithoutMembership(t *testing.T) {
 	path := "/v1/teams/" + httpTeamID.String() + "/memberships"
 
 	response := performJSONRequest(router, http.MethodPost, path, `{"user_id":"`+uuid.NewString()+`","role":"developer"}`, "Bearer valid-token", map[string][]string{
-		"Idempotency-Key": {"platform-grant"}, "X-Active-Team-Id": {httpTeamID.String()},
+		"Idempotency-Key": {"platform-grant"},
 	})
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Len(t, service.grantCalls, 1)
@@ -154,7 +155,7 @@ func TestPlatformAdminCommandUsesPlatformScopeWithoutMembership(t *testing.T) {
 	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipRole)
 }
 
-func TestPlatformAdminMembershipCommandPrefersPlatformScopeOverViewerMembership(t *testing.T) {
+func TestExplicitTeamContextDoesNotEscalatePlatformAdmin(t *testing.T) {
 	service := &fakeCommandService{operationID: uuid.New()}
 	router := newCommandTestRouter(t, commandFixture{
 		commands:       service,
@@ -172,10 +173,8 @@ func TestPlatformAdminMembershipCommandPrefersPlatformScopeOverViewerMembership(
 
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Len(t, service.grantCalls, 1)
-	require.Equal(t, scope.ScopePlatform, service.grantCalls[0].actor.Scope.ScopeType)
-	require.Nil(t, service.grantCalls[0].actor.Scope.ActiveTeamID)
-	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipID)
-	require.Nil(t, service.grantCalls[0].actor.Scope.MembershipRole)
+	require.Equal(t, scope.ScopeTeam, service.grantCalls[0].actor.Scope.ScopeType)
+	require.Equal(t, team.RoleViewer, *service.grantCalls[0].actor.Scope.MembershipRole)
 }
 
 func TestRevokeMembershipCommandForwardsPathUUIDsAndReturnsOperationID(t *testing.T) {
@@ -280,11 +279,15 @@ func TestCommandMapsAuthorizationAndRevokeErrorsWithoutLeakingInternals(t *testi
 }
 
 type commandFixture struct {
-	commands         *fakeCommandService
-	membershipErr    error
-	membershipRole   team.Role
-	platformRole     team.PlatformRoleBinding
-	requireTeamScope bool
+	repositoryBrowser  *repobrowse.Service
+	commands           *fakeCommandService
+	projectCommands    httpapi.ProjectCommands
+	credentialCommands httpapi.CredentialCommands
+	credentials        httpapi.CredentialQueries
+	membershipErr      error
+	membershipRole     team.Role
+	platformRole       team.PlatformRoleBinding
+	requireTeamScope   bool
 }
 
 func newCommandTestRouter(t *testing.T, input commandFixture) http.Handler {
@@ -305,13 +308,17 @@ func newCommandTestRouter(t *testing.T, input commandFixture) http.Handler {
 		},
 	}
 	return httpapi.NewRouter(httpapi.Dependencies{
-		Authenticator: testkit.Authenticator{Token: "valid-token", Principal: authn.Principal{Subject: httpUserID, AuthenticatedAt: httpNow.Add(-time.Minute)}},
-		Identity:      identity.NewService(reader), Teams: team.NewService(reader, testkit.FixedClock{Time: httpNow}),
-		Scope:         scope.NewResolver(reader, testkit.FixedClock{Time: httpNow}),
-		PlatformRoles: reader,
-		Clock:         testkit.FixedClock{Time: httpNow},
-		Readiness:     fakePinger{},
-		Commands:      input.commands,
+		RepositoryBrowser: input.repositoryBrowser,
+		Authenticator:     testkit.Authenticator{Token: "valid-token", Principal: authn.Principal{Subject: httpUserID, AuthenticatedAt: httpNow.Add(-time.Minute)}},
+		Identity:          identity.NewService(reader), Teams: team.NewService(reader, testkit.FixedClock{Time: httpNow}),
+		Scope:              scope.NewResolver(reader, testkit.FixedClock{Time: httpNow}),
+		PlatformRoles:      reader,
+		Clock:              testkit.FixedClock{Time: httpNow},
+		Readiness:          fakePinger{},
+		Commands:           input.commands,
+		ProjectCommands:    input.projectCommands,
+		CredentialCommands: input.credentialCommands,
+		Credentials:        input.credentials,
 	})
 }
 

@@ -1,0 +1,200 @@
+'use strict';
+
+(() => {
+  const pages = [...document.querySelectorAll('[data-page]')];
+  const paths = new Set(pages.map(page => page.dataset.page));
+  const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability']);
+  const links = [...document.querySelectorAll('.side-link')];
+  const byID = id => document.getElementById(id);
+  const sidebar = byID('sidebar');
+  const toggle = byID('sidebar-toggle');
+  const narrow = matchMedia('(max-width: 760px)');
+  const search = byID('search-dialog');
+  const input = byID('search-input');
+  const results = byID('search-results');
+  const teamSelect = byID('team-select');
+  let currentPath = '';
+  let identityReady = false;
+
+  for (const node of document.querySelectorAll('[data-icon]')) {
+    node.insertAdjacentHTML('afterbegin', ROCK_ICONS[node.dataset.icon]);
+  }
+  function setSidebar(open) {
+    sidebar.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    if (open) revealActiveLink();
+  }
+  function revealActiveLink() {
+    const active = sidebar.querySelector('.active');
+    if (!active || !active.offsetHeight) return;
+    const group = active.closest('.nav-group');
+    const inset = 10;
+    const bottom = active.offsetTop + active.offsetHeight + inset;
+    const top = (group && bottom - group.offsetTop + inset <= sidebar.clientHeight
+      ? group.offsetTop : active.offsetTop) - inset;
+    if (top < sidebar.scrollTop) sidebar.scrollTop = top;
+    else if (bottom > sidebar.scrollTop + sidebar.clientHeight) sidebar.scrollTop = bottom - sidebar.clientHeight;
+  }
+  window.addEventListener('resize', revealActiveLink);
+  setSidebar(!narrow.matches);
+  narrow.addEventListener('change', () => setSidebar(!narrow.matches));
+  toggle.addEventListener('click', () => {
+    setSidebar(sidebar.hidden);
+    if (narrow.matches && !sidebar.hidden) sidebar.querySelector('.side-link').focus();
+  });
+  sidebar.addEventListener('focusout', event => {
+    if (narrow.matches && event.relatedTarget && !sidebar.contains(event.relatedTarget) && event.relatedTarget !== toggle) setSidebar(false);
+  });
+  document.addEventListener('pointerdown', event => {
+    if (narrow.matches && !sidebar.contains(event.target) && !toggle.contains(event.target)) setSidebar(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && narrow.matches && !sidebar.hidden) {
+      setSidebar(false);
+      toggle.focus();
+    }
+  });
+
+  function permitted(path) {
+    if (path.startsWith('/team/')) {
+      return state.user && RockRoles.has(selectedMembership(), 'admin');
+    }
+    if (path === '/admin' || path.startsWith('/admin/')) return state.user?.platform_admin;
+    return true;
+  }
+
+  function syncAccess() {
+    identityReady = true;
+    search.close();
+    if (!permitted(currentPath)) navigate('/workbench', {replace: true});
+    else requestAnimationFrame(revealActiveLink);
+  }
+  document.addEventListener('rock-identity', syncAccess);
+  teamSelect.addEventListener('change', syncAccess);
+
+  function groupName(link) {
+    return link.closest('.nav-group')?.querySelector('.nav-group-title').textContent ||
+      link.closest('.admin-tabs')?.getAttribute('aria-label') || 'Rock';
+  }
+
+  function updateResults() {
+    const query = input.value.trim().toLowerCase();
+    results.replaceChildren();
+    function add(name, group, href, icon, keywords = '') {
+      if (![name, group, keywords].some(value => value.toLowerCase().includes(query))) return;
+      const entry = document.createElement('a');
+      entry.href = href;
+      entry.innerHTML = ROCK_ICONS[icon];
+      const category = document.createElement('small');
+      category.textContent = group;
+      entry.append(name, category);
+      results.append(entry);
+    }
+    for (const link of [...links, ...document.querySelectorAll('.workspace-tabs a')]) {
+      if (!permitted(link.pathname)) continue;
+      const title = link.getAttribute('aria-label') || link.textContent;
+      add(title, groupName(link), link.href, link.dataset.icon || 'Settings2', link.pathname);
+    }
+    if (query && teamSelect.value) {
+      for (const project of state.projects) {
+        const params = new URLSearchParams({team: teamSelect.value, project: project.id});
+        add(project.name, '工程项目', '/projects/detail?' + params, 'FolderGit2', [project.slug, project.project_number].join(' '));
+      }
+    }
+    if (!results.childElementCount) results.textContent = '没有匹配项';
+    results.scrollTop = 0;
+  }
+  byID('global-search').addEventListener('click', () => {
+    input.value = '';
+    updateResults();
+    search.showModal();
+  });
+  search.querySelector('button').addEventListener('click', () => search.close());
+  input.addEventListener('input', updateResults);
+  search.addEventListener('keydown', event => {
+    if (event.target === input && event.key === 'Enter' && !event.isComposing) results.querySelector('a')?.click();
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = [input, ...results.querySelectorAll('a')];
+    const offset = event.key === 'ArrowDown' ? 1 : -1;
+    items[(items.indexOf(event.target) + offset + items.length) % items.length].focus();
+  });
+
+  function legacyPath(hash) {
+    if (!hash) return '';
+    const target = document.getElementById(hash.slice(1));
+    return target?.closest('[data-page]')?.dataset.page || '';
+  }
+
+  function render(path, focus) {
+    if (identityReady && !permitted(path)) return navigate('/workbench', {replace: true, focus});
+    search.close();
+    if (narrow.matches) setSidebar(false);
+    if (currentPath && currentPath !== path) document.getElementById('auth-error').hidden = true;
+    currentPath = path;
+    const inAdmin = path === '/admin' || path.startsWith('/admin/');
+    document.body.classList.toggle('in-admin', inAdmin);
+    for (const page of pages) page.hidden = page.dataset.page !== path;
+    const activePath = path === '/projects/detail' ? '/projects' : path;
+    const activeLink = links.find(link => link.pathname === activePath);
+    const tab = document.querySelector('.admin-tabs a[href="' + path + '"]');
+    for (const nav of document.querySelectorAll('.workspace-tabs')) nav.hidden = !tab || !nav.contains(tab);
+    for (const link of links) {
+      link.classList.toggle('active', link === activeLink);
+      if (link === activeLink) link.setAttribute('aria-current', link.pathname === path ? 'page' : 'location');
+      else link.removeAttribute('aria-current');
+    }
+    revealActiveLink();
+    for (const link of document.querySelectorAll('.admin-tabs a, .account-dropdown a')) {
+      if (link.pathname === path) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+    const title = pages.find(page => page.dataset.page === path)?.querySelector('h1')?.textContent || 'Rock';
+    byID('page-group').textContent = groupName(activeLink || tab);
+    byID('page-title').textContent = title;
+    document.title = title + ' · Rock';
+    document.dispatchEvent(new CustomEvent('rock-navigation', {detail: {path}}));
+    if (focus) {
+      document.getElementById('main').focus({preventScroll: true});
+      window.scrollTo({top: 0, behavior: 'instant'});
+    }
+  }
+
+  function navigate(path, {replace = false, focus = true, search = ''} = {}) {
+    if (path === '/login') {
+      if (replace) location.replace(path);
+      else location.assign(path);
+      return;
+    }
+    if (!paths.has(path)) return;
+    const destination=path+(queryPaths.has(path)?search:'');
+    if (location.pathname+location.search !== destination || location.hash) {
+      history[replace ? 'replaceState' : 'pushState'](null, '', destination);
+    }
+    render(path, focus);
+  }
+
+  function restore(focus) {
+    const legacy = legacyPath(location.hash);
+    if (legacy || location.pathname === '/') {
+      navigate(legacy || '/login', {replace: true, focus});
+    } else if (paths.has(location.pathname)) {
+      render(location.pathname, focus);
+    }
+  }
+
+  document.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target || link.hasAttribute('download')) return;
+    const url = new URL(link.href, location.href);
+    if (url.origin !== location.origin || (url.search && !queryPaths.has(url.pathname))) return;
+    const path = legacyPath(url.hash) || (!url.hash && paths.has(url.pathname) ? url.pathname : '');
+    if (!path) return;
+    event.preventDefault();
+    navigate(path,{search:url.search});
+  });
+  window.addEventListener('popstate', () => restore(true));
+  window.addEventListener('hashchange', () => restore(true));
+  window.RockNavigation = {navigate};
+  restore(false);
+})();

@@ -16,9 +16,10 @@ var (
 
 type Manifest struct {
 	User struct {
-		ID          uuid.UUID `json:"id"`
-		Email       string    `json:"email"`
-		DisplayName string    `json:"display_name"`
+		ID               uuid.UUID `json:"id"`
+		Email            string    `json:"email"`
+		DisplayName      string    `json:"display_name"`
+		ResourceUsername string    `json:"resource_username,omitempty"`
 	} `json:"user"`
 	Team struct {
 		ID   uuid.UUID `json:"id"`

@@ -5,7 +5,13 @@ vendor/
 *.so
 *.dylib
 backend/controlplane
+!/backend/controlplane/
+/backend/controlplane/*
+!/backend/controlplane/migrations/
+!/backend/controlplane/migrations/*.sql
 backend/controlplane-bootstrap
+backend/controlplane-worker
+backend/controlplane-gateway
 
 # Logs and local configuration
 *.log
@@ -29,6 +35,12 @@ coverage/
 *.temp
 .cache/
 .worktrees/
+.local/
+
+# Site-specific CI drafts and generated release archives
+/backend/internal/controlplane/httpapi/ci-review/
+/dev/argo/*-ci.yaml
+/charts/rock-*.tgz
 
 # Local databases and backups
 *.db

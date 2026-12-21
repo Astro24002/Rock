@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#ffffff">
+  <title>注册 · Rock</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/login.js" defer></script>
+</head>
+<body class="login-page">
+  <main class="login-main">
+    <div class="login-content">
+      <div class="brand login-brand"><span class="brand-mark" aria-hidden="true">R</span><strong>Rock</strong></div>
+      <h1>注册 Rock</h1>
+      <form id="register-form" class="login-form" method="post" action="/v1/auth/register">
+        <div class="field"><label for="register-name">显示名称</label><input id="register-name" name="display_name" required maxlength="200" autocomplete="nickname"></div>
+        <div class="field"><label for="register-email">邮箱</label><input id="register-email" type="email" name="email" required maxlength="320" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+        <div class="field"><label for="register-password">密码</label><input id="register-password" type="password" name="password" required minlength="6" maxlength="72" autocomplete="new-password" aria-describedby="register-password-help"><span id="register-password-help" class="field-help">6 至 72 字节</span></div>
+        <div class="field"><label for="register-confirm">确认密码</label><input id="register-confirm" type="password" required minlength="6" maxlength="72" autocomplete="new-password"></div>
+        <div id="login-feedback" class="inline-feedback" role="status" aria-live="polite" aria-atomic="true" tabindex="-1" hidden></div>
+        <button id="login-submit" class="button primary" type="submit">注册</button>
+      </form>
+      <a class="auth-switch-link" href="/login">已有账号，去登录</a>
+    </div>
+  </main>
+</body>
+</html>

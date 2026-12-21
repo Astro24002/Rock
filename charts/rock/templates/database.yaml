@@ -1,0 +1,55 @@
+{{- range $action := list "migrate" "bootstrap" }}
+{{- $migrate := eq $action "migrate" }}
+{{- if or (and $migrate $.Values.migrations.enabled) (and (not $migrate) $.Release.IsInstall $.Values.bootstrap.enabled) }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $.Release.Name }}-{{ $action }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    {{- include "rock.labels" $ | nindent 4 }}
+    {{- include "rock.versionLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $action }}
+  annotations:
+    helm.sh/hook: {{ ternary "pre-install,pre-upgrade" "pre-install" $migrate | quote }}
+    helm.sh/hook-weight: {{ ternary "-10" "-5" $migrate | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      {{- include "rock.pod" $ | nindent 6 }}
+      automountServiceAccountToken: false
+      # Reuse the Pod while the cluster applies network policies to its IP.
+      restartPolicy: OnFailure
+      containers:
+        - name: {{ $action }}
+          {{- include "rock.container" $ | nindent 10 }}
+          {{- if $migrate }}
+          command: ["/migrate"]
+          args: ["-path", "/migrations", "-database", "$(MIGRATION_URL)", "up"]
+          env:
+            - name: MIGRATION_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.existingSecret | quote }}
+                  key: migration-url
+          {{- else }}
+          command: ["/controlplane-bootstrap"]
+          args: ["-manifest", "/bootstrap/bootstrap.json", "-password-file", "/bootstrap/admin-password.txt"]
+          env:
+            - {{ include "rock.database" $ | indent 14 | trim }}
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+      volumes:
+        - name: bootstrap
+          secret:
+            secretName: {{ required "bootstrap.existingSecret is required" $.Values.bootstrap.existingSecret | quote }}
+            defaultMode: 0440
+          {{- end }}
+{{- end }}
+{{- end }}

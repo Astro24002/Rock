@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
@@ -14,15 +15,25 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"rock/internal/controlplane/account"
+	"rock/internal/controlplane/artifact"
 	"rock/internal/controlplane/authn"
 	"rock/internal/controlplane/authorization"
 	"rock/internal/controlplane/command"
 	"rock/internal/controlplane/config"
+	"rock/internal/controlplane/credential"
+	"rock/internal/controlplane/delivery"
+	"rock/internal/controlplane/environmentbuild"
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/identity"
 	"rock/internal/controlplane/persistence"
+	"rock/internal/controlplane/projectci"
+	"rock/internal/controlplane/repobrowse"
 	"rock/internal/controlplane/scope"
 	"rock/internal/controlplane/team"
+	"rock/internal/controlplane/telemetry"
+	"rock/internal/controlplane/verification"
+	"rock/internal/controlplane/workspaceaccess"
 )
 
 type systemClock struct{}
@@ -45,6 +56,9 @@ func run() error {
 	} else {
 		gin.SetMode(gin.ReleaseMode)
 	}
+	if prefix := os.Getenv("ROCK_ENVIRONMENT_IMAGE_REGISTRY_PREFIX"); prefix != "" && !environmentbuild.ValidRegistryPrefix(prefix) {
+		return errors.New("invalid environment image registry prefix")
+	}
 
 	db, err := openDatabase(cfg.Database)
 	if err != nil {
@@ -58,13 +72,27 @@ func run() error {
 
 	clock := systemClock{}
 	repository := persistence.NewRepository(db)
-	authenticator, err := authn.NewRS256Authenticator(authn.JWTConfig{
-		Issuer: cfg.JWTIssuer, Audience: cfg.JWTAudience, PublicKey: cfg.JWTPublicKey, Clock: clock,
-	})
+	repository.VerificationPolicies, err = verification.LoadPolicies(os.Getenv("ROCK_VERIFICATION_POLICIES_FILE"))
 	if err != nil {
-		return fmt.Errorf("configure identity authentication: %w", err)
+		return fmt.Errorf("load project verification policies: %w", err)
 	}
-	router := buildRouter(repository, authenticator, clock)
+	if err := account.ValidateOrigin(os.Getenv("ROCK_CONTROL_PLANE_PUBLIC_ORIGIN")); err != nil {
+		return err
+	}
+	accessConfig, err := workspaceaccess.LoadConfig()
+	if err != nil {
+		return err
+	}
+	vault, err := credential.LoadVault(os.Getenv("ROCK_CREDENTIAL_KEYRING_FILE"))
+	if err != nil {
+		return err
+	}
+	browser := repobrowse.New(persistence.NewRepositoryBrowserSource(repository, vault))
+	source, err := telemetry.New(os.Getenv("ROCK_PROMETHEUS_URL"), os.Getenv("ROCK_LOKI_URL"), os.Getenv("ROCK_ALERTMANAGER_URL"), os.Getenv("ROCK_JAEGER_URL"))
+	if err != nil {
+		return fmt.Errorf("configure telemetry sources: %w", err)
+	}
+	router := buildRouterWithBrowser(repository, nil, clock, vault, browser, source, accessConfig)
 	srv := &http.Server{
 		Addr: cfg.HTTPAddress, Handler: router,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
@@ -73,6 +101,50 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		browser.Run(ctx)
+	}()
+	defer func() { stop(); <-syncDone }()
+	ciDone := make(chan struct{})
+	go func() {
+		defer close(ciDone)
+		controller := &projectci.Controller{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
+		controller.Run(ctx)
+	}()
+	defer func() { stop(); <-ciDone }()
+	artifactDone := make(chan struct{})
+	go func() {
+		defer close(artifactDone)
+		checks := artifact.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
+		checks.Run(ctx)
+	}()
+	defer func() { stop(); <-artifactDone }()
+	verifyDone := make(chan struct{})
+	go func() {
+		defer close(verifyDone)
+		controller := projectci.VerificationController{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
+		controller.Run(ctx)
+	}()
+	defer func() { stop(); <-verifyDone }()
+	if os.Getenv("ROCK_RUNTIME_OBSERVER") == "true" {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			persistence.NewProjectCIStore(repository, vault).RunObserver(ctx)
+		}()
+		defer func() { stop(); <-done }()
+	}
+	if os.Getenv("ROCK_DIRECT_DEPLOYMENTS") == "true" {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			controller := delivery.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
+			controller.Run(ctx)
+		}()
+		defer func() { stop(); <-done }()
+	}
 	serveErrors := make(chan error, 1)
 	go func() { serveErrors <- srv.ListenAndServe() }()
 
@@ -93,18 +165,56 @@ func run() error {
 	return nil
 }
 
-func buildRouter(repository *persistence.Repository, authenticator authn.Authenticator, clock interface{ Now() time.Time }) *gin.Engine {
+func buildRouter(repository *persistence.Repository, authenticator authn.Authenticator, clock interface{ Now() time.Time }, accessConfigs ...workspaceaccess.Config) *gin.Engine {
+	return buildRouterWithVault(repository, authenticator, clock, nil, accessConfigs...)
+}
+func buildRouterWithVault(repository *persistence.Repository, authenticator authn.Authenticator, clock interface{ Now() time.Time }, vault *credential.Vault, accessConfigs ...workspaceaccess.Config) *gin.Engine {
+	source, _ := telemetry.New("", "", "")
+	return buildRouterWithBrowser(repository, authenticator, clock, vault, repobrowse.New(persistence.NewRepositoryBrowserSource(repository, vault)), source, accessConfigs...)
+}
+
+func buildRouterWithBrowser(repository *persistence.Repository, authenticator authn.Authenticator, clock interface{ Now() time.Time }, vault *credential.Vault, browser *repobrowse.Service, source *telemetry.Client, accessConfigs ...workspaceaccess.Config) *gin.Engine {
 	authorizer := authorization.NewService(repository, repository, clock)
-	commands := command.NewService(repository, authorizer, clock)
+	prefix := os.Getenv("ROCK_ENVIRONMENT_IMAGE_REGISTRY_PREFIX")
+	commands := command.NewService(repository, authorizer, clock).WithCredentialVault(vault).WithEnvironmentRegistryPrefix(prefix)
+	var access *workspaceaccess.Service
+	if len(accessConfigs) > 0 && accessConfigs[0].Enabled() {
+		access = &workspaceaccess.Service{Store: repository, Config: accessConfigs[0]}
+	}
+	projectStore := persistence.NewProjectCIStore(repository, vault)
+	argo := projectci.NewArgoClient(nil)
 	return httpapi.NewRouter(httpapi.Dependencies{
-		Authenticator: authenticator,
-		Identity:      identity.NewService(repository),
-		Teams:         team.NewService(repository, clock),
-		Scope:         scope.NewResolver(repository, clock),
-		PlatformRoles: repository,
-		Clock:         clock,
-		Readiness:     repository,
-		Commands:      commands,
+		DiscoveryStore:      projectStore,
+		DirectDeployments:   os.Getenv("ROCK_DIRECT_DEPLOYMENTS") == "true",
+		RuntimeLogs:         os.Getenv("ROCK_RUNTIME_LOGS") == "true",
+		Telemetry:           &persistence.TelemetryStore{Repository: repository, Source: source},
+		ApplicationCommands: commands, ApplicationQueries: repository,
+		SystemArgoQueries: repository, SystemArgoCommands: commands,
+		ProjectCIQueries: repository, ProjectCICommands: commands, ProjectCIAccess: projectStore, ProjectCIClient: argo, ProjectCILogs: argo,
+		RepositoryBrowser: browser,
+		Accounts:          &account.Service{Store: repository, Clock: clock}, AccountDirectory: repository, AccountCommands: commands, TeamInvitees: repository, DeploymentKeys: repository, DeploymentKeyCommands: commands, PublicOrigin: os.Getenv("ROCK_CONTROL_PLANE_PUBLIC_ORIGIN"),
+		EnvironmentRegistryPrefix: prefix,
+		Credentials:               repository, CredentialCommands: commands,
+		SSHKeys: repository, SSHKeyCommands: commands,
+		Authenticator:                  authenticator,
+		Identity:                       identity.NewService(repository),
+		Teams:                          team.NewService(repository, clock),
+		Scope:                          scope.NewResolver(repository, clock),
+		PlatformRoles:                  repository,
+		Clock:                          clock,
+		Readiness:                      repository,
+		Commands:                       commands,
+		Projects:                       repository,
+		ProjectCommands:                commands,
+		ProjectCredentialCommands:      commands,
+		Workspaces:                     repository,
+		WorkspaceCommands:              commands,
+		WorkspaceAccess:                access,
+		DevelopmentEnvironments:        repository,
+		DevelopmentEnvironmentCommands: commands,
+		Models:                         repository, ModelCommands: commands,
+		EnvironmentChecks: repository, EnvironmentCheckCommands: commands,
+		EnvironmentBuilds: repository, EnvironmentBuildCommands: commands,
 	})
 }
 

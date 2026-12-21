@@ -1,0 +1,22 @@
+FROM golang:1.25.11-alpine AS build
+ARG GOPROXY=https://proxy.golang.org,direct
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY cmd/controlplane/ ./cmd/controlplane/
+COPY cmd/controlplane-dev/ ./cmd/controlplane-dev/
+COPY cmd/controlplane-worker/ ./cmd/controlplane-worker/
+COPY cmd/controlplane-gateway/ ./cmd/controlplane-gateway/
+COPY internal/ ./internal/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -o /out/controlplane ./cmd/controlplane && \
+    CGO_ENABLED=0 go build -trimpath -o /out/controlplane-dev ./cmd/controlplane-dev && \
+    CGO_ENABLED=0 go build -trimpath -o /out/controlplane-worker ./cmd/controlplane-worker && \
+    CGO_ENABLED=0 go build -trimpath -o /out/controlplane-gateway ./cmd/controlplane-gateway
+
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/ /
+USER 65532:65532
+EXPOSE 8090
+ENTRYPOINT ["/controlplane"]

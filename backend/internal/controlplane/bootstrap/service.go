@@ -14,6 +14,7 @@ import (
 )
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var resourceUsernamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`)
 
 type Clock interface {
 	Now() time.Time
@@ -40,6 +41,7 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 	email := strings.ToLower(strings.TrimSpace(manifest.User.Email))
 	slug := strings.ToLower(strings.TrimSpace(manifest.Team.Slug))
 	displayName := strings.TrimSpace(manifest.User.DisplayName)
+	resourceUsername := strings.ToLower(strings.TrimSpace(manifest.User.ResourceUsername))
 	teamName := strings.TrimSpace(manifest.Team.Name)
 	grantReference := strings.TrimSpace(manifest.GrantReference)
 
@@ -53,6 +55,12 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 	if displayName == "" || teamName == "" {
 		return Seed{}, fmt.Errorf("%w: display names are required", ErrInvalidManifest)
 	}
+	if resourceUsername == "" {
+		resourceUsername = identity.ResourceUsernameForID(manifest.User.ID)
+	}
+	if !resourceUsernamePattern.MatchString(resourceUsername) {
+		return Seed{}, fmt.Errorf("%w: resource username is invalid", ErrInvalidManifest)
+	}
 	if !slugPattern.MatchString(slug) {
 		return Seed{}, fmt.Errorf("%w: team slug is invalid", ErrInvalidManifest)
 	}
@@ -62,7 +70,7 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 
 	seed := Seed{
 		User: identity.User{
-			ID: manifest.User.ID, Email: email, DisplayName: displayName, Status: identity.UserStatusActive,
+			ID: manifest.User.ID, Email: email, DisplayName: displayName, ResourceUsername: resourceUsername, Status: identity.UserStatusActive,
 			ProfileVersion: 1, CreatedAt: now, UpdatedAt: now,
 		},
 		Team: team.Team{

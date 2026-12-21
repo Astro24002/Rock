@@ -1,0 +1,42 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: project-ci
+  namespace: argo
+spec:
+  # Create this account with executor permissions for your Argo installation.
+  serviceAccountName: project-ci
+  entrypoint: verify
+  activeDeadlineSeconds: 1800
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+  arguments:
+    parameters:
+      - name: repository
+      - name: commit
+      - name: branch
+      - name: run_id
+  templates:
+    - name: verify
+      container:
+        # Replace with your trusted CI image pinned by digest, containing Git and project tools.
+        image: your-registry.example/project-ci:replace-me
+        command: [sh, -ec]
+        args:
+          - |
+            git init /tmp/source
+            cd /tmp/source
+            git remote add origin "$ROCK_REPOSITORY"
+            git fetch --no-tags origin "$ROCK_COMMIT"
+            git checkout --detach FETCH_HEAD
+            test "$(git rev-parse HEAD)" = "$ROCK_COMMIT"
+            # Replace with this repository's actual build and test commands.
+            test -f ci/verify.sh
+            sh ci/verify.sh
+        env:
+          - name: ROCK_REPOSITORY
+            value: "{{workflow.parameters.repository}}"
+          - name: ROCK_COMMIT
+            value: "{{workflow.parameters.commit}}"
+      # For private Git, mount a Kubernetes Secret here and configure Git/SSH
+      # inside your trusted CI image. Never pass credentials as Workflow parameters.

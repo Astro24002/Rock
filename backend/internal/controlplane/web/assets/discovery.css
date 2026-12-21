@@ -1,0 +1,107 @@
+#discovery-content {
+  margin-top: 20px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#discovery-content > h2 {
+  margin: 28px 0 10px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+#discovery-content .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  min-height: 36px;
+}
+#discovery-content .button[aria-label] { width: 36px; padding: 0; }
+#discovery-content .button svg { width: 16px; height: 16px; }
+#discovery-content a { color: var(--blue); }
+#discovery-content small, #discovery-content code {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+}
+#discovery-content small, .discovery-note { color: var(--muted); }
+.discovery-note, .discovery-error { margin: 6px 0 12px; }
+.discovery-error { color: var(--red); }
+.discovery-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 460px) auto;
+  align-items: end;
+  justify-content: start;
+  gap: 10px;
+  margin: 16px 0;
+}
+#discovery-content .field { grid-template-columns: minmax(0, 1fr); }
+#discovery-content select { font-size: 13px; }
+#discovery-content dialog :is(.field, p) { margin-top: 16px; }
+.discovery-confirm { display: flex; gap: 8px; align-items: center; margin: 16px 0; cursor: pointer; }
+.discovery-confirm input { flex: none; width: 16px; min-height: 16px; margin: 0; }
+.discovery-identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  padding: 10px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+#discovery-content summary { color: var(--blue); cursor: pointer; }
+#discovery-content table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+#discovery-content :is(th, td) {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+#discovery-content th {
+  background: var(--canvas);
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+#discovery-content th:last-child { width: 124px; }
+#discovery-content .discovery-resources th:first-child { width: 28%; }
+#discovery-content .discovery-resources th:nth-child(2) { width: 96px; }
+.discovery-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.discovery-managed { color: var(--green); }
+.discovery-pending { color: var(--amber); }
+.discovery-handover { width: min(820px, calc(100vw - 28px)); }
+.discovery-handover dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+.discovery-handover dt { color: var(--muted); }
+.discovery-handover dd { margin: 0; font: 12px/1.65 monospace; }
+.discovery-origin { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.discovery-change {
+  margin: 16px 0;
+  padding: 10px 14px;
+  color: var(--amber);
+  background: var(--amber-soft);
+  border-left: 3px solid currentColor;
+}
+.discovery-change strong { display: block; margin-bottom: 3px; }
+@media (max-width: 760px) {
+  .discovery-handover { padding: 16px; }
+  .discovery-handover dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .discovery-handover dd + dt { margin-top: 6px; }
+  #discovery-content :is(select, .button) { min-height: 44px; }
+  #discovery-content .button[aria-label] { width: 44px; }
+  .discovery-picker { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+  #discovery-content select { font-size: 16px; }
+  #discovery-content :is(table, tbody) { display: block; }
+  #discovery-content thead { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  #discovery-content tr { display: block; padding: 10px 0; border-block-end: 1px solid var(--line); }
+  #discovery-content td { display: grid; grid-template-columns: 84px minmax(0, 1fr); padding: 5px 0; border: none; }
+  #discovery-content td::before { content: attr(data-label); font-size: 12px; color: var(--muted); }
+}

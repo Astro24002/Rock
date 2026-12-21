@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rock-dev-delivery
+  labels:
+    rock.dev/purpose: local-k3s-development
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rock-delivery-default-deny
+  namespace: rock-dev-delivery
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: delivery-writer
+  namespace: rock-dev-system
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: delivery-reader
+  namespace: rock-dev-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: rock-local-k3s-delivery-namespace-read
+  labels:
+    rock.dev/purpose: local-k3s-development
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [kube-system, rock-dev-delivery]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: rock-local-k3s-delivery-namespace-read
+  labels:
+    rock.dev/purpose: local-k3s-development
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: rock-local-k3s-delivery-namespace-read
+subjects:
+  - kind: ServiceAccount
+    name: delivery-writer
+    namespace: rock-dev-system
+  - kind: ServiceAccount
+    name: delivery-reader
+    namespace: rock-dev-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: delivery-reader
+  namespace: rock-dev-delivery
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [services, pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: delivery-writer
+  namespace: rock-dev-delivery
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: delivery-reader
+  namespace: rock-dev-delivery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: delivery-reader
+subjects:
+  - kind: ServiceAccount
+    name: delivery-reader
+    namespace: rock-dev-system
+  - kind: ServiceAccount
+    name: delivery-writer
+    namespace: rock-dev-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: delivery-writer
+  namespace: rock-dev-delivery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: delivery-writer
+subjects:
+  - kind: ServiceAccount
+    name: delivery-writer
+    namespace: rock-dev-system

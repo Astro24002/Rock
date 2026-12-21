@@ -1,0 +1,120 @@
+# Local K3s development
+
+Rock uses the developer machine's local K3s for real Kubernetes integration tests. The normal application database and production settings are not changed by this setup. Always specify the kubeconfig; never use an unrelated remote context.
+
+```bash
+bash dev/k3s/connect.sh "$HOME/.kube/config"
+```
+
+The script accepts only the loopback K3s API, verifies namespace ownership, and creates dedicated development resources:
+
+- `rock-dev-system`: trusted worker and reader identities.
+- `rock-dev-workspaces`: Workspace Pods, PVCs, private credential Secrets and network policies. Restricted Pod Security and default-deny networking are enabled.
+- `rock-dev-delivery`: isolated non-production delivery and observation target. Separate writer and reader credentials have no access to other workload namespaces.
+
+Credentials and the CA are in `.local/k3s/` (owner-only permissions), excluded from Git. Tokens request an eight-hour lifetime; rerun `connect.sh` to renew them. Use `worker.kubeconfig`, `reader.kubeconfig`, `delivery-writer.kubeconfig`, or `delivery-reader.kubeconfig` for explicit scoped commands. These are service identities, not the administrator kubeconfig. Do not publish or log their contents. The reader cannot retrieve Workspace Secrets.
+
+## Workspace runtime
+
+On this single-node development machine, a loopback-only registry at `localhost:15002` holds the Git helper, runtime fixture and code-server images. The ignored `.local/k3s/workspace.json` selects `local-path`, the actual node Pod CIDR, protected private-network ranges and the observed GitHub HTTPS destination. It is a local test configuration, not a portable production default. See [runtime configuration](../../docs/rock/workspace-plan.md#kubernetes-运行配置). Recheck node/service ranges, Git destinations and image digests when provisioning another cluster.
+
+```bash
+source .local/k3s/connection.env
+export ROCK_WORKSPACE_KUBERNETES_CONFIG_FILE="$PWD/.local/k3s/workspace.json"
+export ROCK_K3S_SMOKE=1
+export ROCK_K3S_SMOKE_IMAGE='localhost:15002/rock-dev/runtime-fixture@sha256:50710bc78d87bc0fcfe376dcb2170ca9aface3567f6b99041c79fcd1a6d7cad1'
+export ROCK_K3S_SMOKE_COMMIT=7fd1a60b01f91b314f59955a4e4d4e80d8edf11d
+(cd backend && go test -v -count=1 -run '^TestK3sWorkspaceLifecycle$' ./internal/controlplane/workspaceruntime)
+```
+
+For the real code-server test on this machine set `ROCK_K3S_SMOKE_CODE_SERVER=1` and use `localhost:15002/rock-dev/code-server@sha256:05a72dfb69bd66a9eb36eced938ac678bed5e29e2c064fff9bb82c0c9779f69b`. The opt-in test creates its own Workspace UUID, checks actual HTTPS Git checkout and IDE/SSH readiness, pauses and resumes with the same PVC, and recycles compute/network resources. Set `ROCK_K3S_SMOKE_SSH=1` as well to test real SSH login, revoked-key denial and preserved host identity after resume. Public-key projection can take up to a kubelet synchronization interval; the SSH smoke test may take several minutes. PVC retention is intentional; a local administrator can delete the exact test PVC after inspection. `ROCK_K3S_SMOKE_KEEP=1` leaves the test running for manual inspection.
+
+The complete Gateway integration test uses the actual Worker with an isolated test database, switches to the reader credential for Gateway operations, and tests the Web IDE HTTP proxy, strict SSH host verification, ProxyJump command execution and immediate gateway denial/disconnection after key revocation:
+
+```bash
+export ROCK_K3S_GATEWAY_SMOKE=1
+export ROCK_K3S_READER_TOKEN_FILE="$PWD/.local/k3s/reader.token"
+export ROCK_K3S_SMOKE_IMAGE='localhost:15002/rock-dev/code-server@sha256:05a72dfb69bd66a9eb36eced938ac678bed5e29e2c064fff9bb82c0c9779f69b'
+(cd backend && go test -v -count=1 -run '^TestK3sSandboxGateways$' ./internal/controlplane/persistence)
+```
+
+For a dedicated Worker process use the same runtime configuration and `--workspace-backend kubernetes`. API/Gateway use the same runtime JSON, but their Kubernetes token file should point to `reader.token`. The current host-based smoke test uses host-to-Pod connectivity; a cluster-hosted Worker/Gateway should run in `rock-dev-system` with `rock.dev/workspace-access: "true"`. Existing application previews are not automatically switched to the new backend. Actual browser editing and optional AI integration remain separate acceptance work.
+
+## Packaged Helm release drill
+
+Use Linux/amd64, Helm 3, Docker, OpenSSL, jq and the local K3s registry from the Delivery setup below. Verify checksums and load the Rock image as described in [the chart guide](../../charts/rock/README.md). Mirror the chart's pinned NGINX image and MariaDB into the local registry, then use the **registry manifest digests**, not archive checksums.
+
+```bash
+repo=localhost:15002/rock-dev
+docker tag rock-controlplane:0.1.0 "$repo/helm-rock:0.1.0"
+docker push "$repo/helm-rock:0.1.0"
+nginx=docker.io/bitnami/nginx@sha256:8247b8d624ed40aee8ec78875d2ff6b0f89bcace46aef7b6508f648b25f53d08
+docker pull "$nginx"
+docker tag "$nginx" "$repo/helm-nginx:0.1.0"
+docker push "$repo/helm-nginx:0.1.0"
+docker pull mariadb:11.4
+docker tag mariadb:11.4 "$repo/helm-mariadb:11.4"
+docker push "$repo/helm-mariadb:11.4"
+export ROCK_HELM_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/helm-rock:0.1.0")
+export ROCK_NGINX_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/helm-nginx:0.1.0")
+bash dev/k3s/drill-helm.sh rock-0.1.0.tgz
+```
+
+The script creates a temporary namespace and an empty database, checks schema 52 and login through NGINX after installation, an in-version configuration upgrade and Helm rollback, then uninstalls and removes the namespace after checking its UID. It does not verify migration of an older business database or reverse schema changes. After a hard interruption inspect the printed namespace and its `rock.dev/purpose=local-helm-drill` label before cleanup.
+
+## Delivery
+
+The dedicated delivery target uses the same API endpoint and CA, with independent `delivery-reader` and `delivery-writer` tokens. Namespace identity reads are confined to `kube-system` and `rock-dev-delivery`. Do not reuse the development credentials for other teams or production.
+
+The CI smoke environment installs namespace-scoped Argo Workflows in `rock-dev-ci`, a separate API client identity, CI/verifier identities and a TLS OCI Registry. The Registry is anonymous and confined to the test namespace and node-local access; it is not a production registry. The registry deployment and fixture use images from the existing loopback development registry. On a fresh machine, provision those base images first.
+
+```bash
+bash dev/k3s/connect-argo.sh "$HOME/.kube/config"
+bash dev/k3s/connect-registry.sh "$HOME/.kube/config"
+bash dev/k3s/build-ci-fixture.sh
+source .local/k3s/argo/connection.env
+source .local/k3s/registry/connection.env
+source .local/k3s/ci-fixture.env
+export ROCK_K3S_ARTIFACT_SMOKE=1
+(cd backend && go test -v -count=1 -timeout 15m -run '^TestK3sArtifactDelivery$' ./internal/controlplane/persistence)
+```
+
+The test uses a disposable database and the frozen team Workflow, fetches an exact public Git commit, builds and pushes real OCI images, checks their digests against the Registry and executes Argo verification with a pinned verifier image. It tests both a permitted image and a prohibited root-user image, freezes two-component R1/R2 releases, and verifies that a failed image cannot be released. It does not change the application database or existing team configuration.
+
+Before deploying these exact images, the local K3s runtime must trust the Registry CA. A local administrator may explicitly run `bash dev/k3s/trust-registry.sh --restart "$HOME/.kube/config"`. This requires sudo, refuses a conflicting registry configuration, and restarts K3s; do not run it during other active cluster work. No insecure TLS bypass is used.
+
+After the CA is installed, run the full local test and staging drill from the repository root (requires `jq`, `kubectl`, Bash and the generated connection files above):
+
+```bash
+bash dev/k3s/drill-delivery.sh "$HOME/.kube/config"
+```
+
+To exercise the actual embedded Web console and REST API, use the following variant instead. It also requires Docker, OpenSSL, `mariadb:11.4`, `migrate/migrate:v4.18.3`, Node and Playwright with its Chromium browser. Set `ROCK_PLAYWRIGHT_MODULE` to an absolute module path if Node cannot resolve `playwright` from the repository.
+
+```bash
+bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
+```
+
+This variant creates a new loopback-only MariaDB with a temporary data volume and migrates it from scratch. The Go fixture drives CI, artifact verification, the initial R1 release and deployment, and staging approval. Chromium logs in by email on a random loopback port, creates R2 by replacing one verified component, checks that both historical and current revisions survive environment selection, deploys R2 and requests joint verification. It then verifies staging digests and logs, inspects the injected conflict, previews R1 and submits a real rollback. The parent controllers reconcile the queued commands. A new browser session verifies the recovered test version and logs against the same database. No HTTP responses are mocked. On interruption, also check `docker ps -a --filter label=rock.drill=d5-web`. Do not use the development database for this drill.
+
+The script verifies the cluster CA, namespace labels and service endpoints. It requests fresh 30-minute tokens without replacing the saved credentials. It creates one restricted, default-deny `rock-drill-stage-*` namespace with independent reader and writer accounts. A temporary ClusterRole and binding owned by this namespace only permit looking up `kube-system` and the temporary namespace by name. The test promotes the verified R2 through approval, checks the two digests, logs and source Pod UIDs, and checks that invalidating source evidence stops writes but not observation. Production stays disabled.
+
+On exit the script checks the namespace UID before removal. After a hard interruption, inspect `kubectl get ns,clusterrole,clusterrolebinding -o name | grep rock-drill-stage-`, the exact binding in `rock-dev-delivery` and `.local/k3s/.drill.*` before removing any leftovers. Do not bulk-delete by prefix. The temporary staging namespace is always disposable; `ROCK_K3S_KEEP_DELIVERY` only affects the test binding.
+
+The joint drill checks the loopback API, node readiness, `DiskPressure` and the three CI deployments before submitting any workflows. If the check fails, inspect node events and available disk space. Wait for the node and CI services to recover before retrying. Avoid running large builds or database drills concurrently on a disk-constrained node.
+
+For a test-only run without the temporary staging namespace, use the previous CI environment and still-valid tokens, adding the following variables:
+
+```bash
+source .local/k3s/connection.env
+export ROCK_K3S_DIRECT_SMOKE=1
+export ROCK_K3S_DELIVERY_WRITER_TOKEN_FILE="$PWD/.local/k3s/delivery-writer.token"
+export ROCK_K3S_DELIVERY_READER_TOKEN_FILE="$PWD/.local/k3s/delivery-reader.token"
+export SSL_CERT_FILE="$ROCK_LOCAL_REGISTRY_CA_FILE"
+export ROCK_K3S_JOINT_KUBECONFIG="$HOME/.kube/config"
+(cd backend && go test -v -count=1 -timeout 15m -run '^TestK3sArtifactDelivery$' ./internal/controlplane/persistence)
+```
+
+The writer creates and patches only the test Deployments and Services. The reader checks Pod and image identities. `ROCK_K3S_JOINT_KUBECONFIG` enables a temporary ingress policy for the current test binding from the isolated CI namespace and cleans up the exact test resources; omit it to skip joint verification and retain the test workloads for manual cleanup. `ROCK_K3S_KEEP_DELIVERY=1` retains deployments and services but always removes the temporary ingress policy. Existing teams, application data, and production settings are not used. Always run against the loopback K3s endpoint and its Rock-owned namespaces.
+
+With joint verification enabled, the test also checks approval decisions against a disconnected preview target and deliberately interrupts a two-component CPU update. The scoped writer adds a label to the second fixture Deployment after checking its UID and binding. Expect generation 3 to fail with `RESOURCE_CHANGED` after one write intent and generation 4 to restore R1. The reader checks both running digests and the unchanged backend Pod UID. The disposable approval data stays in SQLite. Run `make controlplane-delivery-drill` separately for MariaDB locking and backup checks.

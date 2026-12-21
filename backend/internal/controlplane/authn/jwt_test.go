@@ -31,6 +31,7 @@ func TestJWTAuthenticatorAcceptsValidIdentityToken(t *testing.T) {
 	require.Equal(t, userID, principal.Subject)
 	require.Equal(t, "user@example.com", principal.Email)
 	require.Equal(t, tokenNow.Add(-time.Minute), principal.AuthenticatedAt)
+	require.Equal(t, claims.ExpiresAt.Time.UTC(), principal.ExpiresAt)
 }
 
 func TestJWTAuthenticatorIgnoresTeamAndRoleClaims(t *testing.T) {

@@ -1,0 +1,20 @@
+FROM golang:1.25.11-alpine AS build
+ARG GOPROXY=https://proxy.golang.org,direct
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY cmd/controlplane/ ./cmd/controlplane/
+COPY cmd/controlplane-bootstrap/ ./cmd/controlplane-bootstrap/
+COPY internal/ ./internal/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -trimpath -o /out/ ./cmd/controlplane ./cmd/controlplane-bootstrap
+
+FROM migrate/migrate:v4.18.3 AS migration
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/ /
+COPY --from=migration /usr/local/bin/migrate /migrate
+COPY controlplane/migrations/ /migrations/
+USER 65532:65532
+EXPOSE 8090
+ENTRYPOINT ["/controlplane"]

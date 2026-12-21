@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	ErrPlatformRoleRequired = team.ErrPlatformRoleRequired
-	ErrTeamAdminRequired    = errors.New("team admin required")
+	ErrPlatformRoleRequired  = team.ErrPlatformRoleRequired
+	ErrTeamAdminRequired     = errors.New("team admin required")
+	ErrTeamDeveloperRequired = errors.New("team developer membership required")
 )
 
 type Actor struct {
@@ -76,7 +77,7 @@ func (s *Service) RequireTeamAdmin(ctx context.Context, actor Actor, teamID uuid
 	if membershipContext.Team.ID != teamID || membershipContext.Team.Status != team.TeamStatusActive ||
 		membershipContext.Membership.ID != *actor.Scope.MembershipID ||
 		membershipContext.Membership.TeamID != teamID || membershipContext.Membership.UserID != actor.UserID ||
-		membershipContext.Membership.Role != team.RoleAdmin || !membershipContext.Membership.EffectiveAtTime(now) {
+		!membershipContext.Membership.Role.Has(team.RoleAdmin) || !membershipContext.Membership.EffectiveAtTime(now) {
 		return ErrTeamAdminRequired
 	}
 	return nil
@@ -91,13 +92,48 @@ func (s *Service) CanManageTeam(ctx context.Context, actor Actor, teamID uuid.UU
 	return s.RequireTeamAdmin(ctx, actor, teamID)
 }
 
+func (s *Service) CanCreateProject(ctx context.Context, actor Actor, teamID uuid.UUID) error {
+	return s.requireWriter(ctx, actor, teamID, team.Role.CanDevelop)
+}
+
+func (s *Service) CanDeliver(ctx context.Context, actor Actor, teamID uuid.UUID) error {
+	return s.requireWriter(ctx, actor, teamID, team.Role.CanDeliver)
+}
+
+func (s *Service) requireWriter(ctx context.Context, actor Actor, teamID uuid.UUID, allowed func(team.Role) bool) error {
+	if !validTeamMembershipScope(actor, teamID) || s.memberships == nil {
+		return ErrTeamDeveloperRequired
+	}
+
+	now := s.clock.Now().UTC()
+	membershipContext, err := s.memberships.FindEffectiveMembership(ctx, actor.UserID, teamID, now)
+	if errors.Is(err, team.ErrAccessDenied) {
+		return ErrTeamDeveloperRequired
+	}
+	if err != nil {
+		return err
+	}
+	role := membershipContext.Membership.Role
+	if membershipContext.Team.ID != teamID || membershipContext.Team.Status != team.TeamStatusActive ||
+		membershipContext.Membership.ID != *actor.Scope.MembershipID || membershipContext.Membership.TeamID != teamID ||
+		membershipContext.Membership.UserID != actor.UserID || !allowed(role) || !allowed(*actor.Scope.MembershipRole) ||
+		!membershipContext.Membership.EffectiveAtTime(now) {
+		return ErrTeamDeveloperRequired
+	}
+	return nil
+}
+
 func validPlatformScope(actor Actor) bool {
 	return actor.UserID != uuid.Nil && actor.Scope.ActorUserID == actor.UserID && actor.Scope.ScopeType == scope.ScopePlatform &&
 		actor.Scope.ActiveTeamID == nil && actor.Scope.MembershipID == nil && actor.Scope.MembershipRole == nil
 }
 
 func validTeamScope(actor Actor, teamID uuid.UUID) bool {
+	return validTeamMembershipScope(actor, teamID) && actor.Scope.MembershipRole.Has(team.RoleAdmin)
+}
+
+func validTeamMembershipScope(actor Actor, teamID uuid.UUID) bool {
 	return actor.UserID != uuid.Nil && teamID != uuid.Nil && actor.Scope.ActorUserID == actor.UserID && actor.Scope.ScopeType == scope.ScopeTeam &&
 		actor.Scope.ActiveTeamID != nil && *actor.Scope.ActiveTeamID == teamID && actor.Scope.MembershipID != nil &&
-		actor.Scope.MembershipRole != nil && *actor.Scope.MembershipRole == team.RoleAdmin
+		actor.Scope.MembershipRole != nil && actor.Scope.MembershipRole.Valid()
 }

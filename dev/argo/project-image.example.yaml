@@ -1,0 +1,43 @@
+# Import as a team Workflow. Replace the image with a trusted, digest-pinned
+# builder. Its publish command must return the pushed manifest digest (also
+# on cache hits) in ROCK_DIGEST_FILE. Supply credentials via Secrets only.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: rock-image-
+spec:
+  serviceAccountName: project-ci
+  entrypoint: publish
+  activeDeadlineSeconds: 1800
+  templates:
+    - name: publish
+      container:
+        image: registry.example.com/tools/builder:replace-me
+        command: [sh, -ec]
+        env:
+          - name: ROCK_REPOSITORY
+            value: "{{workflow.parameters.repository}}"
+          - name: ROCK_COMMIT
+            value: "{{workflow.parameters.commit}}"
+          - name: ROCK_IMAGE
+            value: "{{workflow.parameters.registry}}/{{workflow.parameters.registry-namespace}}/backend:{{workflow.parameters.commit}}"
+          - name: ROCK_BUILD_SCRIPT
+            value: "{{workflow.parameters.build-script-relative-path}}"
+          - name: ROCK_DIGEST_FILE
+            value: /tmp/digest
+        args:
+          - |
+            /usr/local/bin/publish --repository "$ROCK_REPOSITORY" --commit "$ROCK_COMMIT" \
+              --script "$ROCK_BUILD_SCRIPT" --image "$ROCK_IMAGE" --digest-file "$ROCK_DIGEST_FILE"
+            test -s "$ROCK_DIGEST_FILE"
+            printf '%s' "$ROCK_IMAGE" > /tmp/reference
+      outputs:
+        parameters:
+          - name: image-reference
+            globalName: artifact_reference
+            valueFrom:
+              path: /tmp/reference
+          - name: image-digest
+            globalName: artifact_digest
+            valueFrom:
+              path: /tmp/digest

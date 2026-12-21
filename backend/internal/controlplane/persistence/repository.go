@@ -2,7 +2,9 @@ package persistence
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,15 +13,22 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"rock/internal/controlplane/bootstrap"
+	"rock/internal/controlplane/credential"
+	"rock/internal/controlplane/delivery"
 	"rock/internal/controlplane/identity"
 	"rock/internal/controlplane/operation"
 	"rock/internal/controlplane/outbox"
+	"rock/internal/controlplane/project"
 	"rock/internal/controlplane/team"
+	"rock/internal/controlplane/verification"
+	"rock/internal/controlplane/workspace"
 )
 
 type Repository struct {
-	db *gorm.DB
+	db                   *gorm.DB
+	VerificationPolicies verification.Policies
 }
 
 const bootstrapLockName = "rock_control_plane_bootstrap"
@@ -30,10 +39,37 @@ var bootstrapProcessLock sync.Mutex
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
 func AutoMigrateForTest(db *gorm.DB) error {
-	if err := db.AutoMigrate(&userRow{}, &teamRow{}, &membershipRow{}, &platformRoleBindingRow{}, &operationRow{}, &outboxRow{}); err != nil {
+	if err := db.AutoMigrate(&delivery.DiscoveryImport{}, &discoveryReceipt{}, &handoverRecord{}); err != nil {
 		return err
 	}
-	return db.Exec("CREATE UNIQUE INDEX uk_memberships_one_active ON team_memberships(user_id, team_id) WHERE status = 'active'").Error
+	if err := db.AutoMigrate(&delivery.ApprovalPolicy{}, &delivery.PromotionApproval{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&runtimeRow{}, &delivery.RuntimeEvent{}, &logAccess{}, &telemetryLogAccess{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&credential.DeliveryEnvironment{}, &credential.DeploymentTarget{}, &delivery.Binding{}, &delivery.Config{}, &delivery.Claim{}, &delivery.Deployment{}, &delivery.Event{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&appRow{}, &appVersionRow{}, &componentRow{}, &dependencyRow{}, &releaseRow{}, &releaseComponentRow{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&projectYearSequence{}, &teamProjectQuota{}, &teamRegistryRow{}, &systemArgoRow{}, &projectCIConfigRow{}, &projectCIRunRow{}, &artifactRow{}, &artifactOriginRow{}, &verification.Record{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&loginAccountRow{}, &browserSessionRow{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&sshKeyRow{}); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&userRow{}, &deploymentKeyRow{}, &teamRow{}, &projectRow{}, &repositoryCacheRow{}, &developmentEnvironmentRow{}, &developmentEnvironmentVersionRow{}, &workspaceRow{}, &membershipRow{}, &platformRoleBindingRow{}, &operationRow{}, &outboxRow{}, &workspaceTicketRow{}, &workspaceSessionRow{}, &environmentCheckRow{}, &environmentBuildRow{}, &credentialRow{}, &modelProviderRow{}, &modelBindingRow{}, &modelCheckRow{}); err != nil {
+		return err
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX uk_memberships_one_active ON team_memberships(user_id, team_id) WHERE status = 'active'").Error; err != nil {
+		return err
+	}
+	return db.Exec("CREATE UNIQUE INDEX uk_workspaces_project_active_branch ON workspaces(project_id, work_branch) WHERE status <> 'recycled'").Error
 }
 
 type ExpectedFailureError struct {
@@ -49,10 +85,16 @@ func ExpectedFailure(code string, err error) error {
 }
 
 var (
-	ErrMembershipVersionConflict    = errors.New("membership version conflict")
-	ErrTeamSlugAlreadyExists        = errors.New("team slug already exists")
-	ErrMembershipAlreadyActive      = errors.New("membership already active")
-	ErrOperationIdempotencyConflict = errors.New("operation idempotency conflict")
+	ErrMembershipVersionConflict      = errors.New("membership version conflict")
+	ErrTeamSlugAlreadyExists          = errors.New("team slug already exists")
+	ErrMembershipAlreadyActive        = errors.New("membership already active")
+	ErrOperationIdempotencyConflict   = errors.New("operation idempotency conflict")
+	ErrProjectSlugAlreadyExists       = errors.New("project slug already exists")
+	ErrProjectRepositoryAlreadyExists = errors.New("project repository already exists")
+	ErrProjectConfigVersionConflict   = errors.New("project config version conflict")
+	ErrWorkspaceNameAlreadyExists     = errors.New("workspace name already exists")
+	ErrWorkspaceBranchAlreadyActive   = errors.New("workspace branch is already active")
+	ErrWorkspaceVersionConflict       = errors.New("workspace version conflict")
 )
 
 // OperationStore and TeamStore are narrow application-owned interfaces for command services.
@@ -79,6 +121,11 @@ type TeamStore interface {
 type CommandStore interface {
 	OperationStore
 	TeamStore
+}
+
+type ProjectCommandStore interface {
+	CreateProject(context.Context, project.Project) error
+	UpdateProjectDefaultEnvironment(context.Context, uuid.UUID, int, *uuid.UUID, time.Time) (project.Project, error)
 }
 
 type CommandTransactionRunner interface {
@@ -133,8 +180,14 @@ func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, pre
 func (r *Repository) runCommand(ctx context.Context, op operation.Operation, prepare, fn func(CommandStore) error) (operation.Operation, error) {
 	var expected *ExpectedFailureError
 	var replay operation.Operation
+	var options []*sql.TxOptions
+	// A decision must see policy or target changes committed while it waited for the environment lock.
+	if (op.Type == operation.TypePromotionApproval || op.Type == operation.TypeDeploymentRequest) && r.db.Dialector.Name() == "mysql" {
+		options = []*sql.TxOptions{{Isolation: sql.LevelReadCommitted}}
+	}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tr := NewRepository(tx)
+		tr.VerificationPolicies = r.VerificationPolicies
 		existing, err := tr.FindOperationByIdempotency(ctx, op.ActorUserID, op.IdempotencyKey)
 		if err == nil {
 			if existing.CommandHash != op.CommandHash {
@@ -168,7 +221,7 @@ func (r *Repository) runCommand(ctx context.Context, op operation.Operation, pre
 			return err
 		}
 		return nil
-	})
+	}, options...)
 	if isOperationIdempotencyKeyError(err) {
 		existing, findErr := r.FindOperationByIdempotency(ctx, op.ActorUserID, op.IdempotencyKey)
 		if findErr != nil {
@@ -383,6 +436,156 @@ func (r *Repository) CreateTeam(ctx context.Context, value team.Team) error {
 	return err
 }
 
+func (r *Repository) CreateProject(ctx context.Context, value project.Project) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return NewRepository(tx).insertNumberedProject(ctx, value)
+	})
+}
+
+func (r *Repository) insertNumberedProject(ctx context.Context, value project.Project) error {
+	number, err := r.allocateProjectNumber(ctx, value.TeamID, value.CreatedAt)
+	if err != nil {
+		return err
+	}
+	value.Number = number
+	autoSlug := value.Slug == ""
+	if autoSlug {
+		value.Slug = strings.ToLower(number)
+	}
+	if err := value.Validate(); err != nil {
+		return err
+	}
+	hash := sha256.Sum256([]byte(value.RepositoryURL))
+	row := projectRow{
+		ProjectNumber: number,
+		ID:            value.ID.String(), TeamID: value.TeamID.String(), Slug: value.Slug, Name: value.Name,
+		Description: value.Description, RepositoryURL: value.RepositoryURL, RepositoryHash: hash[:],
+		DefaultBranch: value.DefaultBranch, Status: string(value.Status), CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC(),
+		ConfigVersion: value.ConfigVersion,
+	}
+	row.DefaultEnvironmentVersionID = uuidStringPointer(value.DefaultEnvironmentVersionID)
+	row.RepositoryCredentialID = uuidStringPointer(value.RepositoryCredentialID)
+	insert := func() error {
+		return r.db.WithContext(ctx).Omit("Team", "DefaultEnvironmentVersion", "RepositoryCredential").Create(&row).Error
+	}
+	err = insert()
+	if autoSlug && isProjectSlugDuplicateError(err) {
+		// A legacy project can already own the generated alias.
+		row.Slug = "p-" + value.ID.String()
+		err = insert()
+	}
+	if isProjectSlugDuplicateError(err) {
+		return ErrProjectSlugAlreadyExists
+	}
+	if isProjectRepositoryDuplicateError(err) {
+		return ErrProjectRepositoryAlreadyExists
+	}
+	return err
+}
+
+func (r *Repository) ListProjects(ctx context.Context, teamID uuid.UUID) ([]project.Project, error) {
+	var rows []projectRow
+	if err := r.db.WithContext(ctx).Where("team_id = ?", teamID.String()).Order("slug ASC").Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list projects: %w", err)
+	}
+	result := make([]project.Project, 0, len(rows))
+	for _, row := range rows {
+		value, err := mapProject(row)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, value)
+	}
+	return result, nil
+}
+
+func (r *Repository) FindProject(ctx context.Context, id uuid.UUID) (project.Project, error) {
+	var row projectRow
+	err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error
+	if err != nil {
+		return project.Project{}, err
+	}
+	return mapProject(row)
+}
+
+func (r *Repository) UpdateProjectDefaultEnvironment(ctx context.Context, id uuid.UUID, expectedVersion int, versionID *uuid.UUID, now time.Time) (project.Project, error) {
+	result := r.db.WithContext(ctx).Model(&projectRow{}).
+		Where("id = ? AND config_version = ?", id.String(), expectedVersion).
+		Updates(map[string]any{"default_environment_version_id": uuidStringPointer(versionID), "config_version": expectedVersion + 1, "updated_at": now.UTC()})
+	if result.Error != nil {
+		return project.Project{}, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return project.Project{}, ErrProjectConfigVersionConflict
+	}
+	return r.FindProject(ctx, id)
+}
+
+func (r *Repository) CreateWorkspace(ctx context.Context, value workspace.Workspace) error {
+	if err := value.Validate(); err != nil {
+		return err
+	}
+	row := workspaceRow{
+		ID: value.ID.String(), TeamID: value.TeamID.String(), ProjectID: value.ProjectID.String(), OwnerUserID: value.OwnerUserID.String(),
+		Name: value.Name, Note: value.Note, SourceBranch: value.SourceBranch, SourceCommit: value.SourceCommit,
+		WorkBranch: value.WorkBranch, ImageReference: value.ImageReference, Status: string(value.Status), Version: value.Version,
+		EnvironmentVersionID: uuidStringPointer(value.EnvironmentVersionID),
+		CreatedAt:            value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC(),
+	}
+	row.RuntimeDetails, _ = json.Marshal(value.Runtime)
+	row.RepositoryCredentialID = uuidStringPointer(value.RepositoryCredentialID)
+	row.ModelBindingID = uuidStringPointer(value.ModelBindingID)
+	err := r.db.WithContext(ctx).Omit("Team", "Project", "Owner", "EnvironmentVersion", "RepositoryCredential", "ModelBinding").Create(&row).Error
+	if isWorkspaceNameDuplicateError(err) {
+		return ErrWorkspaceNameAlreadyExists
+	}
+	if isWorkspaceBranchDuplicateError(err) {
+		return ErrWorkspaceBranchAlreadyActive
+	}
+	return err
+}
+
+func (r *Repository) ListWorkspaces(ctx context.Context, teamID, projectID uuid.UUID) ([]workspace.Workspace, error) {
+	var projectRecord projectRow
+	if err := r.db.WithContext(ctx).Where("id = ? AND team_id = ?", projectID.String(), teamID.String()).First(&projectRecord).Error; err != nil {
+		return nil, err
+	}
+	var rows []workspaceRow
+	if err := r.db.WithContext(ctx).Where("team_id = ? AND project_id = ?", teamID.String(), projectID.String()).Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list workspaces: %w", err)
+	}
+	result := make([]workspace.Workspace, 0, len(rows))
+	for _, row := range rows {
+		value, err := mapWorkspace(row)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, value)
+	}
+	return result, nil
+}
+
+func (r *Repository) FindWorkspace(ctx context.Context, id uuid.UUID) (workspace.Workspace, error) {
+	var row workspaceRow
+	if err := r.db.WithContext(ctx).Where("id = ?", id.String()).First(&row).Error; err != nil {
+		return workspace.Workspace{}, err
+	}
+	return mapWorkspace(row)
+}
+
+func (r *Repository) UpdateWorkspaceNote(ctx context.Context, id uuid.UUID, expectedVersion int, note string, now time.Time) (workspace.Workspace, error) {
+	result := r.db.WithContext(ctx).Model(&workspaceRow{}).
+		Where("id = ? AND version = ?", id.String(), expectedVersion).
+		Updates(map[string]any{"note": note, "version": expectedVersion + 1, "updated_at": now.UTC()})
+	if result.Error != nil {
+		return workspace.Workspace{}, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return workspace.Workspace{}, ErrWorkspaceVersionConflict
+	}
+	return r.FindWorkspace(ctx, id)
+}
+
 func (r *Repository) CreateMembership(ctx context.Context, value team.Membership) error {
 	row := rowFromMembership(value)
 	err := r.db.WithContext(ctx).Omit("Team", "User").Create(&row).Error
@@ -409,6 +612,46 @@ func isTeamSlugDuplicateError(err error) bool {
 	message := strings.ToLower(err.Error())
 	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
 	return duplicate && (strings.Contains(message, "uk_teams_slug") || strings.Contains(message, "teams.slug"))
+}
+
+func isProjectSlugDuplicateError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_projects_team_slug") ||
+		(strings.Contains(message, "projects.team_id") && strings.Contains(message, "projects.slug")))
+}
+
+func isProjectRepositoryDuplicateError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_projects_team_repository") ||
+		(strings.Contains(message, "projects.team_id") && strings.Contains(message, "projects.repository_hash")))
+}
+
+func isWorkspaceNameDuplicateError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_workspaces_name") || strings.Contains(message, "workspaces.name"))
+}
+
+func isWorkspaceBranchDuplicateError(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	duplicate := strings.Contains(message, "unique") || strings.Contains(message, "duplicate")
+	return duplicate && (strings.Contains(message, "uk_workspaces_project_active_branch") ||
+		strings.Contains(message, "uk_workspaces_project_branch") ||
+		(strings.Contains(message, "workspaces.project_id") && strings.Contains(message, "workspaces.work_branch")))
 }
 
 func isActiveMembershipKeyError(err error) bool {
@@ -449,6 +692,18 @@ func (r *Repository) FindActiveMembership(ctx context.Context, userID, teamID uu
 	}
 	if err != nil {
 		return team.Membership{}, fmt.Errorf("find active membership: %w", err)
+	}
+	return mapMembership(row)
+}
+
+func (r *Repository) FindActiveMembershipForUpdate(ctx context.Context, userID, teamID uuid.UUID) (team.Membership, error) {
+	var row membershipRow
+	query := r.db.WithContext(ctx).Where("user_id = ? AND team_id = ? AND status = ?", userID.String(), teamID.String(), string(team.MembershipStatusActive))
+	if r.db.Dialector.Name() == "mysql" {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := query.First(&row).Error; err != nil {
+		return team.Membership{}, err
 	}
 	return mapMembership(row)
 }
@@ -536,6 +791,44 @@ func (r *Repository) FindEffectiveMembership(ctx context.Context, userID, teamID
 	return mapMembershipContext(row)
 }
 
+func (r *Repository) ListWorkspaceOwners(ctx context.Context, teamID uuid.UUID, now time.Time) ([]team.WorkspaceOwner, error) {
+	var rows []membershipRow
+	err := r.db.WithContext(ctx).Model(&membershipRow{}).
+		Select("team_memberships.*").
+		Joins("JOIN users ON users.id = team_memberships.user_id").
+		Joins("JOIN teams ON teams.id = team_memberships.team_id").
+		Where("team_memberships.team_id = ?", teamID.String()).
+		Where("users.status = ?", string(identity.UserStatusActive)).
+		Where("teams.status = ?", string(team.TeamStatusActive)).
+		Where("team_memberships.status = ?", string(team.MembershipStatusActive)).
+		Where("team_memberships.role IN ?", []string{"admin", "developer", "admin,developer", "admin,release_manager", "developer,release_manager", "admin,developer,release_manager"}).
+		Where("team_memberships.effective_at <= ?", now.UTC()).
+		Where("team_memberships.expires_at IS NULL OR team_memberships.expires_at > ?", now.UTC()).
+		Preload("User").
+		Order("users.display_name ASC, team_memberships.user_id ASC").
+		Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list workspace owners: %w", err)
+	}
+
+	result := make([]team.WorkspaceOwner, 0, len(rows))
+	for _, row := range rows {
+		membership, err := mapMembership(row)
+		if err != nil {
+			return nil, err
+		}
+		user, err := mapUser(row.User)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, team.WorkspaceOwner{
+			UserID: user.ID, MembershipID: membership.ID, DisplayName: user.DisplayName,
+			ResourceUsername: user.ResourceUsername, Role: membership.Role,
+		})
+	}
+	return result, nil
+}
+
 func effectiveMembershipQuery(db *gorm.DB, userID uuid.UUID, now time.Time) *gorm.DB {
 	return db.Model(&membershipRow{}).
 		Select("team_memberships.*").
@@ -555,7 +848,7 @@ func mapUser(row userRow) (identity.User, error) {
 		return identity.User{}, fmt.Errorf("invalid stored user id: %w", err)
 	}
 	return identity.User{
-		ID: id, Email: normalizeEmail(row.Email), DisplayName: row.DisplayName,
+		ID: id, Email: normalizeEmail(row.Email), DisplayName: row.DisplayName, ResourceUsername: row.ResourceUsername,
 		Status: identity.UserStatus(row.Status), ProfileVersion: row.ProfileVersion,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
 	}, nil
@@ -598,8 +891,12 @@ func utcPointer(value *time.Time) *time.Time {
 func normalizeEmail(value string) string { return strings.ToLower(strings.TrimSpace(value)) }
 
 func rowFromUser(value identity.User) userRow {
+	resourceUsername := value.ResourceUsername
+	if resourceUsername == "" {
+		resourceUsername = identity.ResourceUsernameForID(value.ID)
+	}
 	return userRow{
-		ID: value.ID.String(), Email: normalizeEmail(value.Email), DisplayName: value.DisplayName,
+		ID: value.ID.String(), Email: normalizeEmail(value.Email), DisplayName: value.DisplayName, ResourceUsername: resourceUsername,
 		Status: string(value.Status), ProfileVersion: value.ProfileVersion,
 		CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC(),
 	}
@@ -690,6 +987,76 @@ func mapTeam(row teamRow) (team.Team, error) {
 		return team.Team{}, fmt.Errorf("invalid stored team id: %w", err)
 	}
 	return team.Team{ID: id, Slug: row.Slug, Name: row.Name, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC()}, nil
+}
+
+func mapProject(row projectRow) (project.Project, error) {
+	id, err := uuid.Parse(row.ID)
+	if err != nil {
+		return project.Project{}, fmt.Errorf("invalid stored project id: %w", err)
+	}
+	teamID, err := uuid.Parse(row.TeamID)
+	if err != nil {
+		return project.Project{}, fmt.Errorf("invalid stored project team id: %w", err)
+	}
+	value := project.Project{
+		Number: row.ProjectNumber,
+		ID:     id, TeamID: teamID, Slug: row.Slug, Name: row.Name, Description: row.Description,
+		RepositoryURL: row.RepositoryURL, DefaultBranch: row.DefaultBranch, Status: project.Status(row.Status),
+		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(), ConfigVersion: row.ConfigVersion,
+	}
+	value.DefaultEnvironmentVersionID, err = storedOptionalUUID(row.DefaultEnvironmentVersionID)
+	if err != nil {
+		return project.Project{}, fmt.Errorf("invalid stored project default environment version: %w", err)
+	}
+	value.RepositoryCredentialID, err = storedOptionalUUID(row.RepositoryCredentialID)
+	if err != nil {
+		return project.Project{}, errors.New("invalid stored project repository credential")
+	}
+	if err := value.Validate(); err != nil {
+		return project.Project{}, fmt.Errorf("invalid stored project: %w", err)
+	}
+	return value, nil
+}
+
+func mapWorkspace(row workspaceRow) (workspace.Workspace, error) {
+	modelBindingID, err := storedOptionalUUID(row.ModelBindingID)
+	if err != nil {
+		return workspace.Workspace{}, err
+	}
+	repositoryCredentialID, err := storedOptionalUUID(row.RepositoryCredentialID)
+	if err != nil {
+		return workspace.Workspace{}, err
+	}
+	environmentVersionID, err := storedOptionalUUID(row.EnvironmentVersionID)
+	if err != nil {
+		return workspace.Workspace{}, err
+	}
+	parsed := make([]uuid.UUID, 4)
+	for index, raw := range []string{row.ID, row.TeamID, row.ProjectID, row.OwnerUserID} {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			return workspace.Workspace{}, fmt.Errorf("invalid stored workspace reference: %w", err)
+		}
+		parsed[index] = id
+	}
+	value := workspace.Workspace{
+		ID: parsed[0], TeamID: parsed[1], ProjectID: parsed[2], OwnerUserID: parsed[3], Name: row.Name,
+		Note: row.Note, SourceBranch: row.SourceBranch, SourceCommit: row.SourceCommit, WorkBranch: row.WorkBranch,
+		ImageReference: row.ImageReference, Status: workspace.Status(row.Status), Version: row.Version,
+		EnvironmentVersionID:   environmentVersionID,
+		ModelBindingID:         modelBindingID,
+		RepositoryCredentialID: repositoryCredentialID,
+		CreatedAt:              row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
+	}
+	if len(row.RuntimeDetails) > 0 {
+		if err := json.Unmarshal(row.RuntimeDetails, &value.Runtime); err != nil {
+			return workspace.Workspace{}, fmt.Errorf("invalid stored workspace runtime: %w", err)
+		}
+	}
+	if err := value.Validate(); err != nil {
+		return workspace.Workspace{}, fmt.Errorf("invalid stored workspace: %w", err)
+	}
+	return value, nil
 }
 
 func mapMembership(row membershipRow) (team.Membership, error) {

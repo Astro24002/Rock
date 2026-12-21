@@ -332,7 +332,7 @@ func newCommandDB(t *testing.T) (*gorm.DB, *persistence.Repository) {
 func seedCommandUser(t *testing.T, db *gorm.DB, email string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
-	require.NoError(t, db.Exec("INSERT INTO users (id, email, display_name, status, profile_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)", id.String(), email, "User", string(identity.UserStatusActive), 1, time.Now().UTC(), time.Now().UTC()).Error)
+	require.NoError(t, db.Exec("INSERT INTO users (id, email, display_name, resource_username, status, profile_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", id.String(), email, "User", identity.ResourceUsernameForID(id), string(identity.UserStatusActive), 1, time.Now().UTC(), time.Now().UTC()).Error)
 	return id
 }
 

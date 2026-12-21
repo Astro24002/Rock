@@ -1,0 +1,69 @@
+# Local testing via kubectl port-forward. Set the exact external HTTPS origin for ingress.
+publicOrigin: http://127.0.0.1:8090
+
+image:
+  repository: rock-controlplane
+  tag: "" # defaults to Chart.appVersion
+  digest: "" # sha256:... from the target registry, instead of tag
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Existing Secret keys: database-dsn, migration-url, credential-keyring.json
+existingSecret: rock-config
+# Optional ConfigMap containing a policies.json key. Change its name on revision.
+verificationPolicyConfigMap: ""
+# Opt-in only for isolated non-production targets.
+directDeployments: false
+runtimeObserver: false
+runtimeLogs: false
+telemetry:
+  prometheusURL: ""
+  lokiURL: ""
+  alertmanagerURL: ""
+  jaegerURL: ""
+migrations:
+  enabled: true
+bootstrap:
+  # Enable only for the first installation against a new database.
+  enabled: false
+  existingSecret: rock-bootstrap
+
+# Optional pre-provisioned account for the platform's Kubernetes Secret mapping feature.
+serviceAccountName: ""
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+nginx:
+  image:
+    registry: docker.io
+    digest: sha256:8247b8d624ed40aee8ec78875d2ff6b0f89bcace46aef7b6508f648b25f53d08
+  service:
+    type: ClusterIP
+  containerPorts:
+    https: 0 # TLS terminates at the ingress controller
+  tls:
+    enabled: false
+  ingress:
+    enabled: false
+    hostname: rock.example.com
+    ingressClassName: ""
+    extraTls: []
+  readinessProbe:
+    path: /readyz
+  serverBlock: |-
+    server {
+      listen {{ .Values.containerPorts.http }};
+      server_name _;
+      client_max_body_size 4m;
+      location / {
+        proxy_pass http://{{ include "rock.apiName" . }}:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_read_timeout 60s;
+      }
+    }

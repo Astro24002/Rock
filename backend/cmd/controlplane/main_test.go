@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"rock/internal/controlplane/authn"
+	"rock/internal/controlplane/account"
 	"rock/internal/controlplane/bootstrap"
 	"rock/internal/controlplane/persistence"
 	"rock/internal/controlplane/testkit"
@@ -38,12 +38,17 @@ func TestBuildRouterWiresCreateTeamCommand(t *testing.T) {
 	_, err = bootstrapService.Apply(context.Background(), manifest)
 	require.NoError(t, err)
 
-	router := buildRouter(repository, testkit.Authenticator{
-		Token:     "valid-token",
-		Principal: authn.Principal{Subject: userID, AuthenticatedAt: now.Add(-time.Minute)},
-	}, testkit.FixedClock{Time: now})
+	hash, err := account.HashPassword("test-password")
+	require.NoError(t, err)
+	require.NoError(t, repository.EnsureLoginAccount(context.Background(), userID, hash, now))
+	accounts := account.Service{Store: repository, Clock: testkit.FixedClock{Time: now}}
+	_, raw, err := accounts.Login(context.Background(), manifest.User.Email, "test-password")
+	require.NoError(t, err)
+	router := buildRouter(repository, nil, testkit.FixedClock{Time: now})
 	request := httptest.NewRequest(http.MethodPost, "/v1/teams", strings.NewReader(`{"slug":"runtime-team","name":"Runtime Team"}`))
-	request.Header.Set("Authorization", "Bearer valid-token")
+	request.AddCookie(&http.Cookie{Name: "rock_session", Value: raw})
+	request.Header.Set("Origin", "http://example.com")
+	request.Header.Set("X-Rock-CSRF", "1")
 	request.Header.Set("Idempotency-Key", "runtime-team-create")
 	response := httptest.NewRecorder()
 

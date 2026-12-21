@@ -1,0 +1,152 @@
+name: rock-controlplane-dev
+
+x-api-build: &api-build
+  context: ../../backend
+  dockerfile: Dockerfile.controlplane-dev
+
+x-api-environment: &api-environment
+  ROCK_CONTROL_PLANE_DATABASE_DSN: "rock_dev:${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}@tcp(database:3306)/rock_control_plane?parseTime=true&loc=UTC"
+
+services:
+  git-helper:
+    profiles: ["workspace-runtime"]
+    build:
+      context: ../git-helper
+    image: rock-git-helper:local
+    restart: "no"
+
+  registry:
+    profiles: ["workspace-runtime"]
+    image: registry:2
+    ports:
+      - "127.0.0.1:${ROCK_DEV_REGISTRY_PORT:-15000}:5000"
+    volumes:
+      - environment-images:/var/lib/registry
+    restart: unless-stopped
+
+  database:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: rock_control_plane
+      MARIADB_USER: rock_dev
+      MARIADB_PASSWORD: ${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}
+      MARIADB_ROOT_PASSWORD: ${ROCK_DEV_DB_ROOT_PASSWORD:?Run make controlplane-dev-init first}
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+
+  migrate:
+    image: migrate/migrate:v4.18.3
+    volumes:
+      - ../../backend/controlplane/migrations:/migrations:ro
+    command: ["-path", "/migrations", "-database", "mysql://rock_dev:${ROCK_DEV_DB_PASSWORD}@tcp(database:3306)/rock_control_plane?multiStatements=true", "up"]
+    depends_on:
+      database:
+        condition: service_healthy
+
+  seed:
+    user: "${ROCK_DEV_HOST_UID:?Run make controlplane-dev-init first}:${ROCK_DEV_HOST_GID:?Run make controlplane-dev-init first}"
+    build: *api-build
+    image: rock-controlplane-dev:local
+    entrypoint: ["/controlplane-dev", "seed", "-dir", "/config"]
+    environment: *api-environment
+    volumes:
+      - ../../.local/controlplane-dev/bootstrap.json:/config/bootstrap.json:ro
+      - ../../.local/controlplane-dev/login-password.txt:/config/login-password.txt:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  api:
+    build: *api-build
+    image: rock-controlplane-dev:local
+    group_add: ["${ROCK_DEV_HOST_GID:?Run make controlplane-dev-init first}"]
+    environment:
+      <<: *api-environment
+      ROCK_CONTROL_PLANE_HTTP_ADDRESS: ":8090"
+      ROCK_CREDENTIAL_KEYRING_FILE: /config/credential-keyring.json
+      ROCK_ENVIRONMENT_IMAGE_REGISTRY_PREFIX: "localhost:${ROCK_DEV_REGISTRY_PORT:-15000}/rock-environments"
+      ROCK_WORKSPACE_URL_TEMPLATE: "http://{workspace_id}.localhost:${ROCK_DEV_GATEWAY_PORT:-8093}"
+      ROCK_CONTROL_PLANE_PUBLIC_ORIGIN: "http://127.0.0.1:${ROCK_DEV_HTTP_PORT:-8090}"
+      ROCK_WORKSPACE_NAMESPACE: rock-controlplane-dev
+      ROCK_WORKSPACE_SSH_PUBLIC_ADDRESS: "127.0.0.1:${ROCK_DEV_SSH_PORT:-2223}"
+      ROCK_WORKSPACE_SSH_HOST_PUBLIC_KEY_FILE: /config/ssh_gateway_key.pub
+    ports:
+      - "127.0.0.1:${ROCK_DEV_HTTP_PORT:-8090}:8090"
+    volumes:
+      - ../../.local/controlplane-dev/credential-keyring.json:/config/credential-keyring.json:ro
+      - ../../.local/controlplane-dev/ssh_gateway_key.pub:/config/ssh_gateway_key.pub:ro
+    healthcheck:
+      test: ["CMD", "/controlplane-dev", "ready"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  gateway:
+    profiles: ["workspace-runtime"]
+    build: *api-build
+    image: rock-controlplane-dev:local
+    container_name: rock-controlplane-dev-gateway
+    entrypoint: ["/controlplane-gateway"]
+    group_add: ["${ROCK_DEV_HOST_GID:?Run make controlplane-dev-init first}"]
+    environment:
+      <<: *api-environment
+      ROCK_WORKSPACE_URL_TEMPLATE: "http://{workspace_id}.localhost:${ROCK_DEV_GATEWAY_PORT:-8093}"
+      ROCK_CONTROL_PLANE_PUBLIC_ORIGIN: "http://127.0.0.1:${ROCK_DEV_HTTP_PORT:-8090}"
+      ROCK_WORKSPACE_NAMESPACE: rock-controlplane-dev
+      ROCK_WORKSPACE_SSH_PUBLIC_ADDRESS: "127.0.0.1:${ROCK_DEV_SSH_PORT:-2223}"
+      ROCK_WORKSPACE_SSH_HOST_PUBLIC_KEY_FILE: /config/ssh_gateway_key.pub
+      ROCK_WORKSPACE_SSH_HOST_KEY_FILE: /config/ssh_gateway_key
+    ports:
+      - "127.0.0.1:${ROCK_DEV_GATEWAY_PORT:-8093}:8093"
+      - "127.0.0.1:${ROCK_DEV_SSH_PORT:-2223}:2223"
+    volumes:
+      - ../../.local/controlplane-dev/ssh_gateway_key:/config/ssh_gateway_key:ro
+      - ../../.local/controlplane-dev/ssh_gateway_key.pub:/config/ssh_gateway_key.pub:ro
+    labels:
+      rock.controlplane.namespace: rock-controlplane-dev
+      rock.controlplane.role: gateway
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    profiles: ["workspace-runtime"]
+    build: *api-build
+    image: rock-controlplane-dev:local
+    entrypoint: ["/controlplane-worker", "-namespace", "rock-controlplane-dev", "-gateway-container", "rock-controlplane-dev-gateway"]
+    user: "0:0"
+    environment:
+      <<: *api-environment
+      ROCK_ENVIRONMENT_IMAGE_REGISTRY_PREFIX: "localhost:${ROCK_DEV_REGISTRY_PORT:-15000}/rock-environments"
+      ROCK_WORKSPACE_GIT_HELPER_IMAGE: rock-git-helper:local
+      ROCK_CREDENTIAL_KEYRING_FILE: /config/credential-keyring.json
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../../.local/controlplane-dev/credential-keyring.json:/config/credential-keyring.json:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      seed:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_started
+      registry:
+        condition: service_started
+      git-helper:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+volumes:
+  database:
+  environment-images:

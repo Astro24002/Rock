@@ -1,0 +1,117 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rock-dev-registry
+  namespace: rock-dev-ci
+  labels:
+    rock.dev/purpose: local-k3s-development
+spec:
+  selector:
+    app: rock-dev-registry
+  ports:
+    - name: https
+      port: 5000
+      targetPort: 5000
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rock-dev-registry
+  namespace: rock-dev-ci
+  labels:
+    rock.dev/purpose: local-k3s-development
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rock-dev-registry
+  namespace: rock-dev-ci
+spec:
+  podSelector:
+    matchLabels:
+      app: rock-dev-registry
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: rock-dev-ci
+      ports:
+        - protocol: TCP
+          port: 5000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rock-dev-registry
+  namespace: rock-dev-ci
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: rock-dev-registry
+  template:
+    metadata:
+      labels:
+        app: rock-dev-registry
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: localhost:15002/rock-dev/registry@sha256:46faa9a1ae6813194b53921a370f2f4f8c5e1aae228a89bceafef5847a6a3278
+          ports:
+            - containerPort: 5000
+          env:
+            - name: REGISTRY_HTTP_ADDR
+              value: "0.0.0.0:5000"
+            - name: REGISTRY_HTTP_TLS_CERTIFICATE
+              value: /tls/tls.crt
+            - name: REGISTRY_HTTP_TLS_KEY
+              value: /tls/tls.key
+            - name: REGISTRY_STORAGE_FILESYSTEM_ROOTDIRECTORY
+              value: /var/lib/registry
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              scheme: HTTPS
+              port: 5000
+              path: /v2/
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: rock-dev-registry
+        - name: tls
+          secret:
+            secretName: rock-dev-registry-tls
+            defaultMode: 0440

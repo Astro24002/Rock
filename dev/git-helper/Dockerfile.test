@@ -1,0 +1,3 @@
+FROM rock-git-helper:local
+COPY ca.crt /usr/local/share/ca-certificates/rock-git-test.crt
+RUN update-ca-certificates

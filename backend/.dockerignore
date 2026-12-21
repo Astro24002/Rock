@@ -1,0 +1,4 @@
+internal/controlplane/httpapi/ci-review/
+vendor/
+*.log
+.env*

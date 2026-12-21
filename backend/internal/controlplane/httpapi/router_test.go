@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"rock/internal/controlplane/artifact"
 	"rock/internal/controlplane/authn"
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/identity"
@@ -148,6 +149,7 @@ func TestRequestIDPropagationAndInternalErrorRedaction(t *testing.T) {
 }
 
 type fixture struct {
+	ci            httpapi.ProjectCIQueries
 	userStatus    identity.UserStatus
 	userErr       error
 	membershipErr error
@@ -171,10 +173,39 @@ func newTestRouter(t *testing.T, input fixture) http.Handler {
 	}
 	clock := testkit.FixedClock{Time: httpNow}
 	return httpapi.NewRouter(httpapi.Dependencies{
-		Authenticator: testkit.Authenticator{Token: "valid-token", Principal: authn.Principal{Subject: httpUserID, Email: "claim@example.com", AuthenticatedAt: httpNow.Add(-time.Minute)}},
-		Identity:      identity.NewService(reader), Teams: team.NewService(reader, clock), Scope: scope.NewResolver(reader, clock),
+		ProjectCIQueries: input.ci,
+		Authenticator:    testkit.Authenticator{Token: "valid-token", Principal: authn.Principal{Subject: httpUserID, Email: "claim@example.com", AuthenticatedAt: httpNow.Add(-time.Minute)}},
+		Identity:         identity.NewService(reader), Teams: team.NewService(reader, clock), Scope: scope.NewResolver(reader, clock),
 		Readiness: fakePinger{err: input.pingErr},
 	})
+}
+
+type catalogReader struct{ httpapi.ProjectCIQueries }
+
+func (catalogReader) ListArtifacts(_ context.Context, q artifact.Query) (artifact.Page, error) {
+	if q.TeamID != httpTeamID || q.Limit != 20 {
+		return artifact.Page{}, errors.New("private details")
+	}
+	return artifact.Page{Items: []artifact.Image{}}, nil
+}
+func (catalogReader) ArtifactDetail(_ context.Context, q artifact.Query) (artifact.Detail, error) {
+	return artifact.Detail{}, errors.New("private details")
+}
+func TestArtifactHTTP(t *testing.T) {
+	path := "/v1/teams/" + httpTeamID.String() + "/artifacts"
+	r := newTestRouter(t, fixture{ci: catalogReader{}})
+	for _, test := range []struct {
+		suffix, team string
+		status       int
+	}{
+		{"", httpTeamID.String(), 200}, {"", uuid.NewString(), 400}, {"?digest=bad", httpTeamID.String(), 400}, {"?limit=101", httpTeamID.String(), 400}, {"/invalid", httpTeamID.String(), 400}, {"/" + uuid.NewString(), httpTeamID.String(), 500},
+	} {
+		w := performRequest(r, "GET", path+test.suffix, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {test.team}})
+		require.Equal(t, test.status, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "private details")
+	}
+	w := performRequest(newTestRouter(t, fixture{ci: catalogReader{}, membershipErr: team.ErrAccessDenied}), "GET", path, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+	require.Equal(t, 403, w.Code)
 }
 
 type fakeReader struct {

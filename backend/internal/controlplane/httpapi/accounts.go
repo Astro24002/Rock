@@ -1,0 +1,339 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"rock/internal/controlplane/account"
+	"rock/internal/controlplane/command"
+	"rock/internal/controlplane/operation"
+	"rock/internal/controlplane/persistence"
+	"rock/internal/controlplane/team"
+)
+
+const browserCookie = "rock_session"
+
+type AccountQueries interface {
+	ListAccountUsers(context.Context, string, int) ([]persistence.AccountUser, error)
+	ListAccountTeams(context.Context) ([]team.Team, error)
+	ListAccountMemberships(context.Context, uuid.UUID) ([]persistence.AccountMembership, error)
+}
+type AccountCommands interface {
+	CreateUser(context.Context, command.Actor, string, command.CreateUser) (operation.Operation, error)
+}
+
+func sameOriginMutation(c *gin.Context, origin string) bool {
+	if c.GetHeader("X-Rock-CSRF") != "1" {
+		return false
+	}
+	if origin == "" {
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		origin = scheme + "://" + c.Request.Host
+	}
+	return len(c.Request.Header.Values("Origin")) == 1 && c.GetHeader("Origin") == origin
+}
+func (h handlers) browserCookie(c *gin.Context, raw string, clear bool) {
+	cookie := &http.Cookie{Name: browserCookie, Value: raw, Path: "/", HttpOnly: true, Secure: c.Request.TLS != nil || len(h.publicOrigin) >= 8 && h.publicOrigin[:8] == "https://", SameSite: http.SameSiteStrictMode, MaxAge: int(account.SessionLifetime.Seconds())}
+	if clear {
+		cookie.MaxAge = -1
+		cookie.Expires = time.Unix(1, 0)
+	}
+	http.SetCookie(c.Writer, cookie)
+}
+func (h handlers) login(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.accounts == nil {
+		writeError(c, 503, "LOGIN_UNAVAILABLE", "login is unavailable")
+		return
+	}
+	if !sameOriginMutation(c, h.publicOrigin) {
+		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+		return
+	}
+	var input struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if decodeCommand(c, &input) != nil {
+		writeError(c, 400, "INVALID_COMMAND", "invalid login input")
+		return
+	}
+	value, raw, err := h.accounts.Login(c.Request.Context(), input.Email, input.Password)
+	input.Password = ""
+	if errors.Is(err, account.ErrInvalidCredentials) {
+		writeError(c, 401, "INVALID_CREDENTIALS", "email or password is incorrect")
+		return
+	}
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	if old, err := c.Cookie(browserCookie); err == nil {
+		if err := h.accounts.Store.DeleteBrowserSession(c.Request.Context(), account.HashSession(old)); err != nil {
+			writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+			return
+		}
+	}
+	h.browserCookie(c, raw, false)
+	writeSuccess(c, 200, gin.H{"session_id": value.ID, "expires_at": value.ExpiresAt})
+}
+
+func (h handlers) register(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.accounts == nil {
+		writeError(c, 503, "LOGIN_UNAVAILABLE", "registration is unavailable")
+		return
+	}
+	if !sameOriginMutation(c, h.publicOrigin) {
+		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+		return
+	}
+	var input struct {
+		Email       string `json:"email"`
+		DisplayName string `json:"display_name"`
+		Password    string `json:"password"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if decodeCommand(c, &input) != nil {
+		writeError(c, 400, "INVALID_COMMAND", "invalid registration input")
+		return
+	}
+	user, err := h.accounts.Register(c.Request.Context(), input.Email, input.DisplayName, input.Password)
+	input.Password = ""
+	if errors.Is(err, account.ErrInvalidInput) {
+		writeError(c, 400, "INVALID_COMMAND", "email, display name and a password of 6 to 72 bytes are required")
+		return
+	}
+	if errors.Is(err, account.ErrEmailExists) {
+		writeError(c, 409, "ACCOUNT_EXISTS", "email already registered")
+		return
+	}
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	writeSuccess(c, http.StatusCreated, gin.H{"user_id": user.ID})
+}
+func (h handlers) browserSession(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.accounts == nil {
+		writeError(c, 401, "AUTHENTICATION_REQUIRED", "login required")
+		return
+	}
+	raw, _ := c.Cookie(browserCookie)
+	value, err := h.accounts.Resolve(c.Request.Context(), raw)
+	if errors.Is(err, account.ErrInvalidSession) {
+		writeError(c, 401, "AUTHENTICATION_REQUIRED", "login required")
+		return
+	}
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	writeSuccess(c, 200, gin.H{"session_id": value.ID, "expires_at": value.ExpiresAt})
+}
+func (h handlers) logout(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if !sameOriginMutation(c, h.publicOrigin) {
+		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+		return
+	}
+	if h.accounts != nil {
+		if raw, err := c.Cookie(browserCookie); err == nil {
+			if err := h.accounts.Store.DeleteBrowserSession(c.Request.Context(), account.HashSession(raw)); err != nil {
+				writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+				return
+			}
+		}
+	}
+	h.browserCookie(c, "", true)
+	writeSuccess(c, 200, gin.H{"logged_out": true})
+}
+func (h handlers) changePassword(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.accounts == nil {
+		writeError(c, 503, "LOGIN_UNAVAILABLE", "login is unavailable")
+		return
+	}
+	var input struct {
+		Current string `json:"current_password"`
+		Next    string `json:"new_password"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if decodeCommand(c, &input) != nil {
+		writeError(c, 400, "INVALID_COMMAND", "invalid password input")
+		return
+	}
+	err := h.accounts.ChangePassword(c.Request.Context(), sessionFrom(c).User, input.Current, input.Next)
+	input.Current, input.Next = "", ""
+	if errors.Is(err, account.ErrInvalidCredentials) {
+		writeError(c, 401, "INVALID_CREDENTIALS", "current password is incorrect")
+		return
+	}
+	if errors.Is(err, account.ErrInvalidInput) {
+		writeError(c, 400, "INVALID_COMMAND", "password must contain 6 to 72 bytes")
+		return
+	}
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	h.browserCookie(c, "", true)
+	writeSuccess(c, 200, gin.H{"login_required": true})
+}
+func (h handlers) requirePlatformAdmin(c *gin.Context) {
+	allowed, err := hasActivePlatformAdmin(c.Request.Context(), sessionFrom(c).User.ID, h.platformRoles, h.clock)
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		c.Abort()
+		return
+	}
+	if !allowed {
+		writeError(c, 403, "PLATFORM_ROLE_REQUIRED", "platform administrator required")
+		c.Abort()
+		return
+	}
+	if h.accountDirectory == nil {
+		writeError(c, 503, "ACCOUNTS_UNAVAILABLE", "user administration unavailable")
+		c.Abort()
+		return
+	}
+	c.Next()
+}
+func (h handlers) listAccountUsers(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	offset := 0
+	if raw := c.Query("offset"); raw != "" {
+		var err error
+		offset, err = strconv.Atoi(raw)
+		if err != nil || offset < 0 || offset > 1000000 {
+			writeError(c, 400, "INVALID_COMMAND", "invalid offset")
+			return
+		}
+	}
+	query := c.Query("q")
+	if len(query) > 200 {
+		writeError(c, 400, "INVALID_COMMAND", "query is too long")
+		return
+	}
+	values, err := h.accountDirectory.ListAccountUsers(c.Request.Context(), query, offset)
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	more := len(values) > 50
+	if more {
+		values = values[:50]
+	}
+	if values == nil {
+		values = []persistence.AccountUser{}
+	}
+	writeSuccess(c, 200, gin.H{"items": values, "has_more": more, "offset": offset})
+}
+func (h handlers) listAccountTeams(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	values, err := h.accountDirectory.ListAccountTeams(c.Request.Context())
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	result := make([]gin.H, 0, len(values))
+	for _, value := range values {
+		result = append(result, gin.H{"id": value.ID, "name": value.Name, "slug": value.Slug})
+	}
+	writeSuccess(c, 200, result)
+}
+func (h handlers) listAccountMemberships(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	id, err := commandPathID(c.Param("team_id"))
+	if err != nil {
+		writeError(c, 400, "INVALID_COMMAND", "invalid team")
+		return
+	}
+	values, err := h.accountDirectory.ListAccountMemberships(c.Request.Context(), id)
+	if err != nil {
+		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	if values == nil {
+		values = []persistence.AccountMembership{}
+	}
+	writeSuccess(c, 200, values)
+}
+func (h handlers) createAccountUser(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	if h.accountCommands == nil {
+		writeError(c, 503, "ACCOUNTS_UNAVAILABLE", "user administration unavailable")
+		return
+	}
+	var input struct {
+		Email            string `json:"email"`
+		DisplayName      string `json:"display_name"`
+		ResourceUsername string `json:"resource_username"`
+		Password         string `json:"password"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if decodeCommand(c, &input) != nil {
+		writeError(c, 400, "INVALID_COMMAND", "invalid user input")
+		return
+	}
+	op, err := h.accountCommands.CreateUser(c.Request.Context(), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.CreateUser{Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername, Password: input.Password})
+	input.Password = ""
+	if errors.Is(err, account.ErrEmailExists) {
+		writeError(c, 409, "ACCOUNT_EXISTS", "email or resource username already exists")
+		return
+	}
+	if credentialCommandError(c, err) {
+		return
+	}
+	writeSuccess(c, 200, gin.H{"operation_id": op.ID, "user_id": op.TargetUserID})
+}
+
+// Bound password work by direct peer address; forwarded headers are not trusted.
+func loginRateLimit() gin.HandlerFunc {
+	type bucket struct {
+		count int
+		until time.Time
+	}
+	var mu sync.Mutex
+	entries := map[string]bucket{}
+	return func(c *gin.Context) {
+		peer, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+		if err != nil {
+			peer = c.Request.RemoteAddr
+		}
+		now := time.Now()
+		mu.Lock()
+		for key, value := range entries {
+			if !value.until.After(now) {
+				delete(entries, key)
+			}
+		}
+		entry := entries[peer]
+		if entry.count >= 10 || entry.count == 0 && len(entries) >= 4096 {
+			mu.Unlock()
+			c.Header("Retry-After", "300")
+			writeError(c, 429, "LOGIN_RATE_LIMITED", "too many login attempts")
+			c.Abort()
+			return
+		}
+		if entry.count == 0 {
+			entry.until = now.Add(5 * time.Minute)
+		}
+		entry.count++
+		entries[peer] = entry
+		mu.Unlock()
+		c.Next()
+	}
+}

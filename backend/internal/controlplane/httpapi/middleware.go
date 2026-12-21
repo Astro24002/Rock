@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"rock/internal/controlplane/account"
 	"rock/internal/controlplane/authn"
 	"rock/internal/controlplane/identity"
 	controlscope "rock/internal/controlplane/scope"
@@ -66,9 +67,47 @@ func recoveryMiddleware() gin.HandlerFunc {
 	}
 }
 
-func authenticationMiddleware(authenticator authn.Authenticator, users IdentityQueries) gin.HandlerFunc {
+func authenticationMiddleware(authenticator authn.Authenticator, users IdentityQueries, accounts *account.Service, origin string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		values := c.Request.Header.Values("Authorization")
+		if accounts != nil {
+			if len(values) != 0 {
+				writeError(c, 401, "AUTHENTICATION_REQUIRED", "email login required")
+				c.Abort()
+				return
+			}
+			raw, _ := c.Cookie(browserCookie)
+			principal, err := accounts.Authenticate(c.Request.Context(), raw)
+			if errors.Is(err, account.ErrInvalidSession) {
+				writeError(c, 401, "AUTHENTICATION_REQUIRED", "login required")
+				c.Abort()
+				return
+			}
+			if err != nil {
+				writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+				c.Abort()
+				return
+			}
+			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !sameOriginMutation(c, origin) {
+				writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+				c.Abort()
+				return
+			}
+			user, err := users.ResolveActiveUser(c.Request.Context(), principal.Subject)
+			if err != nil {
+				if errors.Is(err, identity.ErrInactive) || errors.Is(err, identity.ErrNotRegistered) {
+					writeError(c, 403, "IDENTITY_INACTIVE", "identity is inactive")
+				} else {
+					writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+				}
+				c.Abort()
+				return
+			}
+			c.Set(contextSession, session{Principal: principal, User: user})
+			c.Header("Cache-Control", "no-store")
+			c.Next()
+			return
+		}
 		if len(values) != 1 {
 			writeError(c, http.StatusUnauthorized, "AUTHENTICATION_REQUIRED", "authentication is required")
 			c.Abort()
@@ -167,12 +206,12 @@ func platformCommandScopeMiddleware() gin.HandlerFunc {
 	}
 }
 
-func commandScopeMiddleware(resolver TeamScopeResolver, platformRoles PlatformRoleReader, clock Clock) gin.HandlerFunc {
+func requireTeamContextHeader() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		values := c.Request.Header.Values(headerTeamID)
-		if len(values) == 0 {
-			c.Set(contextScope, platformScope(c))
-			c.Next()
+		if len(values) == 0 || (len(values) == 1 && strings.TrimSpace(values[0]) == "") {
+			writeError(c, http.StatusBadRequest, "TEAM_CONTEXT_REQUIRED", "active team context is required")
+			c.Abort()
 			return
 		}
 		if len(values) != 1 {
@@ -180,39 +219,21 @@ func commandScopeMiddleware(resolver TeamScopeResolver, platformRoles PlatformRo
 			c.Abort()
 			return
 		}
+		c.Next()
+	}
+}
 
-		currentSession := sessionFrom(c)
-		resolved, err := resolver.ResolveTeam(c.Request.Context(), controlscope.TeamRequest{
-			RequestID: requestIDFrom(c), TraceID: traceIDFrom(c), ActorUserID: currentSession.User.ID,
-			HeaderTeamID: values[0], PathTeamID: c.Param("team_id"), AuthenticatedAt: currentSession.Principal.AuthenticatedAt,
-		})
-		switch {
-		case err == nil:
-			platformAdmin, roleErr := hasActivePlatformAdmin(c.Request.Context(), currentSession.User.ID, platformRoles, clock)
-			if roleErr != nil {
-				writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
-				c.Abort()
-				return
-			}
-			if platformAdmin {
-				c.Set(contextScope, platformScope(c))
-				c.Next()
-				return
-			}
-			c.Set(contextScope, resolved)
-			c.Next()
-			return
-		case errors.Is(err, controlscope.ErrTeamAccessDenied):
-			// A valid path/header pair without a membership may still be a platform-admin command.
+// Platform administration submits without a team header. An explicit team
+// context must never silently escalate, even for a platform administrator.
+func membershipScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
+	teamHandler := teamScopeMiddleware(resolver)
+	return func(c *gin.Context) {
+		if len(c.Request.Header.Values(headerTeamID)) == 0 {
 			c.Set(contextScope, platformScope(c))
 			c.Next()
 			return
-		case errors.Is(err, controlscope.ErrTeamContextRequired), errors.Is(err, controlscope.ErrInvalidTeamContext):
-			writeError(c, http.StatusBadRequest, "INVALID_TEAM_CONTEXT", "active team context is invalid")
-		default:
-			writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 		}
-		c.Abort()
+		teamHandler(c)
 	}
 }
 

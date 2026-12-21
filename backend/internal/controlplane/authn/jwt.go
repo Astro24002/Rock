@@ -84,6 +84,7 @@ func (a *RS256Authenticator) Authenticate(ctx context.Context, encoded string) (
 	return Principal{
 		Subject: subject, Email: strings.ToLower(strings.TrimSpace(claims.Email)),
 		AuthenticatedAt: claims.IssuedAt.Time.UTC(),
+		ExpiresAt:       claims.ExpiresAt.Time.UTC(),
 	}, nil
 }
 

@@ -14,6 +14,7 @@ type Principal struct {
 	Subject         uuid.UUID
 	Email           string
 	AuthenticatedAt time.Time
+	ExpiresAt       time.Time
 }
 
 type Authenticator interface {

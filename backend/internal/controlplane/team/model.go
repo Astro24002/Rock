@@ -2,6 +2,7 @@ package team
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,15 +43,64 @@ const (
 	RoleViewer    Role = "viewer"
 	RoleDeveloper Role = "developer"
 	RoleAdmin     Role = "admin"
+	RoleRelease   Role = "release_manager"
 )
 
-func (r Role) Valid() bool {
-	switch r {
-	case RoleViewer, RoleDeveloper, RoleAdmin:
-		return true
-	default:
+// A canonical order preserves membership identity and stable grant hashes.
+func Roles(values ...Role) Role {
+	seen := map[Role]bool{}
+	for _, v := range values {
+		switch v {
+		case RoleAdmin, RoleDeveloper, RoleRelease, RoleViewer:
+		default:
+			return ""
+		}
+		if seen[v] {
+			return ""
+		}
+		seen[v] = true
+	}
+	if seen[RoleViewer] && len(values) != 1 {
+		return ""
+	}
+	var parts []string
+	for _, v := range []Role{RoleAdmin, RoleDeveloper, RoleRelease, RoleViewer} {
+		if seen[v] {
+			parts = append(parts, string(v))
+		}
+	}
+	return Role(strings.Join(parts, ","))
+}
+func (r Role) List() []Role {
+	var values []Role
+	for _, v := range strings.Split(string(r), ",") {
+		values = append(values, Role(v))
+	}
+	return values
+}
+func (r Role) Valid() bool { return r != "" && Roles(r.List()...) == r }
+func (r Role) Has(v Role) bool {
+	if !r.Valid() {
 		return false
 	}
+	for _, item := range r.List() {
+		if item == v {
+			return true
+		}
+	}
+	return false
+}
+func (r Role) CanDevelop() bool { return r.Has(RoleAdmin) || r.Has(RoleDeveloper) }
+func (r Role) CanDeliver() bool { return r.CanDevelop() || r.Has(RoleRelease) }
+func (r Role) Privileged() bool { return r.Has(RoleAdmin) || r.Has(RoleRelease) }
+func (r Role) CanDeploy(level string) bool {
+	switch level {
+	case "normal":
+		return r.CanDeliver()
+	case "protected":
+		return r.Has(RoleRelease)
+	}
+	return false
 }
 
 type PlatformRole string
@@ -109,6 +159,14 @@ func (m Membership) EffectiveAtTime(now time.Time) bool {
 type MembershipContext struct {
 	Team       Team
 	Membership Membership
+}
+
+type WorkspaceOwner struct {
+	UserID           uuid.UUID
+	MembershipID     uuid.UUID
+	DisplayName      string
+	ResourceUsername string
+	Role             Role
 }
 
 type PlatformRoleBinding struct {

@@ -42,18 +42,37 @@ func TestGrantMembershipAllowsMatchingTeamAdmin(t *testing.T) {
 	store := newMemoryStore()
 	store.teams[teamID] = activeTeam(teamID, now)
 	store.users[targetID] = activeUser(targetID)
+	store.memberships[adminMembershipID] = team.Membership{ID: adminMembershipID, UserID: actorID, TeamID: teamID, Role: team.RoleAdmin, Status: team.MembershipStatusActive, EffectiveAt: now.Add(-time.Hour)}
 	service := NewService(store, allowAuthorizer{}, fixedClock{now})
 
 	got, err := service.GrantMembership(context.Background(), actor, "grant-team-admin", GrantMembership{TeamID: teamID, UserID: targetID, Role: team.RoleDeveloper})
 	require.NoError(t, err)
 	require.Equal(t, operation.StatusSucceeded, got.Status)
-	require.Len(t, store.memberships, 1)
-	created := onlyMembership(t, store)
+	require.Len(t, store.memberships, 2)
+	var created team.Membership
+	for _, membership := range store.memberships {
+		if membership.UserID == targetID {
+			created = membership
+		}
+	}
 	require.Equal(t, team.RoleDeveloper, created.Role)
 	require.Equal(t, "control-plane-command", created.Source)
 	require.Equal(t, 1, created.Version)
 	require.Len(t, store.outbox, 1)
 	require.Equal(t, outbox.EventMembershipGranted, store.outbox[0].EventType)
+}
+
+func TestMembershipCommandsRecheckAdminInsideTransaction(t *testing.T) {
+	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
+	actorID, teamID, membershipID, targetID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	store := newMemoryStore()
+	store.teams[teamID] = activeTeam(teamID, now)
+	store.users[targetID] = activeUser(targetID)
+	store.memberships[membershipID] = team.Membership{ID: membershipID, UserID: actorID, TeamID: teamID, Role: team.RoleDeveloper, Status: team.MembershipStatusActive, EffectiveAt: now.Add(-time.Hour)}
+	service := NewService(store, allowAuthorizer{}, fixedClock{now})
+	_, err := service.GrantMembership(context.Background(), teamActor(actorID, teamID, membershipID, "request-demoted"), "demoted-grant", GrantMembership{TeamID: teamID, UserID: targetID, Role: team.RoleViewer})
+	require.ErrorIs(t, err, authorization.ErrTeamAdminRequired)
+	require.Len(t, store.memberships, 1)
 }
 
 func TestGrantMembershipAllowsPlatformAdminWithoutMembership(t *testing.T) {
@@ -319,6 +338,9 @@ func (s *memoryStore) FindActiveMembership(_ context.Context, userID, teamID uui
 		}
 	}
 	return team.Membership{}, gorm.ErrRecordNotFound
+}
+func (s *memoryStore) FindActiveMembershipForUpdate(ctx context.Context, userID, teamID uuid.UUID) (team.Membership, error) {
+	return s.FindActiveMembership(ctx, userID, teamID)
 }
 func (s *memoryStore) RevokeMembership(_ context.Context, id uuid.UUID, expectedVersion int, at time.Time) (team.Membership, error) {
 	value, ok := s.memberships[id]
