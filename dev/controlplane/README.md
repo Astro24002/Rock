@@ -26,7 +26,9 @@ Run the read-only navigation regression against the running service using the co
 node dev/controlplane/check-navigation.cjs
 ```
 
-`ROCK_PLAYWRIGHT_MODULE` selects an existing Playwright installation, and `ROCK_CONSOLE_URL` overrides the console origin. This check covers email login, all twelve views including separate user and team management, shared context, drafts, direct links, browser history, legacy links, logout guards and desktop/mobile layout. Screenshots are saved under the ignored `.local/controlplane-dev/` directory.
+`ROCK_PLAYWRIGHT_MODULE` selects an existing Playwright installation, and `ROCK_CONSOLE_URL` overrides the console origin. This check covers email login, 21 views, shared context, direct links, browser history, legacy links, logout guards and desktop layout. Drafts and request history stay in memory within the legacy document only. Crossing between the legacy document and the Vue console reloads the document and restores only the active team. Screenshots are saved under the ignored `.local/controlplane-dev/` directory.
+
+For the [Vue console write checks](../../docs/rock/evidence/R2-04.md), use the disposable `rock-r204-check` Compose project only. The check creates accounts and teams and exercises real permission denials. Never point it at a persistent instance.
 
 ```bash
 make controlplane-dev-status  # inspect services, including migration/seed exit codes

@@ -144,7 +144,7 @@ type Dependencies struct {
 func NewRouter(dependencies Dependencies) *gin.Engine {
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
-	router.Use(requestIDMiddleware(), recoveryMiddleware())
+	router.Use(requestIDMiddleware(), recoveryMiddleware(), limitRequestBody)
 	h := handlers{
 		runtimeLogsEnabled: dependencies.RuntimeLogs,
 		telemetry:          dependencies.Telemetry,

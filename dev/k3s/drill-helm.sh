@@ -1,13 +1,28 @@
 #!/usr/bin/env bash
 # Install a packaged Rock release on the local development K3s only.
 set -Eeuo pipefail
-chart=${1:?usage: drill-helm.sh path/to/rock-version.tgz}
+chart=${1:?usage: drill-helm.sh path/to/rock-version.tgz [upgrade-chart.tgz]}
+upgrade=${2:-}
 helm=${HELM:-helm}
 config=${KUBECONFIG:-$HOME/.kube/config}
 registry=localhost:15002/rock-dev
-api=${ROCK_HELM_DIGEST:?set ROCK_HELM_DIGEST to the local helm-rock manifest digest}
-nginx=${ROCK_NGINX_DIGEST:?set ROCK_NGINX_DIGEST to the local helm-nginx manifest digest}
-for digest in "$api" "$nginx"; do [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]; done
+tls=${ROCK_DRILL_TLS:-0}
+fault=${ROCK_DRILL_FAULT:-0}
+certDir=
+unset ROCK_DRILL_OPERATION ROCK_DRILL_SPKI
+export ROCK_DRILL_ORIGIN=http://127.0.0.1:${ROCK_DRILL_PORT:-18097}
+legacy=false
+secret=rock-secret
+if "$helm" show chart "$chart" | grep -q '^version: 0.1.0$'; then
+  legacy=true
+  secret=rock-config
+  [[ ${ROCK_HELM_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ && ${ROCK_NGINX_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+fi
+if ! $legacy || [[ -n $upgrade ]]; then
+  [[ ${ROCK_SERVER_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+fi
+if [[ $tls == 1 ]]; then [[ $legacy == false && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]; fi
+if [[ $fault == 1 ]]; then [[ $legacy == false || -n $upgrade ]]; fi
 kube() { kubectl --kubeconfig="$config" --request-timeout=30s "$@"; }
 [[ $(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}') == https://127.0.0.1:6443 ]]
 [[ $(kube get ns rock-dev-ci -o jsonpath='{.metadata.labels.rock\.dev/purpose}') == local-k3s-development ]]
@@ -24,6 +39,8 @@ ns=$(jq -r .metadata.name <<<"$created")
 uid=$(jq -r .metadata.uid <<<"$created")
 k() { kube -n "$ns" "$@"; }
 cleanup() {
+  if [[ -n ${pf:-} ]]; then kill "$pf" || true; fi
+  if [[ -n ${certDir:-} ]]; then rm -f "$certDir/tls.key" "$certDir/tls.crt"; rmdir "$certDir"; fi
   if [[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && $(kube get ns "$ns" -o jsonpath='{.metadata.uid}') == "$uid" ]]; then
     kube delete namespace "$ns" --wait=true --timeout=60s
   fi
@@ -51,11 +68,11 @@ YAML
 # Pass all secrets via stdin, never as Helm values or command arguments.
 password=$(openssl rand -hex 20)
 printf '%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" "$password" |
-  jq -Rn 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
+  jq -Rn --arg config "$secret" 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
     def secret($name;$fields): {apiVersion:"v1",kind:"Secret",metadata:{name:$name},stringData:$fields};
     {apiVersion:"v1",kind:"List",items:[
       secret("db";{MARIADB_PASSWORD:$db,MARIADB_ROOT_PASSWORD:$root}),
-      secret("rock-config";{"database-dsn":"rock:\($db)@tcp(db:3306)/rock?parseTime=true&loc=UTC",
+      secret($config;{"database-dsn":"rock:\($db)@tcp(db:3306)/rock?parseTime=true&loc=UTC",
         "migration-url":"mysql://rock:\($db)@tcp(db:3306)/rock?multiStatements=true",
         "credential-keyring.json":({active_key_id:"v1",keys:{v1:$key},idempotency_key:$idem}|tojson)}),
       secret("rock-bootstrap";{"admin-password.txt":$admin,"bootstrap.json":({
@@ -71,26 +88,135 @@ k expose deployment db --port 3306
 k rollout status deployment/db --timeout=120s
 k wait --for=jsonpath='{.endpoints[0].conditions.ready}'=true endpointslices -l kubernetes.io/service-name=db --timeout=30s
 h() { "$helm" --kubeconfig="$config" -n "$ns" "$@"; }
-values=(--set-string "image.repository=$registry/helm-rock,image.digest=$api"
-  --set-string "nginx.image.registry=localhost:15002,nginx.image.repository=rock-dev/helm-nginx,nginx.image.digest=$nginx"
-  --set global.security.allowInsecureImages=true --wait --timeout 3m)
+sql() { k exec deployment/db -- sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -u rock rock -e "$1"' sh "$1"; }
+secretVersion=$(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}')
+values=(--set-string "publicOrigin=$ROCK_DRILL_ORIGIN" --wait --timeout 3m)
+if [[ $tls == 1 ]]; then
+  host=$ns.test
+  export ROCK_DRILL_ORIGIN=https://$host
+  certDir=$(mktemp -d)
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$host" -addext "subjectAltName=DNS:$host" \
+    -keyout "$certDir/tls.key" -out "$certDir/tls.crt" 2>/dev/null
+  ROCK_DRILL_SPKI=$(openssl x509 -in "$certDir/tls.crt" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
+  export ROCK_DRILL_SPKI
+  k create secret tls drill-tls --cert="$certDir/tls.crt" --key="$certDir/tls.key"
+  # Only a port-forward into Traefik originates on its loopback interface.
+  k create -f - <<'YAML'
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: local-only}
+spec:
+  ipAllowList:
+    sourceRange: ["127.0.0.1/32", "::1/128"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: from-traefik}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: server}}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: 8090}]
+      from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+YAML
+  values=(--wait --timeout 3m --set-string "publicOrigin=$ROCK_DRILL_ORIGIN"
+    --set "ingress.enabled=true,ingress.className=traefik,ingress.host=$host,ingress.tlsSecretName=drill-tls"
+    --set-string "ingress.annotations.traefik\\.ingress\\.kubernetes\\.io/router\\.middlewares=${ns}-local-only@kubernetescrd"
+    --set-string 'ingress.annotations.traefik\.ingress\.kubernetes\.io/router\.entrypoints=websecure')
+fi
+candidate=(--set-string "image.repository=$registry/rock-server,image.digest=${ROCK_SERVER_DIGEST:-}")
+if $legacy; then
+  install=(--set-string "image.repository=$registry/helm-rock,image.digest=$ROCK_HELM_DIGEST"
+    --set-string "nginx.image.registry=localhost:15002,nginx.image.repository=rock-dev/helm-nginx,nginx.image.digest=$ROCK_NGINX_DIGEST"
+    --set global.security.allowInsecureImages=true)
+else
+  install=("${candidate[@]}")
+fi
 check() {
-  local endpoint
-  endpoint="http://$(k get svc rock-nginx -o jsonpath='{.spec.clusterIP}')"
-  curl -fsS --noproxy '*' --max-time 10 "$endpoint/readyz" | jq -e '.data.status == "ready"'
-  printf '%s' "$password" | jq -Rs '{email:"admin@example.com",password:.}' |
-    curl -fsS --noproxy '*' --max-time 10 -H 'Origin: http://127.0.0.1:8090' -H 'X-Rock-CSRF: 1' \
-      -H 'Content-Type: application/json' --data-binary @- "$endpoint/v1/auth/login" |
-    jq -e '.data.session_id | length > 0'
-  [[ $(k exec deployment/db -- sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -u rock rock -e "SELECT version FROM schema_migrations WHERE dirty=0"') == 52 ]]
+  local service=$1 port=$2 mode=$3
+  [[ $(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}') == "$secretVersion" ]]
+  if [[ $mode == server ]]; then
+    [[ $(k get deploy -l app.kubernetes.io/instance=rock -o name) == deployment.apps/"$service" ]]
+    [[ -z $(k get svc rock-nginx --ignore-not-found -o name) ]]
+    k rollout status "deployment/$service" --timeout=60s
+    k get pods -l app.kubernetes.io/instance=rock -o json | jq -e --arg image "$registry/rock-server@$ROCK_SERVER_DIGEST" '
+      (.items | length) == 1 and (.items[0] | [.spec.containers[].image] == [$image] and
+      (.status.containerStatuses[0] | .ready and .restartCount == 0))' >/dev/null
+  fi
+  if [[ $mode == server && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]; then
+    local forwardNS=$ns forwardService=$service forwardPort=$port localPort=${ROCK_DRILL_PORT:-18097}
+    if [[ $tls == 1 ]]; then
+      forwardNS=kube-system forwardService=traefik forwardPort=443
+    fi
+    kubectl --kubeconfig="$config" -n "$forwardNS" port-forward --address 127.0.0.1 "svc/$forwardService" "$localPort:$forwardPort" >/dev/null &
+    pf=$!
+    sleep 2
+    kill -0 "$pf"
+    if [[ $tls == 1 ]]; then
+      local edgeIP
+      edgeIP=$(kube -n kube-system get svc traefik -o jsonpath='{.spec.clusterIP}')
+      local probe=(curl --noproxy '*' --max-time 5 --cacert "$certDir/tls.crt" -sS -o /dev/null -w '%{http_code}' "$ROCK_DRILL_ORIGIN/readyz")
+      [[ $("${probe[@]}" --connect-to "$host:443:127.0.0.1:$localPort" --retry 4 --retry-all-errors --fail) == 200 ]]
+      [[ $("${probe[@]}" --resolve "$host:443:$edgeIP") == 403 ]]
+      echo 'TLS: hostname and certificate verified, loopback 200, direct ingress 403'
+    fi
+  fi
+  printf '%s' "$password" | node dev/k3s/check-web.mjs "http://$(k get svc "$service" -o jsonpath='{.spec.clusterIP}'):$port" "$mode"
+  if [[ -n ${pf:-} ]]; then kill "$pf"; wait "$pf" || true; unset pf; fi
+  [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == 52 ]]
+  local operation
+  operation=$(sql "SELECT id FROM operations WHERE type='team.create' AND status='succeeded' AND idempotency_key='helm-drill-replay'")
+  [[ $operation =~ ^[0-9a-f-]{36}$ && $operation == "${ROCK_DRILL_OPERATION:-$operation}" ]]
+  export ROCK_DRILL_OPERATION=$operation
+  [[ $(sql "SELECT COUNT(*) FROM teams WHERE slug='drill-replay'") == 1 ]]
+  [[ $(sql "SELECT COUNT(*) FROM outbox_messages WHERE operation_id='$operation'") == 1 ]]
+  echo "Replay: operation $operation, one team and one outbox event"
 }
-h install rock "$chart" "${values[@]}" --set bootstrap.enabled=true
+h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled=true
 k delete secret rock-bootstrap
-check
-h upgrade rock "$chart" "${values[@]}" --set runtimeObserver=true
-check
+if $legacy; then
+  original=(rock-nginx 80 legacy-proxy)
+  check rock-api 8090 legacy-direct
+else
+  original=(rock-server 80 server)
+fi
+check "${original[@]}"
+if [[ -n $upgrade ]]; then
+  $legacy
+  args=(upgrade rock "$upgrade" --reset-values "${values[@]}" "${candidate[@]}")
+  if out=$(h "${args[@]}" --dry-run=server 2>&1); then exit 1; fi
+  [[ $out == *'verify compatibility.legacyApi'* ]]
+  args+=(--set compatibility.legacyApi=true,service.port=8090)
+  if out=$(h "${args[@]}" --dry-run=server 2>&1); then exit 1; fi
+  [[ $out == *'existingSecret to match'* ]]
+  uidBefore=$(k get deployment rock-api -o jsonpath='{.metadata.uid}')
+  args+=(--set-string existingSecret=rock-config)
+  h "${args[@]}"
+  [[ $(k get deployment rock-api -o jsonpath='{.metadata.uid}') == "$uidBefore" ]]
+  current=(rock-api 8090 server)
+else
+  args=(upgrade rock "$chart" "${values[@]}" "${install[@]}" --set runtimeObserver=true)
+  h "${args[@]}"
+  current=("${original[@]}")
+fi
+check "${current[@]}"
+if [[ $fault == 1 ]]; then
+  # Force a real mount failure after removing the previous Recreate pod.
+  echo 'Injecting missing ConfigMap; expecting Helm timeout and automatic rollback'
+  if h "${args[@]}" --set migrations.enabled=false,verificationPolicyConfigMap=rock-drill-missing --atomic --timeout 40s; then
+    echo 'Unexpectedly accepted a missing verification ConfigMap' >&2
+    exit 1
+  fi
+  h history rock
+  k get events --field-selector reason=FailedMount -o json | jq -e 'any(.items[]; .message | contains("rock-drill-missing"))' >/dev/null
+  h history rock -o json | jq -e '.[-2].status == "failed" and .[-1].status == "deployed" and .[-1].description == "Rollback to 2"' >/dev/null
+  check "${current[@]}"
+  echo 'PASS: failed mount, automatic rollback to revision 2 and recovery'
+fi
 h rollback rock 1 --wait --timeout 3m
-check
+check "${original[@]}"
 h history rock
 h uninstall rock --wait
-echo 'PASS: clean install, schema 52, NGINX login, upgrade without bootstrap, rollback and uninstall'
+echo 'PASS: clean install, schema 52, login, upgrade without bootstrap, rollback and uninstall'

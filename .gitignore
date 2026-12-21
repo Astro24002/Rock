@@ -36,6 +36,9 @@ coverage/
 .cache/
 .worktrees/
 .local/
+/frontend/node_modules/
+/frontend/dist/
+/backend/internal/controlplane/web/dist/
 
 # Site-specific CI drafts and generated release archives
 /backend/internal/controlplane/httpapi/ci-review/

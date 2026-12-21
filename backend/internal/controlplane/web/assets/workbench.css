@@ -12,6 +12,9 @@
 .wb-layout>div{min-width:0}
 .wb-layout>div+div{border-left:1px solid var(--rule);padding-left:28px}
 .wb-layout section+section{margin-top:32px}
+.wb-projects-first{display:flex;flex-direction:column;gap:32px}
+.wb-layout .wb-projects-first section{margin:0;min-width:0}
+.wb-projects-first section:last-child{order:-1}
 .wb-layout header,#wb-detail header{justify-content:space-between;padding-bottom:12px;border-bottom:1px solid var(--rule)}
 .wb-layout header a,.wb-row a:not(.button),.wb-page .ci-run-select{color:var(--accent);display:inline-flex;align-items:center;gap:3px;font-size:12px}
 .wb-layout header a svg{width:14px;height:14px}

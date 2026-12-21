@@ -2,13 +2,14 @@ package web
 
 import (
 	"embed"
+	"encoding/json"
 	"io/fs"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
 
-//go:embed assets/*
+//go:embed assets/* dist/index.html dist/console.html dist/routes.json dist/assets/*.js
 var assets embed.FS
 
 func Register(router gin.IRoutes, workspaceFormSources ...string) {
@@ -16,37 +17,43 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	if len(workspaceFormSources) > 0 && workspaceFormSources[0] != "" {
 		formAction += " " + workspaceFormSources[0]
 	}
-	files, err := fs.Sub(assets, "assets")
-	if err != nil {
-		panic("control plane web assets are unavailable")
-	}
-	serve := func(name, contentType string) gin.HandlerFunc {
+	file := func(name, contentType, cache string) gin.HandlerFunc {
 		return func(c *gin.Context) {
-			content, err := fs.ReadFile(files, name)
+			content, err := assets.ReadFile(name)
 			if err != nil {
 				c.Status(http.StatusInternalServerError)
 				return
 			}
 			c.Header("X-Content-Type-Options", "nosniff")
-			c.Header("Cache-Control", "no-store")
+			c.Header("Cache-Control", cache)
 			c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
 			c.Header("Referrer-Policy", "no-referrer")
 			c.Data(http.StatusOK, contentType, content)
 		}
 	}
-	for _, path := range []string{"/", "/login"} {
-		router.GET(path, serve("login.html", "text/html; charset=utf-8"))
+	var pages []struct{ Path, Entry string }
+	manifest, err := assets.ReadFile("dist/routes.json")
+	if err != nil || json.Unmarshal(manifest, &pages) != nil || len(pages) == 0 {
+		panic("invalid frontend route manifest")
 	}
-	router.GET("/register", serve("register.html", "text/html; charset=utf-8"))
-	for _, path := range []string{
-		"/workbench", "/releases", "/applications", "/runtime", "/artifacts", "/team/artifacts", "/team/workflows", "/team/environments", "/team/deployments",
-		"/admin", "/admin/users", "/admin/teams", "/admin/settings", "/team/overview", "/team/members", "/team/credentials", "/projects", "/projects/detail", "/workspaces", "/environments",
-		"/settings/models", "/settings/credentials", "/settings/ssh-keys", "/settings/identity",
-		"/system/status", "/system/commands", "/system/requests", "/observability", "/team/discovery",
-	} {
-		router.GET(path, serve("index.html", "text/html; charset=utf-8"))
+	entries := map[string]string{"identity": "dist/index.html", "console": "dist/console.html", "legacy": "assets/index.html"}
+	for _, page := range pages {
+		name, ok := entries[page.Entry]
+		if !ok {
+			panic("unknown frontend entry: " + page.Entry)
+		}
+		router.GET(page.Path, file(name, "text/html; charset=utf-8", "no-store"))
 	}
-	router.GET("/login.js", serve("login.js", "text/javascript; charset=utf-8"))
+	scripts, err := fs.Glob(assets, "dist/assets/*.js")
+	if err != nil || len(scripts) == 0 {
+		panic("missing frontend build")
+	}
+	for _, name := range scripts {
+		router.GET(name[len("dist"):], file(name, "text/javascript; charset=utf-8", "public, max-age=31536000, immutable"))
+	}
+	serve := func(name, contentType string) gin.HandlerFunc {
+		return file("assets/"+name, contentType, "no-store")
+	}
 	router.GET("/navigation.js", serve("navigation.js", "text/javascript; charset=utf-8"))
 	router.GET("/accounts.js", serve("accounts.js", "text/javascript; charset=utf-8"))
 	router.GET("/deployment-keys.js", serve("deployment-keys.js", "text/javascript; charset=utf-8"))

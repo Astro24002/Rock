@@ -1,8 +1,8 @@
 name: rock-controlplane-dev
 
 x-api-build: &api-build
-  context: ../../backend
-  dockerfile: Dockerfile.controlplane-dev
+  context: ../..
+  dockerfile: backend/Dockerfile.controlplane-dev
 
 x-api-environment: &api-environment
   ROCK_CONTROL_PLANE_DATABASE_DSN: "rock_dev:${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}@tcp(database:3306)/rock_control_plane?parseTime=true&loc=UTC"

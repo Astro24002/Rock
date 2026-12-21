@@ -18,7 +18,7 @@ async function until(check,label){for(let n=0;n<100;n++){if(await check())return
 async function assertLogin(page){
   await page.locator('#login-form').waitFor();
   assert.equal(await page.locator('.app-shell,.sidebar,.topbar,.workspace-context,#team-select,[data-page]').count(),0,'login must not contain workbench layout');
-  assert.deepEqual(await page.locator('script[src]').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('src'))),['/login.js']);
+  assert.match(await page.locator('script[src]').getAttribute('src'), /^\/assets\/[\w-]+\.js$/);
   assert.equal(await page.getByText('使用身份 Token',{exact:true}).count(),0);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   for(const selector of ['#login-email','#login-password','#login-submit']){const box=await page.locator(selector).boundingBox();assert.ok(box&&box.x>=0&&box.y>=0&&box.x+box.width<=page.viewportSize().width&&box.y+box.height<=page.viewportSize().height,'login controls must fit the viewport');}

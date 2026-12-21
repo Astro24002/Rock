@@ -4,33 +4,33 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "rock.apiName" . }}
+  name: {{ include "rock.serverName" . }}
   namespace: {{ .Release.Namespace | quote }}
-  labels: {{- include "rock.apiLabels" . | nindent 4 }}
+  labels: {{- include "rock.serverLabels" . | nindent 4 }}
     {{- include "rock.versionLabels" . | nindent 4 }}
 spec:
-  selector: {{- include "rock.apiLabels" . | nindent 4 }}
+  selector: {{- include "rock.serverLabels" . | nindent 4 }}
   ports:
     - name: http
-      port: 8090
+      port: {{ .Values.service.port }}
       targetPort: http
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "rock.apiName" . }}
+  name: {{ include "rock.serverName" . }}
   namespace: {{ .Release.Namespace | quote }}
-  labels: {{- include "rock.apiLabels" . | nindent 4 }}
+  labels: {{- include "rock.serverLabels" . | nindent 4 }}
     {{- include "rock.versionLabels" . | nindent 4 }}
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
-    matchLabels: {{- include "rock.apiLabels" . | nindent 6 }}
+    matchLabels: {{- include "rock.serverLabels" . | nindent 6 }}
   template:
     metadata:
-      labels: {{- include "rock.apiLabels" . | nindent 8 }}
+      labels: {{- include "rock.serverLabels" . | nindent 8 }}
         {{- include "rock.versionLabels" . | nindent 8 }}
     spec:
       {{- include "rock.pod" . | nindent 6 }}
@@ -39,7 +39,7 @@ spec:
       serviceAccountName: {{ . | quote }}
       {{- end }}
       containers:
-        - name: api
+        - name: {{ include "rock.component" . }}
           {{- include "rock.container" . | nindent 10 }}
           ports:
             - name: http

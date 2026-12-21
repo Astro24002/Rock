@@ -46,7 +46,10 @@ function handover(start = Date.now(), planHash = hash('f')) {
     let hold, previewStatus = 200, invalidResult = false;
     let actor = user;
     page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(([id, team]) => sessionStorage.setItem('rock.current-team.' + id, team), [user.id, alpha]);
+    await page.addInitScript(([id, team]) => {
+      const key = 'rock.current-team.' + id;
+      if (!sessionStorage.getItem(key)) sessionStorage.setItem(key, team);
+    }, [user.id, alpha]);
     await page.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url()), p = url.pathname, method = req.method();
       const ok = data => route.fulfill({json: {data}});
@@ -97,7 +100,8 @@ function handover(start = Date.now(), planHash = hash('f')) {
           records = [];
           return ok({});
         }
-        if (req.resourceType() === 'document') return route.fulfill({path: path.join(assets, 'index.html')});
+        if (req.resourceType() === 'document') return route.fulfill({path: path.join(assets, p === '/workbench' ? '../dist/console.html' : 'index.html')});
+        if (/^\/assets\/[\w-]+\.js$/.test(p)) return route.fulfill({path:path.join(assets,'../dist',p)});
         if (/^\/[\w.-]+\.(js|css|woff2)$/.test(p)) return route.fulfill({path: path.join(assets, p)});
         if (p === '/v1/auth/session') return ok({session_id: 'browser-only'});
         if (p === '/v1/me') return ok(actor);
@@ -359,11 +363,13 @@ function handover(start = Date.now(), planHash = hash('f')) {
     await button('关联应用').last().click();
     await team(other);
     await page.waitForURL('**/workbench');
-    assert.equal(await root.textContent(), '');
-    await page.evaluate(() => RockNavigation.navigate('/team/discovery'));
-    assert.equal(new URL(page.url()).pathname, '/workbench');
+    await page.locator('.wb-layout').waitFor();
+    assert.equal(await root.count(), 0);
+    assert.equal(await page.locator('.side-link[href="/team/discovery"]').count(), 0);
+    await page.goto(origin + '/team/discovery');
+    await page.waitForURL('**/workbench');
     await team(alpha);
-    await page.evaluate(() => RockNavigation.navigate('/team/discovery'));
+    await page.click('.side-link[href="/team/discovery"]');
     previewStatus = 403;
     await observe();
     await see('没有权限访问');
@@ -373,9 +379,10 @@ function handover(start = Date.now(), planHash = hash('f')) {
     await observe();
     await see('orders-api');
     teams[0].roles = ['developer'];
-    await page.evaluate(() => loadIdentity());
+    await page.evaluate(() => { void loadIdentity(); });
     await page.waitForURL('**/workbench');
-    assert.equal(await root.textContent(), '');
+    await page.locator('.wb-layout').waitFor();
+    assert.equal(await root.count(), 0);
     assert.equal(writes.length, 9);
     assert.deepEqual(errors, []);
     console.log('Discovery mock browser checks passed.');

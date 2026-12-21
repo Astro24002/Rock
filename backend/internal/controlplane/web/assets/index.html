@@ -128,10 +128,6 @@
           <span id="page-group"></span><span data-icon="ChevronRight"></span><span id="page-title" aria-current="page"></span>
         </nav>
         <div id="auth-error" class="inline-feedback" role="status" hidden></div>
-        <section data-page="/workbench" class="wb-page">
-          <div class="wb-heading"><h1>交付工作台</h1><time></time><button type="button" title="刷新工作台" aria-label="刷新工作台"></button></div>
-          <div id="wb-body"></div>
-        </section>
         <section data-page="/releases" class="wb-page wide-page">
           <div class="wb-heading"><h1>发布管理</h1><time></time><button type="button" title="刷新发布记录" aria-label="刷新发布记录"></button></div>
           <div id="wb-releases"></div>
@@ -210,10 +206,6 @@
           </div>
         </section>
 
-        <section class="content-section" data-page="/team/environments" hidden>
-          <div class="section-heading"><h1>环境列表</h1><button id="delivery-env-add" class="button primary" type="button" disabled>创建环境</button></div>
-          <div id="delivery-env-status" role="status"></div><div id="delivery-env-list" class="project-list"></div>
-        </section>
         <section class="content-section" data-page="/team/deployments" hidden>
           <div class="section-heading"><h1>部署连接</h1><button id="delivery-target-add" class="button primary" type="button" disabled>添加部署连接</button></div>
           <div class="admin-actions" role="group" aria-label="部署类型">
@@ -222,25 +214,10 @@
           </div>
           <div id="delivery-target-status" role="status"></div><div id="delivery-target-list" class="project-list"></div>
         </section>
-        <dialog id="policy-dialog" class="admin-dialog" aria-labelledby="policy-title">
-          <h2 id="policy-title">生产审批</h2>
-          <form id="policy-form" class="project-form">
-            <label class="field">发布人<select id="policy-publisher" required></select></label>
-            <label class="field">审批人<select id="policy-reviewer" required></select></label>
-            <div id="policy-feedback" role="status"></div>
-            <div class="dialog-actions">
-              <button id="policy-disable" type="button" class="button danger">停用授权</button>
-              <button id="policy-cancel" type="button" class="button">取消</button>
-              <button id="policy-save" type="submit" class="button primary">保存授权</button>
-            </div>
-          </form>
-        </dialog>
         <dialog id="delivery-dialog" class="admin-dialog" aria-labelledby="delivery-title">
           <h2 id="delivery-title"></h2>
           <form id="delivery-form" class="project-form" autocomplete="off">
             <label class="field">名称<input id="delivery-name" required maxlength="80"></label>
-            <label class="field" id="delivery-protection-field">环境保护级别<select id="delivery-protection"><option value="unknown">未指定</option><option value="development">开发</option><option value="test">测试</option><option value="staging">预发</option><option value="production">生产</option></select></label>
-            <datalist id="delivery-env-examples"><option value="开发环境"></option><option value="测试环境"></option><option value="预发环境"></option><option value="生产环境"></option></datalist>
             <label class="field" id="delivery-binding">绑定环境<select id="delivery-environment"></select></label>
             <fieldset class="ci-config-module" id="delivery-kube-fields"><legend>Kubernetes 连接</legend>
               <label class="field">API Server<input id="delivery-url" type="url" required maxlength="2048" placeholder="https://cluster.example.com:6443"></label>

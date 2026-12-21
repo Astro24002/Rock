@@ -1,6 +1,6 @@
 # 目标架构与关键决策
 
-适用范围：[REQ-01 至 REQ-13](product.md)。本文定义模块职责；读写约束见[交付契约](contracts.md)，失联、权限和发布故障见[运行与治理](operations.md)。
+适用范围：[REQ-01 至 REQ-14](product.md)。本文定义模块职责；读写约束见[交付契约](contracts.md)，失联、权限和发布故障见[运行与治理](operations.md)。
 
 ## 当前实现与演进起点
 
@@ -79,6 +79,7 @@ API 负责校验与提交事务；异步执行器领取有租约的动作；观�
 | ADR-08 Sandbox 运行时 | Workspace 保存协作身份与持久数据关联，Sandbox 承载可替换的开发执行环境。Web IDE、SSH 和 AI 工具共享开发空间，但不承担平台资源生命周期。 |
 | ADR-09 执行可替换 | Rock 拥有交付事实、权限、制品验证和记录；CI/验证执行后端通过窄接口接入。先兼容 Argo，再验证无 Argo 路径；不建设通用 DAG 引擎。 |
 | ADR-10 预发审批一次使用 | 仅 `staging + approval` 接受基于同一 Release 的晋级。双人审批冻结测试证据、预发绑定和配置；发布人另行预演集群差异并确认。消费、部署代次、事件与执行消息同事务，失败不重复使用已受理审批。观测核对消费关联，不沿用写入时限。生产仍关闭。 |
+| ADR-11 单程序交付 | [v0.2.0 设计](server-web.md)细化 ADR-07：独立前端工程的产物嵌入 `rock-server`，Web、API 和控制器同进程同版本，Service 直连 Go，移除 Chart 内 NGINX。代价是页面变更也需发布主镜像；按路由迁移，不要求重写全部页面。升级沿用旧资源身份，避免双写。 |
 
 ## 技术路线与选择门槛
 
@@ -88,7 +89,7 @@ API 负责校验与提交事务；异步执行器领取有租约的动作；观�
 | Deployment / Runtime | Kubernetes `client-go`，受控 Deployment、Service 模板；复杂打包评估 Helm SDK | D3 先限定无状态组件；需要长生命周期协调再评估 controller-runtime。Compose 保留候选，未实现时不开放 |
 | GitOps / 渐进式 | Argo CD、Argo Rollouts | 先通过单写者移交和失败恢复演练；各自可独立禁用 |
 | Observability | Prometheus、Loki、OpenTelemetry、Tempo 或 Jaeger、Alertmanager；Grafana 深链 | 先用集群状态、日志和事件；按数据源独立启用。Rock 不保存全量遥测 |
-| 桌面 Web | 现有 Web 模块及 [已确认视觉规范](web-design.md)，按需 ECharts | React、TypeScript、Ant Design、React Flow 需单独评估打包、迁移成本与交互收益 |
+| 桌面 Web | Vue 3、TypeScript、Vite、Vue Router、Pinia，按需使用 Element Plus 和 ECharts | 保持[已确认视觉规范](web-design.md)与同源会话；Node 仅用于开发与构建，不引入独立前端运行服务 |
 | Sandbox | 现有 Docker 运行时与 Kubernetes 适配；按 [D7 施工设计](workspace-plan.md) 验证持久卷、Web IDE、SSH | code-server / OpenVSCode Server 作为可替换的 Web IDE；Web IDE 与 SSH 接入 |
 | 策略与供应链 | 先实现明确的授权和验证门槛；后评估 Cosign、Kyverno 或 OPA | 先定义信任根、豁免和故障策略；签名不能取代内容校验 |
 

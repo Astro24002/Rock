@@ -15,6 +15,7 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     page.on('pageerror', error => errors.push(error.message));
     async function assertPage(route) {
       await page.waitForURL(base + route);
+      await page.locator(`[data-page="${route}"]:visible`).first().waitFor();
       if(route==='/admin')await page.locator('#admin-content').waitFor();
       if(route.startsWith('/admin/'))await page.locator(route==='/admin/users'?'#accounts-content':route==='/admin/teams'?'#teams-content':'#system-config-content').waitFor();
       assert.deepEqual(await page.locator('[data-page]:visible').evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.page))]), [route]);
@@ -81,6 +82,13 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     await page.locator('#project-name').fill('unsaved-navigation-check');
     await page.locator('#project-description').fill('Preserve this draft while switching pages.');
     await page.locator('#cancel-project-create').click();
+    // Drafts are scoped to the legacy document, never persisted across full page transitions.
+    await page.click('.side-link[href="/workspaces"]');
+    await page.click('.side-link[href="/projects"]');
+    await page.locator('#open-project-create').click();
+    assert.equal(await page.locator('#project-name').inputValue(), 'unsaved-navigation-check');
+    assert.equal(await page.locator('#project-description').inputValue(), 'Preserve this draft while switching pages.');
+    await page.locator('#cancel-project-create').click();
     for (const route of routes) {
       if(route.startsWith('/settings/')){
         await page.locator('#account-menu-toggle').click();
@@ -119,8 +127,8 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     }
     await page.locator('.side-link[href="/projects"]:visible').click();
     await page.locator('#open-project-create').click();
-    assert.equal(await page.locator('#project-name').inputValue(), 'unsaved-navigation-check');
-    assert.equal(await page.locator('#project-description').inputValue(), 'Preserve this draft while switching pages.');
+    assert.equal(await page.locator('#project-name').inputValue(), '');
+    assert.equal(await page.locator('#project-description').inputValue(), '');
     await page.locator('#cancel-project-create').click();
     await page.locator('.side-link[href="/workspaces"]').click();
     await page.goBack(); await assertPage('/projects');

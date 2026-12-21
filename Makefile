@@ -11,6 +11,8 @@ DEV_COMPOSE := docker compose --env-file $(DEV_STATE)/compose.env -f dev/control
 
 help:
 	@printf '%s\n' 'Rock Control Plane commands:'
+	@printf '%s\n' '  make frontend-build      Build and validate the embedded Vue bundle'
+	@printf '%s\n' '  make frontend-dev        Start Vite on loopback with the Go server on port 8090'
 	@printf '%s\n' '  make controlplane-test   Run control-plane tests'
 	@printf '%s\n' '  make controlplane-race   Run control-plane race tests'
 	@printf '%s\n' '  make controlplane-delivery-drill  Exercise delivery and restore in disposable local databases'
@@ -23,6 +25,20 @@ help:
 	@printf '%s\n' '  make controlplane-dev-logs  Show local API logs'
 	@printf '%s\n' '  make controlplane-dev-worker-up  Enable the local Docker Workspace worker'
 	@printf '%s\n' '  make controlplane-dev-worker-down  Stop the worker; retain Workspace resources'
+
+.PHONY: frontend-build frontend-dev
+frontend/node_modules/.rock-installed: frontend/package-lock.json frontend/package.json
+	npm --prefix frontend ci --ignore-scripts --no-audit --no-fund
+	touch $@
+
+frontend-dev: frontend/node_modules/.rock-installed
+	npm --prefix frontend run dev
+
+frontend-build: frontend/node_modules/.rock-installed
+	npm --prefix frontend run build
+	cd frontend && node validate.mjs --embed
+
+controlplane-test controlplane-race controlplane-build controlplane-run controlplane-delivery-drill: frontend-build
 
 controlplane-test:
 	cd $(BACKEND_DIR) && $(GO) test ./internal/controlplane/... ./cmd/controlplane/... ./cmd/controlplane-bootstrap/... ./cmd/controlplane-worker/... ./cmd/controlplane-gateway/... ./cmd/controlplane-dev/...

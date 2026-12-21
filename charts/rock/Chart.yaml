@@ -1,15 +1,11 @@
 apiVersion: v2
 name: rock
-description: Rock application delivery and operations control plane with a Bitnami NGINX reverse proxy
+description: Rock server with embedded Web UI, API and delivery controllers
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.2.0"
 home: https://github.com/Astro24002/Rock
 sources:
   - https://github.com/Astro24002/Rock
 annotations:
   rock.dev/database-schema: "52"
-dependencies:
-  - name: nginx
-    version: 25.2.22
-    repository: oci://registry-1.docker.io/bitnamicharts

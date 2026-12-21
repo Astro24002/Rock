@@ -4,7 +4,7 @@ Rock is an application delivery and operations platform. Its core workflow is CI
 
 Start with the [product and engineering index](docs/README.md) for the target architecture, [implementation plan](docs/rock/implementation.md) and the distinction between shipped foundations and planned capabilities. Run `python3 docs/rock/plan.py` from the repository root to validate the backlog and identify the next task.
 
-For Kubernetes deployment, see the [Rock Helm chart](charts/rock/README.md) and [v0.1.0 release notes](docs/rock/releases/v0.1.0.md). The release includes a Helm package, a Linux/amd64 control-plane image archive and SHA-256 checksums. Production execution remains disabled.
+For Kubernetes deployment, see the [development chart](charts/rock/README.md) or the [v0.1.0 release notes and installation guide](docs/rock/releases/v0.1.0.md). The development chart serves Web and API directly from `rock-server` without a separate NGINX Deployment. Production execution remains disabled.
 
 The current backend provides:
 
@@ -38,6 +38,7 @@ The removed legacy application service, frontend, workflow service, artifact ser
 ## Repository Layout
 
 ```text
+frontend/                        Vue + TypeScript entries embedded into the Go server
 backend/
   cmd/controlplane/              API runtime
   cmd/controlplane-bootstrap/    one-time governance bootstrap
@@ -53,10 +54,13 @@ docs/superpowers/                subsystem designs and historical plans
 ## Requirements
 
 - Go 1.25+
+- Node 24 and npm for local frontend and Go builds (Docker builds include the toolchain)
 - MariaDB 11+ or compatible MySQL
 - `migrate` CLI for production schema migration
 
 ## Verify
+
+The Make targets build the embedded Web assets. Run `make frontend-build` before invoking Go directly from a fresh checkout. `make frontend-dev` serves the identity pages, `/workbench` and `/team/environments` at `http://127.0.0.1:5173` and proxies remaining routes to a development server on port 8090. Start that server with `ROCK_CONTROL_PLANE_PUBLIC_ORIGIN=http://127.0.0.1:5173` for same-origin writes. The [route manifest](frontend/src/routes.json) assigns each path to exactly one page entry.
 
 ```bash
 make controlplane-test

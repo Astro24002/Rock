@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "focus_phases": ["D1", "D2", "D3", "D4", "D5", "E1", "R1"],
+  "focus_phases": ["D1", "D2", "D3", "D4", "D5", "E1", "R1", "R2"],
   "phases": {
     "D1": {"name":"制品版本与验证", "design":"artifact-plan.md"},
     "D2": {"name":"应用与完整版本", "design":"contracts.md"},
@@ -9,6 +9,7 @@
     "D5": {"name":"晋级、生产门禁与恢复", "design":"operations.md"},
     "E1": {"name":"隔离现有执行后端", "design":"execution-provider.md"},
     "R1": {"name":"团队试用与平台运维", "design":"productization.md"},
+    "R2": {"name":"v0.2.0 前端工程化与单程序交付", "design":"server-web.md"},
     "D6": {"name":"可观测性和已有应用接入", "design":"operations.md"},
     "D7": {"name":"云端开发与预览", "design":"workspace-plan.md"},
     "D8": {"name":"高级交付与治理", "design":"operations.md"}
@@ -39,6 +40,11 @@
     {"id":"R1-03","priority":"P0","status":"todo","needs":["D5-03"],"req":["REQ-04","REQ-12"],"title":"Helm 安装、初始化与升级恢复","accept":"隔离集群空库安装、初始化、保留数据升级、失败回退或拒绝降级；手册可复跑。"},
     {"id":"R1-04","priority":"P0","status":"todo","needs":["E1-01"],"req":["REQ-01","REQ-05","REQ-12"],"title":"跨团队隔离、撤权与凭证审计","accept":"四角色、跨团队、撤权、凭证轮换及日志脱敏矩阵通过，拒绝路径不产生远端写入。"},
     {"id":"R1-05","priority":"P0","status":"todo","needs":["E1-01"],"req":["REQ-01","REQ-05","REQ-06"],"title":"控制面恢复和并发基线","accept":"记录并发量、延迟和积压；重启、重复投递及断连后恢复，不重复执行、不误放行。"},
+    {"id":"R2-01","priority":"P0","status":"done","evidence":"evidence/R2-01.md","needs":["R1-01"],"req":["REQ-12","REQ-14"],"title":"固定 v0.1.0 Web 与 Helm 兼容基线","accept":"对照代理和直连记录路由、深链、响应头、会话与请求限制；留存旧 Chart 的默认值、自定义值、选择器和 Secret 引用脱敏样本。"},
+    {"id":"R2-02","priority":"P0","status":"done","evidence":"evidence/R2-02.md","needs":["R2-01"],"req":["REQ-14"],"title":"建立前端工程与 rock-server 嵌入构建","accept":"干净工作树通过前端、Go、Compose 和镜像构建；缺入口、非法资源和路由冲突被拒绝；同一镜像离线提供新旧页面和 API，无 Node 运行依赖。"},
+    {"id":"R2-03","priority":"P0","status":"done","evidence":"evidence/R2-03.md","needs":["R2-01"],"req":["REQ-12","REQ-14"],"title":"移除 Helm 内置 NGINX，建立升级预检与直连保护","accept":"新装只生成一个 rock-server 常驻工作负载；旧版保留 API 资源身份和原 Secret，错误升级模式拒绝。检查 TLS、探针、请求体上限与 Hook 同镜像。"},
+    {"id":"R2-04","priority":"P0","status":"done","evidence":"evidence/R2-04.md","needs":["R2-02"],"req":["REQ-04","REQ-12","REQ-14"],"title":"迁移身份页、桌面框架、工作台和团队环境管理","accept":"浏览器完成登录注册、团队环境增删改查、四角色和失效会话检查；新旧页面深链、历史导航、团队乱序响应隔离和失败防重提通过。"},
+    {"id":"R2-05","priority":"P0","status":"done","evidence":"evidence/R2-05.md","needs":["R2-03","R2-04"],"req":["REQ-05","REQ-12","REQ-14"],"title":"在隔离 K3s 验收 v0.2.0 单镜像候选版本","accept":"用同一候选镜像摘要及 Chart 验证新装、v0.1.0 保留数据升级、故障回滚、TLS 与端口转发；复跑 R1-01 浏览器交付，无重复操作或旧代理残留，手册可复跑。"},
     {"id":"R1-06","priority":"P1","status":"todo","needs":["R1-05"],"req":["REQ-06","REQ-07","REQ-12"],"title":"平台自身健康、积压和告警","accept":"系统运行状态可定位控制器停滞和依赖失联；告警、恢复、权限和脱敏回归通过。"},
     {"id":"D6-01","priority":"P1","status":"todo","needs":["D5-04"],"req":["REQ-06","REQ-10"],"title":"Observe 发现与 Import 关联已有应用","accept":"限定范围发现并预览资源；关联和解绑不写集群，不伪造历史版本或健康。","local":"tested","local_evidence":"evidence/observe-local.md"},
     {"id":"D6-02","priority":"P1","status":"todo","needs":["D6-01"],"req":["REQ-02","REQ-10","REQ-12"],"title":"核验外部镜像和 Manage 移交","accept":"外部制品保留来源和审批；冲突、未授权、UID 变化均拒绝；显式移交后只有一个写入方。","local":"tested","local_evidence":"evidence/handover-local.md"},

@@ -1,0 +1,150 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  Activity, ArrowLeft, Box, Building2, ChevronDown, ChevronRight, CodeXml, Database,
+  FolderGit2, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Menu, Monitor, Package,
+  Rocket, Search, Server, Settings2, ShieldCheck, Terminal, UserRound, Users, Workflow, X,
+} from '@lucide/vue'
+import { request, message } from '../api/client'
+import pages from '../routes.json'
+import { useSession } from './session'
+import TeamPicker from './TeamPicker.vue'
+
+const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Database, FolderGit2,
+  KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Terminal, Users, Workflow}
+const session = useSession()
+const route = useRoute()
+const router = useRouter()
+const status = ref('pending')
+const compact = matchMedia('(max-width: 760px)')
+const sidebar = ref(!compact.matches)
+const account = ref<HTMLDetailsElement>()
+const search = ref<HTMLDialogElement>()
+const query = ref('')
+const busy = ref(false)
+const allowed = computed(() => pages.filter(p => p.label && (!p.access ||
+  (p.access === 'platform' ? session.user?.platform_admin : session.admin))))
+const groups = computed(() => {
+  const links = allowed.value.filter(p => p.icon && p.group)
+  return Array.from(new Set(links.map(p => p.group)), name => ({name, links: links.filter(p => p.group === name)}))
+})
+const matches = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  const items = allowed.value.map(p => ({path:p.path, name:p.label!, group:p.group || 'Rock',
+    icon:icons[p.icon || ''] || Settings2, keywords:p.path}))
+  if (q && session.team) {
+    const team = session.team.team_id
+    for (const p of session.projects) items.push({name:p.name, group:'工程项目', icon:FolderGit2,
+      path:'/projects/detail?' + new URLSearchParams({team, project:p.id}), keywords:`${p.project_number} ${p.slug}`})
+  }
+  return items.filter(p => `${p.name} ${p.group} ${p.keywords}`.toLowerCase().includes(q))
+})
+function showSearch() {
+  query.value = ''
+  search.value?.showModal()
+  if (session.team && route.path !== '/workbench') session.loadProjects().catch(() => {})
+}
+function key(event: KeyboardEvent) {
+  if (event.isComposing) return
+  const items = Array.from(search.value!.querySelectorAll<HTMLElement>('input,a'))
+  if (event.key === 'Enter' && event.target === items[0]) items[1]?.click()
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  event.preventDefault()
+  const offset = event.key === 'ArrowDown' ? 1 : -1
+  items[(items.indexOf(event.target as HTMLElement) + offset + items.length) % items.length].focus()
+}
+function pick(id: string) {
+  if (session.team?.team_id === id) return
+  session.select(id)
+  router.replace(route.meta.access && !session.admin ? '/workbench' : route.path)
+}
+function closeAccount() {
+  if (!account.value?.open) return
+  account.value.open = false
+  account.value.querySelector('summary')?.focus()
+}
+async function logout() {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await request('/v1/auth/logout', {method:'POST', body:{}})
+    session.login()
+  } catch (e) {
+    closeAccount()
+    session.error = message(e)
+    busy.value = false
+  }
+}
+onMounted(async () => {
+  compact.addEventListener('change', () => { sidebar.value = !compact.matches })
+  document.addEventListener('pointerdown', event => {
+    if (account.value && !account.value.contains(event.target as Node)) account.value.open = false
+    if (compact.matches && !(event.target as Element).closest('#sidebar,#sidebar-toggle')) sidebar.value = false
+  })
+  try {
+    const checks = await Promise.all(['/healthz','/readyz'].map(url => fetch(url, {cache:'no-store'})))
+    status.value = checks.every(r => r.ok) ? 'success' : 'error'
+  } catch { status.value = 'error' }
+})
+watch(() => route.path, () => {
+  if (compact.matches) sidebar.value = false
+  search.value?.close()
+  nextTick(() => document.querySelector('.side-link.active')?.scrollIntoView({block:'nearest'}))
+}, {immediate:true})
+</script>
+
+<template>
+  <a class="skip-link" href="#main">跳至主要内容</a>
+  <div class="app-shell" @keydown.esc="compact.matches && (sidebar = false)">
+    <header class="topbar">
+      <RouterLink class="brand" to="/workbench"><Layers /><strong>Rock</strong></RouterLink>
+      <TeamPicker @pick="pick" />
+      <button id="sidebar-toggle" aria-label="切换导航" title="切换导航" aria-controls="sidebar" :aria-expanded="sidebar" @click="sidebar = !sidebar"><Menu /></button>
+      <button id="global-search" aria-haspopup="dialog" aria-label="全局搜索" title="全局搜索" @click="showSearch"><Search /><span>全局搜索</span></button>
+      <details ref="account" id="account-menu" class="account-menu" @keydown.esc="closeAccount">
+        <summary id="account-menu-toggle"><span id="account-avatar" class="account-avatar" aria-hidden="true">{{ session.user?.display_name?.[0] || 'R' }}</span>
+          <span id="account-display-name">{{ session.user?.display_name }}</span><span data-icon="ChevronDown"><ChevronDown /></span></summary>
+        <div class="account-dropdown">
+          <div class="account-dropdown-profile"><strong id="account-menu-name">{{ session.user?.display_name }}</strong><span id="account-email-label">{{ session.user?.email }}</span></div>
+          <a id="identity-link" href="/settings/identity"><UserRound />个人设置</a>
+          <a id="debug-link" href="/system/requests"><CodeXml />API 调试</a>
+          <a v-if="session.user?.platform_admin" id="admin-entry" href="/admin"><ShieldCheck />平台管理后台</a>
+          <button id="logout-button" :disabled="busy" @click="logout"><ArrowLeft />退出登录</button>
+        </div>
+      </details>
+    </header>
+    <dialog ref="search" id="search-dialog" aria-label="全局搜索" @keydown="key">
+      <div class="search-heading"><Search />
+        <input id="search-input" v-model="query" type="search" placeholder="搜索功能、工程项目" aria-label="搜索功能、工程项目" autocomplete="off" autofocus>
+        <button aria-label="关闭" title="关闭" @click="search?.close()"><X /></button>
+      </div>
+      <div id="search-results">
+        <a v-for="item in matches" :key="item.path" :href="item.path"><component :is="item.icon" />{{ item.name }}<small>{{ item.group }}</small></a>
+        <template v-if="!matches.length">没有匹配项</template>
+      </div>
+    </dialog>
+    <aside id="sidebar" class="sidebar" aria-label="页面导航" :hidden="!sidebar">
+      <nav class="side-nav">
+        <RouterLink class="side-link" active-class="active" to="/workbench"><LayoutDashboard aria-hidden="true" />工作台</RouterLink>
+        <div v-for="group in groups" :key="group.name" class="nav-group" :id="group.name === '团队管理' ? 'team-admin-navigation' : undefined">
+          <h2 class="nav-group-title">{{ group.name }}</h2>
+          <div :id="group.name === '研发中心' ? 'nav-dev' : undefined">
+            <template v-for="link in group.links" :key="link.path">
+              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}</RouterLink>
+              <a v-else class="side-link" :href="link.path"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}<span v-if="link.path === '/system/status'" id="api-summary-dot" class="state-dot" :class="status" :title="status === 'success' ? '服务就绪' : status === 'error' ? '服务未就绪' : '检查中'"></span></a>
+            </template>
+          </div>
+        </div>
+      </nav>
+    </aside>
+    <div class="main-column">
+      <main id="main" tabindex="-1">
+        <nav class="breadcrumb" aria-label="当前位置"><span id="page-group">{{ route.meta.group || 'Rock' }}</span><ChevronRight /><span id="page-title" aria-current="page">{{ route.meta.title }}</span></nav>
+        <div v-if="session.error || session.denied" id="auth-error" class="inline-feedback error" role="alert">{{ session.error || '链接中的团队不可用，请重新选择。' }}</div>
+        <RouterView v-if="session.user && (!route.meta.access || session.admin)" :key="session.generation" @pick="pick" />
+      </main>
+      <footer class="app-footer"><span>Rock Control Plane</span><span>邮箱账号 / 团队协作</span></footer>
+    </div>
+  </div>
+</template>

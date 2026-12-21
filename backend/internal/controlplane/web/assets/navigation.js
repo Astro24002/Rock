@@ -66,7 +66,7 @@
   function syncAccess() {
     identityReady = true;
     search.close();
-    if (!permitted(currentPath)) navigate('/workbench', {replace: true});
+    if (state.user && !permitted(currentPath)) navigate('/workbench', {replace: true});
     else requestAnimationFrame(revealActiveLink);
   }
   document.addEventListener('rock-identity', syncAccess);
@@ -161,7 +161,8 @@
   }
 
   function navigate(path, {replace = false, focus = true, search = ''} = {}) {
-    if (path === '/login') {
+    if (path === '/login' || path === '/workbench' || path === '/team/environments') {
+      if (search.startsWith('?')) path += search;
       if (replace) location.replace(path);
       else location.assign(path);
       return;

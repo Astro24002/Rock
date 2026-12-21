@@ -226,7 +226,9 @@ async function loadIdentity(){
       const linkedTeam = ['/projects/detail','/artifacts','/applications','/runtime','/workbench','/releases','/observability'].includes(location.pathname) && new URLSearchParams(location.search).get('team');
       let rememberedTeam;
       try { rememberedTeam = sessionStorage.getItem('rock.current-team.' + state.user.id); } catch {}
-      const teamID = [linkedTeam, rememberedTeam].find(id => state.teams.some(team => team.team_id === id));
+      const requested = linkedTeam || rememberedTeam;
+      const teamID = state.teams.some(team => team.team_id === requested) ? requested : null;
+      if (linkedTeam && !teamID) showFeedback('链接中的团队不可用，请重新选择。','error');
       if (teamID) {
         select.value = teamID;
         updateTeamSelects();
@@ -238,7 +240,7 @@ async function loadIdentity(){
   if(me.ok&&teams.ok){
     const selected=$('#team-select').value;
     setAuthStatus('success','已连接',state.user?.display_name||state.user?.id||'身份查询成功');
-    $('#auth-error').hidden=true;
+    if (!new URLSearchParams(location.search).has('team') || selected) hideFeedback();
     if(selected){await Promise.all([loadTeamContext(),loadWorkspaceOwners(),loadDevelopmentEnvironments()]);await loadProjects();}
     else{resetEnvironmentCatalogue();state.projects=[];state.workspaceOwners=[];state.workspaces=[];renderProjects([],'请选择一个有效团队。');updateWorkspaceProjectSelect();updateWorkspaceOwnerSelect();renderWorkspaces([],'请选择一个有效项目。');renderProjectDetail();}
   }else{
@@ -864,6 +866,7 @@ function selectCommand(name){
 function toast(message){const element=$('#toast');window.clearTimeout(state.toastTimer);element.textContent=message;element.hidden=false;state.toastTimer=window.setTimeout(()=>{element.hidden=true;},2800);}
 
 function clearIdentity(){
+  if(state.user?.id)try{sessionStorage.removeItem('rock.current-team.'+state.user.id);}catch{}
   state.sessionID='';state.user=null;state.teams=[];state.projects=[];state.workspaceOwners=[];state.workspaces=[];
   resetEnvironmentCatalogue();
   $('#context-result').hidden=true;setAuthStatus('pending','未登录','请使用邮箱和密码登录');hideFeedback();renderIdentity();

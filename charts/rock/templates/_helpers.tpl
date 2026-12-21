@@ -1,5 +1,12 @@
-{{- define "rock.apiName" -}}
-{{- if regexMatch "^[0-9]" .Release.Name }}rock-{{ end }}{{ .Release.Name }}-api
+{{- define "rock.component" -}}
+{{- ternary "api" "server" .Values.compatibility.legacyApi -}}
+{{- end -}}
+
+{{- define "rock.serverName" -}}
+{{- $prefix := ternary "rock-" "" (regexMatch "^[0-9]" .Release.Name) -}}
+{{- $name := printf "%s%s-%s" $prefix .Release.Name (include "rock.component" .) -}}
+{{- if gt (len $name) 63 }}{{ fail "release name too long for Rock Service" }}{{ end -}}
+{{- $name -}}
 {{- end -}}
 
 {{- define "rock.labels" -}}
@@ -12,9 +19,9 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | quote }}
 {{- end -}}
 
-{{- define "rock.apiLabels" -}}
+{{- define "rock.serverLabels" -}}
 {{ include "rock.labels" . }}
-app.kubernetes.io/component: api
+app.kubernetes.io/component: {{ include "rock.component" . }}
 {{- end -}}
 
 {{- define "rock.pod" -}}

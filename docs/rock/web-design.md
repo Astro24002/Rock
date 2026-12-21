@@ -2,6 +2,10 @@
 
 2026-12-20 用户确认。适用于现有控制面及后续 D7、D8 功能。产品信息架构见 [产品需求](product.md#桌面端信息架构)。实现入口为 [HTML](../../backend/internal/controlplane/web/assets/index.html)、[公共样式](../../backend/internal/controlplane/web/assets/styles.css) 和 [导航控制](../../backend/internal/controlplane/web/assets/navigation.js)。
 
+v0.2.0 按 [rock-server 设计](server-web.md)逐路由迁移。保持现有桌面导航、深链、团队偏好和四角色权限；迁移框架不是改版。新旧页面都适用下列验收标准。
+
+首批 Vue 页面见[身份页](../../frontend/src/Identity.vue)、[桌面框架](../../frontend/src/app/Shell.vue)、[交付工作台](../../frontend/src/features/Workbench.vue)和[团队环境](../../frontend/src/features/Environments.vue)。[路由清单](../../frontend/src/routes.json)区分身份入口、Vue 控制台和旧页面。跨入口使用整页跳转，仅恢复有效团队，不跨文档传递未提交的表单或调试记录。
+
 ## 应用框架
 
 | 区域 | 设计约定 |

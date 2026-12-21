@@ -1,0 +1,94 @@
+import { computed, ref, shallowRef } from 'vue'
+import { defineStore } from 'pinia'
+import { message, request, type Options } from '../api/client'
+
+const labels = {admin:'团队管理员', developer:'开发人员', release_manager:'发布负责人', viewer:'只读成员'}
+type Role = keyof typeof labels
+export interface Membership { role?: Role; roles?: Role[] }
+interface Team extends Membership { team_id: string; name: string }
+interface User { id: string; display_name: string; email: string; platform_admin: boolean }
+export interface Project {
+  id: string; name: string; slug: string; project_number: string; repository_url: string
+  activity?: Record<string, {at: string; value: string} | null>
+}
+
+export function roles(member?: Membership) {
+  const values = member?.roles?.length ? member.roles : [member?.role]
+  return (Object.keys(labels) as Role[]).filter(role => values.includes(role))
+}
+export const roleText = (team: Team) => roles(team).map(role => labels[role]).join('、')
+
+export const useSession = defineStore('session', () => {
+  const user = ref<User>()
+  const teams = ref<Team[]>([])
+  const team = ref<Team>()
+  const error = ref('')
+  const denied = ref(false)
+  const projects = ref<Project[]>([])
+  const admin = computed(() => roles(team.value).includes('admin'))
+  const publisher = computed(() => roles(team.value).includes('release_manager'))
+  const key = () => 'rock.current-team.' + user.value?.id
+  const generation = ref(0)
+  const scope = shallowRef(new AbortController())
+  const signal = computed(() => scope.value.signal)
+
+  function reset() {
+    scope.value.abort()
+    scope.value = new AbortController()
+    generation.value++
+    projects.value = []
+    team.value = undefined
+    error.value = ''
+  }
+  function select(id: unknown) {
+    const next = teams.value.find(t => t.team_id === id)
+    denied.value = id !== undefined && !next
+    if (next !== team.value) reset()
+    team.value = next
+    try {
+      if (next) sessionStorage.setItem(key(), next.team_id)
+      else sessionStorage.removeItem(key())
+    } catch { /* Storage is optional. */ }
+  }
+  async function initialize(linked: unknown) {
+    if (!user.value) {
+      const active = signal.value
+      try {
+        const [me, memberships] = await Promise.all([
+          request<User>('/v1/me', {signal:active}), request<Team[]>('/v1/me/teams', {signal:active}),
+        ])
+        if (active.aborted) return
+        user.value = me
+        teams.value = memberships || []
+        let stored: string | null = null
+        try { stored = sessionStorage.getItem(key()) } catch { /* optional */ }
+        if (linked === undefined && teams.value.some(t => t.team_id === stored)) linked = stored
+      } catch (cause) {
+        if (!active.aborted) error.value = message(cause)
+        return
+      }
+    }
+    if (linked !== undefined || !team.value) select(linked)
+  }
+  function login(expired = false) {
+    try {
+      sessionStorage.removeItem(key())
+      if (expired) sessionStorage.setItem('rock.login.notice','session-expired')
+    } catch { /* optional */ }
+    reset()
+    user.value = undefined
+    teams.value = []
+    location.replace('/login')
+  }
+  function api<T>(path: string, options: Pick<Options, 'body' | 'method'> = {}) {
+    if (!team.value) throw new Error('No active team')
+    return request<T>(path, {...options, team: team.value.team_id, signal: signal.value})
+  }
+  async function loadProjects() {
+    const active = signal.value
+    const result = await api<Project[]>('/projects')
+    if (!active.aborted) projects.value = result || []
+  }
+  return {user, teams, team, error, denied, admin, publisher, projects, generation, signal,
+    initialize, select, login, api, loadProjects, reset}
+})

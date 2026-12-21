@@ -42,25 +42,52 @@ For a dedicated Worker process use the same runtime configuration and `--workspa
 
 ## Packaged Helm release drill
 
-Use Linux/amd64, Helm 3, Docker, OpenSSL, jq and the local K3s registry from the Delivery setup below. Verify checksums and load the Rock image as described in [the chart guide](../../charts/rock/README.md). Mirror the chart's pinned NGINX image and MariaDB into the local registry, then use the **registry manifest digests**, not archive checksums.
+Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums.
 
 ```bash
 repo=localhost:15002/rock-dev
+docker pull mariadb:11.4
+docker tag mariadb:11.4 "$repo/helm-mariadb:11.4"
+docker push "$repo/helm-mariadb:11.4"
+docker build -f backend/Dockerfile.controlplane -t "$repo/rock-server:r2" .
+docker push "$repo/rock-server:r2"
+export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:r2")
+helm package charts/rock --destination charts
+bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz
+
+# Optional v0.1.0 baseline and cross-version upgrade
 docker tag rock-controlplane:0.1.0 "$repo/helm-rock:0.1.0"
 docker push "$repo/helm-rock:0.1.0"
 nginx=docker.io/bitnami/nginx@sha256:8247b8d624ed40aee8ec78875d2ff6b0f89bcace46aef7b6508f648b25f53d08
 docker pull "$nginx"
 docker tag "$nginx" "$repo/helm-nginx:0.1.0"
 docker push "$repo/helm-nginx:0.1.0"
-docker pull mariadb:11.4
-docker tag mariadb:11.4 "$repo/helm-mariadb:11.4"
-docker push "$repo/helm-mariadb:11.4"
 export ROCK_HELM_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/helm-rock:0.1.0")
 export ROCK_NGINX_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/helm-nginx:0.1.0")
 bash dev/k3s/drill-helm.sh rock-0.1.0.tgz
+bash dev/k3s/drill-helm.sh rock-0.1.0.tgz charts/rock-0.2.0.tgz
+python3 dev/k3s/check-chart.py charts/rock-0.2.0.tgz rock-0.1.0.tgz
 ```
 
-The script creates a temporary namespace and an empty database, checks schema 52 and login through NGINX after installation, an in-version configuration upgrade and Helm rollback, then uninstalls and removes the namespace after checking its UID. It does not verify migration of an older business database or reverse schema changes. After a hard interruption inspect the printed namespace and its `rock.dev/purpose=local-helm-drill` label before cleanup.
+The drill creates a disposable namespace and database. It checks schema 52, Web routes, login, team access and body limits after installation, upgrade and rollback, then uninstalls and deletes the namespace after checking its UID. Two chart arguments check the old resource identity, incompatible values and removal of the proxy. Set `ROCK_PLAYWRIGHT_MODULE` to the installed Playwright module path for Chromium registration/login checks on the candidate via loopback port `ROCK_DRILL_PORT` (default 18097). The offline chart comparison requires PyYAML. Neither check proves a business database restore or reverses schema changes. After hard interruption inspect the printed namespace and its `rock.dev/purpose=local-helm-drill` label before cleanup.
+
+### Single-server candidate acceptance
+
+Use the same packaged chart and three registry digest variables from above. Build the host assets from the same checkout. Install Playwright with Chromium and export `ROCK_PLAYWRIGHT_MODULE` as an absolute path. The TLS run requires curl, K3s Traefik with its `traefik.io/v1alpha1` Middleware provider, and port-forward permission on `kube-system/traefik`. Use only the dedicated local development cluster.
+
+```bash
+make frontend-build
+export ROCK_DRILL_COMPARE_WEB=1
+sha256sum charts/rock-0.2.0.tgz rock-0.1.0.tgz
+ROCK_DRILL_TLS=1 bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz
+ROCK_DRILL_FAULT=1 bash dev/k3s/drill-helm.sh rock-0.1.0.tgz charts/rock-0.2.0.tgz
+# After provisioning the separate Delivery fixtures below:
+bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
+```
+
+The fresh install uses a temporary `.test` host, a one-day certificate and a loopback-only Traefik middleware. Curl verifies the certificate, hostname and direct ingress rejection. Chromium pins the temporary public key and reaches the TLS endpoint via a local port-forward. The upgrade run forwards directly to the candidate Service. It deliberately references a missing ConfigMap with migrations off, checks the mount failure and Helm atomic recovery to revision 2, then restores revision 1 explicitly.
+
+Every revision replays one team creation and checks the operation ID, team and outbox row, plus the original Secret identity and version. Candidate checks compare the HTML and linked JS/CSS to the local Go embed inputs. The delivery drill runs separately on a Go test server with those inputs, not against the Helm database. Do not run additional controllers on either database.
 
 ## Delivery
 

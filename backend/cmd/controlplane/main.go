@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -218,14 +220,41 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	})
 }
 
+// A new Pod can start before its network policy permits connections to MariaDB.
+// Only retry the initial ping, never a migration or a controller command.
+func waitForDatabase(ctx context.Context, ping func(context.Context) error, delay time.Duration) error {
+	for {
+		err := ping(ctx)
+		var network net.Error
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !errors.As(err, &network) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
+
 func openDatabase(cfg config.Database) (*gorm.DB, error) {
-	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	sqlDB, err := sql.Open("mysql", cfg.DSN)
 	if err != nil {
 		return nil, errors.New("open control-plane database")
 	}
-	sqlDB, err := db.DB()
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	if err := waitForDatabase(ctx, sqlDB.PingContext, time.Second); err != nil {
+		sqlDB.Close()
+		return nil, errors.New("connect to control-plane database")
+	}
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, DSN: cfg.DSN}), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
 	if err != nil {
-		return nil, errors.New("get control-plane database connection")
+		sqlDB.Close()
+		return nil, errors.New("open control-plane database")
 	}
 	sqlDB.SetMaxOpenConns(cfg.MaxOpenConns)
 	sqlDB.SetMaxIdleConns(cfg.MaxIdleConns)

@@ -28,7 +28,8 @@ const overview=[sample,{...sample,application:'数据服务',binding_id:'b2',run
   const details=new Map();
   await page.route('**/*',async route=>{
    const req=route.request(),p=new URL(req.url()).pathname;
-   if(req.resourceType()==='document')return route.fulfill({path:path.join(assets,'index.html')});
+   if(req.resourceType()==='document')return route.fulfill({path:path.join(assets,['/workbench','/team/environments'].includes(p)?'../dist/console.html':'index.html')});
+   if(/^\/assets\/[\w-]+\.js$/.test(p))return route.fulfill({path:path.join(assets,'../dist',p)});
    if(/^\/[\w.-]+\.(js|css|woff2)$/.test(p))return route.fulfill({path:path.join(assets,p)});
    let data=[];
    if(p==='/v1/auth/session')data={session_id:'session'};

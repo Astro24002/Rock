@@ -1,0 +1,129 @@
+// Only run against the disposable database created by drill-helm.sh.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+
+const [base, mode] = process.argv.slice(2)
+const password = readFileSync(0, 'utf8')
+const origin = process.env.ROCK_DRILL_ORIGIN || 'http://127.0.0.1:8090'
+const tls = origin.startsWith('https://')
+const compareWeb = mode === 'server' && process.env.ROCK_DRILL_COMPARE_WEB === '1'
+const web = 'backend/internal/controlplane/web'
+const entries = compareWeb ? JSON.parse(readFileSync(`${web}/dist/routes.json`)) : []
+function compare(path, content) {
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+  assert.equal(hash(content), hash(readFileSync(`${web}/${path}`)), `embedded ${path}`)
+}
+const routes = `/ /login /register /workbench /releases /applications /runtime /artifacts
+  /team/artifacts /team/workflows /team/environments /team/deployments /admin /admin/users
+  /admin/teams /admin/settings /team/overview /team/members /team/credentials /projects
+  /projects/detail?team=22222222-2222-4222-8222-222222222222&project=test /workspaces
+  /environments /settings/models /settings/credentials /settings/ssh-keys /settings/identity
+  /system/status /system/commands /system/requests /observability /team/discovery`.split(/\s+/)
+const resources = new Set()
+async function request(path, status, opts = {}) {
+  const r = await fetch(base + path, {redirect:'error', signal:AbortSignal.timeout(10000), ...opts})
+  assert.equal(r.status, status, `${mode}: ${path} returned ${r.status}, expected ${status}`)
+  return r
+}
+for (const path of routes) {
+  const r = await request(path, 200)
+  assert.match(r.headers.get('content-type'), /^text\/html/)
+  assert.equal(r.headers.get('cache-control'), 'no-store')
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(r.headers.get('referrer-policy'), 'no-referrer')
+  assert.match(r.headers.get('content-security-policy'), /script-src 'self';.*frame-ancestors 'none'/)
+  const html = await r.text()
+  if (compareWeb) {
+    const entry = entries.find(e => e.path === path.split('?')[0])?.entry
+    compare({identity:'dist/index.html', console:'dist/console.html', legacy:'assets/index.html'}[entry], html)
+  }
+  if (['/', '/login', '/register'].includes(path)) assert.doesNotMatch(html, /class="app-shell"/)
+  for (const [, url] of html.matchAll(/(?:src|href)="(\/[^"?]+\.(?:js|css))(?:\?[^" ]*)?"/g)) resources.add(url)
+}
+assert.ok(resources.size > 0)
+for (const path of resources) {
+  const r = await request(path, 200)
+  assert.match(r.headers.get('content-type'), path.endsWith('.js') ? /javascript/ : /text\/css/)
+  const content = await r.text()
+  assert.ok(content.length)
+  if (compareWeb) compare((path.startsWith('/assets/') ? 'dist' : 'assets') + path, content)
+}
+for (const path of ['/unknown', '/v1/unknown', '/assets/missing.js', '/missing.js']) {
+  assert.doesNotMatch(await (await request(path, 404)).text(), /<!doctype html>/i)
+}
+for (const path of ['/readyz','/healthz']) await (await request(path, 200)).text()
+await request('/v1/me', 401)
+const headers = {origin, 'X-Rock-CSRF':'1', 'content-type':'application/json'}
+const login = await request('/v1/auth/login', 200, {method:'POST', headers, body:JSON.stringify({email:'admin@example.com',password})})
+const session = login.headers.get('set-cookie') || ''
+assert.ok(session.startsWith('rock_session=') && session.includes('HttpOnly') && session.includes('SameSite=Strict'), 'session cookie policy')
+assert.equal(session.includes('; Secure'), tls, 'Secure cookie flag')
+const cookie = session.split(';')[0]
+assert.equal((await (await request('/v1/me', 200, {headers:{cookie}})).json()).data.email, 'admin@example.com')
+assert.equal((await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data[0].team_id, '22222222-2222-4222-8222-222222222222')
+// Submit the identical command on every revision, including the restored old server.
+const replay = await request('/v1/teams', 200, {method:'POST',
+  headers:{...headers, cookie, 'Idempotency-Key':'helm-drill-replay'},
+  body:JSON.stringify({slug:'drill-replay', name:'Helm drill'})})
+const operation = (await replay.json()).data.operation_id
+assert.match(operation, /^[0-9a-f-]{36}$/)
+if (process.env.ROCK_DRILL_OPERATION) assert.equal(operation, process.env.ROCK_DRILL_OPERATION)
+// A nonexistent route cannot cause a write, even on versions without a global limit.
+await request('/v1/unknown', mode === 'legacy-direct' ? 404 : 413, {method:'POST',body:'x'.repeat(4*1024*1024+1)})
+console.log(`${mode}: ${routes.length} pages, ${resources.size} resources, headers, 404s, health, session, team and body limit OK`)
+
+if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
+  const { createRequire } = await import('node:module')
+  const { chromium } = createRequire(import.meta.url)(process.env.ROCK_PLAYWRIGHT_MODULE)
+  const args = ['--no-proxy-server']
+  if (tls) {
+    assert.ok(process.env.ROCK_DRILL_SPKI)
+    args.push(`--host-resolver-rules=MAP ${new URL(origin).hostname}:443 127.0.0.1:${process.env.ROCK_DRILL_PORT || 18097}`,
+      `--ignore-certificate-errors-spki-list=${process.env.ROCK_DRILL_SPKI}`)
+  }
+  const browser = await chromium.launch({args})
+  try {
+    const page = await browser.newPage({ viewport: {width: 1366, height: 768} })
+    page.setDefaultTimeout(20000)
+    const failures = []
+    page.on('pageerror', error => failures.push(error.name))
+    page.on('requestfailed', req => console.error(new URL(req.url()).pathname, req.failure()?.errorText))
+    async function submitAuth(path, expected) {
+      const result = page.waitForResponse(r => r.url() === `${origin}/v1/auth/${path}` && r.request().method() === 'POST')
+      await page.click('#login-submit')
+      const response = await result
+      if (response.status() !== expected) {
+        const code = (await response.json().catch(() => null))?.error?.code
+        assert.fail(`${path} returned ${response.status()}: ${code || 'unknown error'}`)
+      }
+    }
+    await page.goto(`${origin}/register`)
+    await page.fill('#register-name', 'Rock drill')
+    await page.fill('#register-email', `drill-${Date.now()}@example.com`)
+    await page.fill('#register-password', password)
+    await page.fill('#register-confirm', 'different')
+    await page.click('#login-submit')
+    await page.getByText('两次输入的密码不一致。').waitFor()
+    await page.fill('#register-confirm', password)
+    await submitAuth('register', 201)
+    await page.waitForURL(`${origin}/login`)
+    await page.getByText('注册成功，请使用邮箱和密码登录。').waitFor()
+    assert.equal(await page.locator('.app-shell,.sidebar,.topbar').count(), 0)
+    assert.equal(await page.locator('#login-password').getAttribute('autocomplete'), 'current-password')
+    await page.fill('#login-email', 'admin@example.com')
+    await page.fill('#login-password', password)
+    await submitAuth('login', 200)
+    await page.waitForURL(`${origin}/workbench`)
+    await page.locator('#account-display-name').waitFor()
+    const auth = (await page.context().cookies(origin)).find(c => c.name === 'rock_session')
+    assert.ok(auth && auth.httpOnly && auth.sameSite === 'Strict' && auth.secure === tls)
+    await page.click('.side-link[href="/projects"]')
+    await page.reload()
+    await page.locator('#account-display-name').waitFor()
+    assert.deepEqual(failures, [])
+    console.log('Browser: registration, validation, login, legacy console and refresh OK')
+  } finally {
+    await browser.close()
+  }
+}

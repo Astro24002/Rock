@@ -1,20 +1,29 @@
+FROM node:24-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5 AS web
+WORKDIR /web
+COPY frontend/package*.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM golang:1.25.11-alpine AS build
 ARG GOPROXY=https://proxy.golang.org,direct
 WORKDIR /src
-COPY go.mod go.sum ./
+COPY backend/go.mod backend/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
-COPY cmd/controlplane/ ./cmd/controlplane/
-COPY cmd/controlplane-bootstrap/ ./cmd/controlplane-bootstrap/
-COPY internal/ ./internal/
+COPY backend/cmd/controlplane/ ./cmd/controlplane/
+COPY backend/cmd/controlplane-bootstrap/ ./cmd/controlplane-bootstrap/
+COPY backend/internal/ ./internal/
+COPY --from=web /web/dist/ ./internal/controlplane/web/dist/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -o /out/ ./cmd/controlplane ./cmd/controlplane-bootstrap
 
 FROM migrate/migrate:v4.18.3 AS migration
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=build /out/ /
+COPY --from=build /out/controlplane /rock-server
+COPY --from=build /out/controlplane-bootstrap /controlplane-bootstrap
 COPY --from=migration /usr/local/bin/migrate /migrate
-COPY controlplane/migrations/ /migrations/
+COPY backend/controlplane/migrations/ /migrations/
 USER 65532:65532
 EXPOSE 8090
-ENTRYPOINT ["/controlplane"]
+ENTRYPOINT ["/rock-server"]

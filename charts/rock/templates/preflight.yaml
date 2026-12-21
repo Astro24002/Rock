@@ -1,0 +1,37 @@
+{{- if and .Values.compatibility.legacyApi (ne (int .Values.service.port) 8090) }}
+  {{- fail "legacyApi requires service.port=8090" }}
+{{- end }}
+{{- if .Release.IsUpgrade }}
+  {{- $name := include "rock.serverName" . }}
+  {{- $deployment := lookup "apps/v1" "Deployment" .Release.Namespace $name }}
+  {{- $service := lookup "v1" "Service" .Release.Namespace $name }}
+  {{- $labels := include "rock.serverLabels" . | fromYaml }}
+  {{- range $resource := list $deployment $service }}
+    {{- if not $resource }}
+      {{- fail "cannot find existing Rock workload and Service; verify compatibility.legacyApi and use --dry-run=server for upgrade checks" }}
+    {{- end }}
+    {{- if or (ne (index $resource.metadata.annotations "meta.helm.sh/release-name") $.Release.Name) (ne (index $resource.metadata.annotations "meta.helm.sh/release-namespace") $.Release.Namespace) }}
+      {{- fail "existing resources do not belong to this release" }}
+    {{- end }}
+  {{- end }}
+  {{- if or (not (deepEqual $labels $deployment.spec.selector.matchLabels)) (not (deepEqual $labels $service.spec.selector)) }}
+    {{- fail "Rock selector mismatch; refusing to change workload identity" }}
+  {{- end }}
+  {{- if .Values.compatibility.legacyApi }}
+    {{- $config := "" }}
+    {{- range $volume := $deployment.spec.template.spec.volumes }}
+      {{- if eq $volume.name "config" }}{{ $config = $volume.secret.secretName }}{{ end }}
+    {{- end }}
+    {{- if ne $config .Values.existingSecret }}
+      {{- fail "legacyApi requires existingSecret to match the existing config volume" }}
+    {{- end }}
+    {{- $oldName := printf "%s-nginx" .Release.Name }}
+    {{- with (lookup "networking.k8s.io/v1" "Ingress" .Release.Namespace $oldName) }}
+      {{- if eq (index .metadata.annotations "meta.helm.sh/release-name") $.Release.Name }}
+        {{- if or (not $.Values.ingress.enabled) (ne $.Values.ingress.name $oldName) (ne (len .spec.rules) 1) (ne (first .spec.rules).host $.Values.ingress.host) }}
+          {{- fail "retain the existing Ingress name and host, or migrate the edge separately before upgrading" }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}

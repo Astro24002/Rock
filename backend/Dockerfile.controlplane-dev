@@ -1,13 +1,18 @@
+FROM node:24-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5 AS web
+WORKDIR /web
+COPY frontend/package*.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
 FROM golang:1.25.11-alpine AS build
 ARG GOPROXY=https://proxy.golang.org,direct
 WORKDIR /src
-COPY go.mod go.sum ./
+COPY backend/go.mod backend/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
-COPY cmd/controlplane/ ./cmd/controlplane/
-COPY cmd/controlplane-dev/ ./cmd/controlplane-dev/
-COPY cmd/controlplane-worker/ ./cmd/controlplane-worker/
-COPY cmd/controlplane-gateway/ ./cmd/controlplane-gateway/
-COPY internal/ ./internal/
+COPY backend/cmd/ ./cmd/
+COPY backend/internal/ ./internal/
+COPY --from=web /web/dist/ ./internal/controlplane/web/dist/
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go build -trimpath -o /out/controlplane ./cmd/controlplane && \
     CGO_ENABLED=0 go build -trimpath -o /out/controlplane-dev ./cmd/controlplane-dev && \

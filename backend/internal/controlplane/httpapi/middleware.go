@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -33,6 +35,31 @@ const (
 type session struct {
 	Principal authn.Principal
 	User      identity.User
+}
+
+// Check unknown-length bodies before a handler can commit a command based on
+// a valid prefix. Endpoint-specific limits still apply to the replayed body.
+func limitRequestBody(c *gin.Context) {
+	const limit = 4 << 20
+	r := c.Request
+	if r.ContentLength >= 0 && r.ContentLength <= limit {
+		return
+	}
+	if r.ContentLength < 0 {
+		body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+		r.Body.Close()
+		if err != nil {
+			writeError(c, 400, "INVALID_BODY", "cannot read request body")
+			c.Abort()
+			return
+		}
+		if len(body) <= limit {
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			return
+		}
+	}
+	writeError(c, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "request body exceeds 4 MiB")
+	c.Abort()
 }
 
 func requestIDMiddleware() gin.HandlerFunc {
