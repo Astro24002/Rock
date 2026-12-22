@@ -7,13 +7,14 @@
 | 普通分支推送 | 不运行 |
 | `main` 手动 `verify` | 只读构建、Go 测试与竞态检查、前端构建、Helm 契约、镜像导入和校验。Actions 临时附件保留 5 天，不写 GHCR 或 Release |
 | `main` 手动 `mirror-v0.3.0` | 仅补传已发布的 0.3.0。按固定校验清单摘要复核原附件；不重建、不发布新 Release |
+| 新建 `vX.Y.Z-rc.N` 标签 | 与正式版同一套检查、附件和 GHCR 发布流程，标记为 GitHub Pre-release，不更新 Latest。`N` 从 1 开始 |
 | 新建正式 `vX.Y.Z` 标签 | 只读构建通过后，用独立的 `packages: write` 任务发布并拉回核验；最后用 `contents: write` 创建 GitHub Release，附 Chart、Linux amd64 镜像和 `SHA256SUMS` |
 
 ## 操作步骤
 
 1. 将 `charts/rock/Chart.yaml` 的 `version`、`appVersion` 更新为同一个无前缀版本，准备 `docs/rock/releases/vX.Y.Z.md`。核对版本相关测试、安装示例及变更验收记录。合入 `main`。
 2. 在仓库根目录执行 `gh workflow run release.yml --ref main -f mode=verify`。检查 Actions 日志、下载附件并运行 `sha256sum -c SHA256SUMS`。试跑不能替代升级演练和发布授权。
-3. **正式发布需单独确认。** 在已审核的 `main` 提交上创建新标签并只推送该标签。标签必须匹配 Chart 版本，且提交必须属于 `origin/main` 的历史。不要移动或重复使用发布标签。
+3. 先在已审核的 `main` 提交上创建 `vX.Y.Z-rc.1` 标签并只推送该标签。版本和说明文件名都要包含 `-rc.1`，且提交必须属于 `origin/main` 的历史。不要移动或重复使用发布标签。
 4. 确认 GitHub Release、三个附件和两个 GHCR 包均可访问。新包需单独检查可见性。没有 `latest` 镜像依赖；核对明确的版本。
 
 ```bash
@@ -61,4 +62,6 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 
 另在发布前用相同提交的 Go 测试进程、临时 MariaDB、真实 Argo 和本地镜像仓库运行 `dev/k3s/drill-delivery.sh --web`。制品通过与拒绝、联合验证、并发变更拒绝及回滚通过。该项不是常驻 Helm 实例的业务验收。
 
-**下版计划，尚未实现：** 下次发版先发布 `vX.Y.Z-rc.1` 预发布包，K3s 复测通过后再晋级正式版，沿用已验证的镜像摘要。若需修复则递增 RC 编号重新验收。当前工作流仅支持正式版本号，请勿直接推送 RC 标签。
+## RC 验收
+
+用发布包和实际镜像在隔离 K3s 命名空间执行[内置库、迁移及外部库演练](../../../dev/k3s/README.md#mariadb-drill)。记录版本、清单摘要、测试结果及回退路径。如需修复递增 RC 编号并重新验收。**正式发布需单独确认**，RC 验收不触发自动晋级；当前正式标签会重新构建，不能据此认定其摘要与 RC 一致。

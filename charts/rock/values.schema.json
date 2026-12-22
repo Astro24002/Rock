@@ -4,11 +4,16 @@
   "required": ["image", "publicOrigin", "existingSecret", "mariadb", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
   "not": {"required": ["nginx"]},
   "properties": {
+    "databaseRestore": {"type": "boolean"},
     "mariadb": {
       "type": "object", "required": ["enabled"],
       "properties": {
         "enabled": {"type": "boolean"},
         "architecture": {"const": "standalone"},
+        "image": {
+          "type": "object", "required": ["digest"],
+          "properties": {"digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}}
+        },
         "auth": {
           "type": "object", "required": ["database", "username", "existingSecret"],
           "properties": {

@@ -10,18 +10,28 @@ tls=${ROCK_DRILL_TLS:-0}
 fault=${ROCK_DRILL_FAULT:-0}
 headlamp=${ROCK_DRILL_HEADLAMP:-0}
 bundled=${ROCK_DRILL_MARIADB_DIGEST:-}
+oldDb=${ROCK_DRILL_MARIADB_13_DIGEST:-}
 oldServer=${ROCK_DRILL_030_DIGEST:-}
-if [[ -n $oldServer ]]; then
+if [[ -n $oldDb ]]; then
+  [[ -z $oldServer && ${ROCK_DRILL_031_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+  oldServer=$ROCK_DRILL_031_DIGEST
+  "$helm" show chart "$chart" | grep -q '^version: 0.3.1$'
+elif [[ -n $oldServer ]]; then
   [[ $oldServer =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade && $headlamp == 0 && $fault == 0 ]]
   "$helm" show chart "$chart" | grep -q '^version: 0.3.0$'
 fi
-if [[ -n $bundled ]]; then
-  [[ $bundled =~ ^sha256:[0-9a-f]{64}$ && -z $upgrade && $headlamp == 0 && $fault == 0 ]]
+if [[ -n $bundled || -n $oldDb ]]; then
+  [[ $bundled =~ ^sha256:[0-9a-f]{64}$ && $headlamp == 0 && $fault == 0 && -z ${ROCK_DRILL_030_DIGEST:-} ]]
+  if [[ -n $oldDb ]]; then
+    [[ $oldDb =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade ]]
+  else
+    [[ -z $upgrade ]]
+  fi
 fi
 if [[ $headlamp == 1 ]]; then
   [[ $tls == 0 && $fault == 0 && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]
   [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
-  "$helm" show chart "${upgrade:-$chart}" | grep -Eq '^version: 0\.3\.[0-9]+$'
+  "$helm" show chart "${upgrade:-$chart}" | grep -Eq '^version: 0\.3\.[0-9]+(-rc\.[1-9][0-9]*)?$'
   if [[ -n $upgrade ]]; then
     "$helm" show chart "$chart" | grep -q '^version: 0.2.0$'
     [[ ${ROCK_R2_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -67,6 +77,7 @@ cleanup() {
 trap cleanup EXIT
 diagnose() {
   trap - ERR
+  echo "Drill failed at ${BASH_SOURCE[1]}:${BASH_LINENO[0]}" >&2
   k get pods,jobs || true
   k logs -l 'job-name in (rock-migrate,rock-bootstrap)' --tail=8 --prefix 2>&1 |
     sed -E 's/[0-9a-f]{40}/[redacted]/g' || true
@@ -113,7 +124,8 @@ if [[ -z $bundled ]]; then
   k wait --for=jsonpath='{.endpoints[0].conditions.ready}'=true endpointslices -l kubernetes.io/service-name=db --timeout=30s
   sql() { k exec deployment/db -- sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -u rock rock -e "$1"' sh "$1"; }
 else
-  sql() { k exec rock-mariadb-0 -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -N -h 127.0.0.1 -u rock rock -e "$1"' sh "$1"; }
+  dbPod=rock-mariadb-0
+  sql() { k exec "$dbPod" -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -N -h 127.0.0.1 -u rock rock -e "$1"' sh "$1"; }
 fi
 h() { "$helm" --kubeconfig="$config" -n "$ns" "$@"; }
 secretVersion=$(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}')
@@ -160,7 +172,9 @@ if [[ -n $bundled ]]; then
 else
   candidate+=(--set mariadb.enabled=false)
 fi
-if [[ -n $oldServer ]]; then
+if [[ -n $oldDb ]]; then
+  install=("${candidate[@]}" --set-string "mariadb.image.digest=$oldDb,image.digest=$oldServer")
+elif [[ -n $oldServer ]]; then
   install=(--set-string "image.repository=$registry/rock-server,image.digest=$oldServer")
 elif $legacy; then
   install=(--set-string "image.repository=$registry/helm-rock,image.digest=$ROCK_HELM_DIGEST"
@@ -171,12 +185,13 @@ else
 fi
 check() {
   local service=$1 port=$2 mode=$3 expected=${4:-${ROCK_SERVER_DIGEST:-}}
+  local release=${service%-*}
   [[ $(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}') == "$secretVersion" ]]
   if [[ $mode == server ]]; then
-    [[ $(k get deploy -l app.kubernetes.io/instance=rock -o name) == deployment.apps/"$service" ]]
+    [[ $(k get deploy -l "app.kubernetes.io/instance=$release" -o name) == deployment.apps/"$service" ]]
     [[ -z $(k get svc rock-nginx --ignore-not-found -o name) ]]
     k rollout status "deployment/$service" --timeout=60s
-    k get pods -l 'app.kubernetes.io/instance=rock,app.kubernetes.io/name=rock' -o json | jq -e --arg image "$registry/rock-server@$expected" '
+    k get pods -l "app.kubernetes.io/instance=$release,app.kubernetes.io/name=rock" -o json | jq -e --arg image "$registry/rock-server@$expected" '
       (.items | length) == 1 and (.items[0] | [.spec.containers[].image] == [$image] and
       (.status.containerStatuses[0] | .ready and .restartCount == 0))' >/dev/null
   fi
@@ -223,8 +238,16 @@ else
 fi
 check "${original[@]}"
 if [[ -n $bundled ]]; then
+  actual=$(sql 'SELECT VERSION()')
+  expected=$(k get sts rock-mariadb -o jsonpath='{.metadata.labels.app\.kubernetes\.io/version}')
+  echo "MariaDB: $actual, chart appVersion: $expected"
+  [[ $actual == "$expected"-* ]]
   pvc=$(k get pvc data-rock-mariadb-0 -o jsonpath='{.metadata.uid}')
   [[ -n $pvc ]]
+  if [[ -n $oldDb ]]; then
+    source dev/k3s/drill-mariadb-restore.sh
+    exit 0
+  fi
   if out=$(h upgrade rock "$chart" --reset-values --dry-run=server --set mariadb.enabled=false 2>&1); then exit 1; fi
   [[ $out == *'database mode change blocked'* ]]
   k delete pod rock-mariadb-0 --wait=true

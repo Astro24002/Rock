@@ -11,12 +11,21 @@ imagePullSecrets: []
 # External DB: database-dsn, migration-url, credential-keyring.json.
 # Bundled DB: credential-keyring.json only.
 existingSecret: rock-secret
+# Keep Rock stopped while importing a logical backup into a new bundled database.
+databaseRestore: false
 # Set enabled=false for an external database, including pre-0.3.1 upgrades.
 mariadb:
   enabled: true
   architecture: standalone
   image:
-    digest: sha256:b2520e465e76d7969c9c8482fa43bfc393fc517f118729dc8d8f73cdec5e4213
+    # Pin the versions declared by Bitnami 26.2.0 instead of its moving latest tags.
+    digest: sha256:a1b946eaefe2da489f518daf6b00493b873b4593f3fe650658725a0a799f5e7b # MariaDB 12.3.2
+  metrics:
+    image:
+      digest: sha256:c04cd11dc189b5e2e33f01fc39ac774b4dbbb4a5de8c943375ac15a503eb6c86 # mysqld-exporter 0.19.0
+  volumePermissions:
+    image:
+      digest: sha256:d38549182ca4924d9c55bc430d3636e0680b6a327087004c73f73b23d80f0d77 # os-shell 5
   auth:
     database: rock
     username: rock
@@ -29,12 +38,20 @@ mariadb:
     persistence:
       enabled: true
       size: 8Gi
+      annotations:
+        rock.dev/mariadb-version: "{{ .Chart.AppVersion }}"
   networkPolicy:
     allowExternal: false
     allowExternalEgress: false
-    addExternalClientAccess: false
-    ingressReleaseMatchLabels:
-      app.kubernetes.io/name: rock
+    extraIngress:
+      - ports:
+          - port: mysql
+            protocol: TCP
+        from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: rock
+                app.kubernetes.io/instance: "{{ .Release.Name }}"
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.

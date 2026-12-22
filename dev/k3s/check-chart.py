@@ -100,7 +100,7 @@ def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE)
 chart = sys.argv[1]
 candidate = version(chart)
 # Keep the documented v0.2.0 packaged release drill reproducible.
-assert re.fullmatch(r'0\.3\.\d+', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
+assert re.fullmatch(r'0\.3\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
@@ -123,6 +123,11 @@ if external:
         db = objects['StatefulSet', host]
         assert db['volumeClaimTemplates'][0]['spec']['resources']['requests']['storage'] == '8Gi'
         assert '@sha256:' in db['template']['spec']['containers'][0]['image']
+        ingress = objects['NetworkPolicy', host]['ingress']
+        assert all(rule.get('from') for rule in ingress)
+        assert any({'podSelector': {'matchLabels': {'app.kubernetes.io/name': 'rock',
+                                                    'app.kubernetes.io/instance': 'rock'}}} in rule['from']
+                   for rule in ingress)
         assert objects['Service', host]['ports'][0]['port'] == port
         pod = objects['Deployment', 'rock-server']['template']['spec']
         assert [c['name'] for c in pod['initContainers']] == ['wait-database', 'migrate', 'bootstrap']
@@ -141,6 +146,22 @@ if external:
                 'mariadb.auth.username=root', 'mariadb.auth.password=secret',
                 'mariadb.architecture=replication', 'mariadb.primary.persistence.enabled=false'):
         render(chart, bad, reject=True)
+    if candidate != '0.3.1':
+        restored = render(chart, 'bootstrap.enabled=false,databaseRestore=true',
+                          'mariadb.metrics.enabled=true,mariadb.volumePermissions.enabled=true')
+        assert restored['Deployment', 'rock-server']['replicas'] == 0
+        db = restored['StatefulSet', 'rock-mariadb']
+        assert db['volumeClaimTemplates'][0]['metadata']['annotations']['rock.dev/mariadb-version'] == '12.3.2'
+        pod = db['template']['spec']
+        images = {c['image'] for c in pod['initContainers'] + pod['containers']}
+        assert images == {
+            'registry-1.docker.io/bitnami/mariadb@sha256:a1b946eaefe2da489f518daf6b00493b873b4593f3fe650658725a0a799f5e7b',
+            'registry-1.docker.io/bitnami/mysqld-exporter@sha256:c04cd11dc189b5e2e33f01fc39ac774b4dbbb4a5de8c943375ac15a503eb6c86',
+            'registry-1.docker.io/bitnami/os-shell@sha256:d38549182ca4924d9c55bc430d3636e0680b6a327087004c73f73b23d80f0d77',
+        }
+        render(chart, 'databaseRestore=true', reject=True)
+        render(chart, 'databaseRestore=true,bootstrap.enabled=false,mariadb.enabled=false', reject=True)
+        render(chart, 'mariadb.image.digest=', reject=True)
 digest = 'sha256:' + 'a' * 64
 tls_options = ('ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert',
                'publicOrigin=https://rock.example.com,service.port=8888',

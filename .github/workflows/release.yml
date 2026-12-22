@@ -46,7 +46,7 @@ jobs:
             version=0.3.0
           else
             version=$(helm show chart charts/rock | awk '/^version:/ { print $2 }')
-            [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+            [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
             test -s "docs/rock/releases/v$version.md"
             if [[ $GITHUB_EVENT_NAME == push ]]; then
               [[ $GITHUB_REF == "refs/tags/v$version" ]]
@@ -159,5 +159,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           (cd dist && sha256sum -c SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Rock $GITHUB_REF_NAME" \
+          flags=()
+          if [[ $GITHUB_REF_NAME == *-rc.* ]]; then flags=(--prerelease --latest=false); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --verify-tag --title "Rock $GITHUB_REF_NAME" \
             --notes-file "docs/rock/releases/$GITHUB_REF_NAME.md" dist/*.tgz dist/*.tar.gz dist/SHA256SUMS

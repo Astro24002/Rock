@@ -1,6 +1,6 @@
 dependencies:
 - name: mariadb
   repository: oci://registry-1.docker.io/bitnamicharts
-  version: 28.1.11
-digest: sha256:d55d4fed656d6c280023f570943613ea0d75ed22e4a170741c3b1b46b1434b69
-generated: "2026-12-22T06:09:48.350858564Z"
+  version: 26.2.0
+digest: sha256:22de1cb97d3fce31d9853a6b00ac07cc13ba037ac8397a7b54d7b52040885f6b
+generated: "2026-12-22T08:56:08.50574711Z"

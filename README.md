@@ -47,7 +47,9 @@ Preview the manifests without modifying a cluster:
 helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.1 --namespace rock
 ```
 
-The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.enabled=false` to use your own database **and when upgrading from v0.3.0 or earlier**. Follow the [Helm guide](charts/rock/README.md) to prepare Secrets and storage. Bootstrap only an empty database.
+The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.enabled=false` to use your own database **and when upgrading from v0.3.0 or earlier**. Follow the [stable Helm guide](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md) to prepare Secrets and storage. Bootstrap only an empty database.
+
+Testing [v0.3.2-rc.1](docs/rock/releases/v0.3.2-rc.1.md)? Its bundled MariaDB 12.3.2 requires a logical restore into a **new volume** when moving from the v0.3.1 bundled 13.1.2 database. Do not downgrade in place.
 
 > [!WARNING]
 > The optional Headlamp integration is off by default. Enabling it disables self-registration, but **all signed-in users share one Kubernetes identity**, regardless of team or role. An administrator token gives every signed-in user cluster administrator privileges. Use only in a dedicated, isolated cluster with trusted users.

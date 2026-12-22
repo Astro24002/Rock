@@ -1,5 +1,8 @@
 {{- /* Helm renders deeper paths first. Explain a mode mismatch before the
        MariaDB subchart looks up a password that external installs never needed. */ -}}
+{{- if and .Values.databaseRestore (or (not .Values.mariadb.enabled) .Values.bootstrap.enabled) }}
+  {{- fail "databaseRestore requires bundled MariaDB and bootstrap.enabled=false" }}
+{{- end }}
 {{- if .Values.mariadb.enabled }}
   {{- if eq (lower .Values.mariadb.auth.username) "root" }}
     {{- fail "mariadb.auth.username must be a dedicated application user" }}
@@ -9,6 +12,17 @@
   {{- end }}
   {{- if or (eq .Values.mariadb.auth.existingSecret .Values.existingSecret) (eq .Values.mariadb.auth.existingSecret .Values.bootstrap.existingSecret) }}
     {{- fail "mariadb.auth.existingSecret must be separate from Rock and bootstrap Secrets" }}
+  {{- end }}
+  {{- /* A retained volume can also be reattached by a fresh install after uninstall.
+         The 13.x release did not mark its volumes. Never infer compatibility from a name. */}}
+  {{- $db := .Subcharts.mariadb }}
+  {{- $claim := printf "data-%s-0" (include "mariadb.primary.fullname" $db) }}
+  {{- with .Values.mariadb.primary.persistence.existingClaim }}{{ $claim = tpl . $db }}{{ end }}
+  {{- with (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $claim) }}
+    {{- $version := get (default dict .metadata.annotations) "rock.dev/mariadb-version" | default "unknown" }}
+    {{- if ne $version $db.Chart.AppVersion }}
+      {{- fail (printf "MariaDB downgrade blocked: PVC %s is marked %s, expected %s; restore a logical backup into a new release and PVC" $claim $version $db.Chart.AppVersion) }}
+    {{- end }}
   {{- end }}
 {{- end }}
 {{- if and .Values.compatibility.legacyApi (ne (int .Values.service.port) 8090) }}

@@ -1,6 +1,6 @@
-Bitnami MariaDB 28.1.11 and its common 2.41.0 library chart
+Bitnami MariaDB 26.2.0 and its common 2.41.0 library chart
 Copyright Broadcom, Inc. All Rights Reserved.
-Source: oci://registry-1.docker.io/bitnamicharts/mariadb:28.1.11
+Source: oci://registry-1.docker.io/bitnamicharts/mariadb:26.2.0
 Packaged without source changes, under Apache-2.0:
 
                                  Apache License

@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.3.1**，旧版见 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.3.2-rc.1 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 项目验证和联合验证默认关闭。按[运行配置](../../docs/rock/artifact-plan.md#运行配置)准备现有 ConfigMap 的 `policies.json` 和 Argo 服务账号后，使用 `--set verificationPolicyConfigMap=rock-verify-v1` 启用。策略变更时使用新的 ConfigMap 名称。先完成迁移 45 及所有控制器升级，再按[联合验证](../../docs/rock/operations.md#测试部署联合验证)配置测试绑定的专用验证器。
 
@@ -14,10 +14,10 @@
 
 ## 准备镜像
 
-[v0.3.1](../../docs/rock/releases/v0.3.1.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。如果安装旧版 v0.3.0，请保留下方 `IMAGE` 并传入 `--set-string image.repository="$IMAGE"`。
+[v0.3.2-rc.1](../../docs/rock/releases/v0.3.2-rc.1.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本。
 
 ```bash
-VERSION=0.3.1
+VERSION=0.3.2-rc.1
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -30,8 +30,8 @@ CHART=./rock-$VERSION.tgz
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.1" .
-docker push "$IMAGE:0.3.1"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.2-rc.1" .
+docker push "$IMAGE:0.3.2-rc.1"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -40,8 +40,8 @@ docker push "$IMAGE:0.3.1"
 
 | 安装场景 | `mariadb.enabled` | 必须预置的 Secret（不含首次初始化） |
 | --- | --- | --- |
-| v0.3.1 新装，使用内置库 | `true`（默认） | `rock-secret`、`rock-mariadb-auth` |
-| v0.3.1 使用自有库、从 v0.3.0 及更早版本升级 | `false` | `rock-secret` 或原实例的配置 Secret |
+| 新装，使用内置库 | `true`（默认） | `rock-secret`、`rock-mariadb-auth` |
+| 使用自有库、从 v0.3.0 及更早版本升级 | `false` | `rock-secret` 或原实例的配置 Secret |
 | 已发布的 v0.3.0 | 仅外部库，无此开关 | `rock-secret` 或原实例的配置 Secret |
 
 **已有 Rock 数据库必须复用原来的 `credential-keyring.json`**，否则无法解密已保存的凭证。仅在新库首次安装时生成并安全备份密钥文件。以下 Bash 命令使用仓库外的受保护目录，命名空间已有时跳过创建。
@@ -58,6 +58,14 @@ fi
 ```
 
 ### 内置 MariaDB（默认）
+
+Bitnami Chart `26.2.0` 声明下列版本，原始镜像引用为 `latest`。Rock 按 [values.yaml](values.yaml) 的多架构摘要固定版本，不使用浮动标签。镜像仓库前缀为 `registry-1.docker.io/bitnami/`。
+
+| 镜像 | 版本 | 使用条件 |
+| --- | --- | --- |
+| `mariadb` | `12.3.2` | 默认启用 |
+| `mysqld-exporter` | `0.19.0` | `mariadb.metrics.enabled=true`，另需在认证 Secret 中配置 `mariadb-metrics-password` |
+| `os-shell` | `5` | `mariadb.volumePermissions.enabled=true` |
 
 使用同一源码版本的 Chart 和 `rock-server` 镜像，旧镜像不支持等待数据库的启动参数。默认申请 8Gi PVC，需要可用的默认 StorageClass，或设置 `mariadb.primary.persistence.storageClass`。可通过 `mariadb.primary.persistence.size` 指定初始容量。此模式不是高可用部署。
 
@@ -76,6 +84,46 @@ kubectl -n rock create secret generic rock-secret --from-file="$SECURE/credentia
 ```
 
 子 Chart 创建 `rock` 库和 `rock` 用户。Rock 自动引用 Service 地址和应用密码，不读取 root 密码。默认 NetworkPolicy 允许同一发布的 Rock Pod 访问数据库，需网络插件支持。默认卸载保留 PVC；删除命名空间可能删除数据，PVC 不能替代备份。
+
+### 从 v0.3.1 内置库迁移
+
+**禁止让 MariaDB 12.3.2 直接打开 13.1.2 的数据目录。** 外部库无需此步骤，继续设置 `mariadb.enabled=false`。联机 Helm 渲染检查目标 PVC 的 `rock.dev/mariadb-version`，拒绝接管旧版未标记或版本不符的卷。需要读取 PVC 的权限；离线 `helm template`、直接应用 YAML 和 `helm rollback` 不执行联机保护。不要手工改卷标记、复用旧库镜像覆盖项或使用 `--reuse-values`。
+
+以下为默认库名、账号、发布名和命名空间的示例。先在隔离环境演练。保存旧包、密钥环、Secret 和备份，暂停入口、所有写入及后台任务。为新发布保留独立 PVC；同命名空间示例沿用原 Secret，**不要重新生成密钥环**。核对自定义设置，目标发布先不开放 Ingress，禁用 bootstrap。
+
+```bash
+set -euo pipefail
+umask 077
+kubectl -n rock scale deploy/rock-server --replicas=0
+kubectl -n rock wait --for=delete pod -l app.kubernetes.io/instance=rock,app.kubernetes.io/name=rock --timeout=120s
+backup=$(mktemp "$SECURE/rock-13.XXXXXXXX.sql")
+dump() {
+  kubectl -n rock exec "$1" -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb-dump -h 127.0.0.1 -u rock --single-transaction --hex-blob --skip-comments --order-by-primary "$@" rock' sh "${@:2}"
+}
+dump rock-mariadb-0 --skip-add-drop-table > "$backup"
+helm install restored "$CHART" -n rock --set databaseRestore=true --wait --timeout 10m
+target() {
+  kubectl -n rock exec -i restored-mariadb-0 -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -N -h 127.0.0.1 -u rock rock'
+}
+test "$(target <<< 'SELECT VERSION()' | cut -d- -f1)" = 12.3.2
+empty=$(target <<< 'SHOW TABLES')
+test -z "$empty"
+target < "$backup"
+read_db() {
+  kubectl -n rock exec -i "$1" -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -B --quick -h 127.0.0.1 -u rock rock'
+}
+tables=$(read_db rock-mariadb-0 <<< 'SHOW TABLES' | tail -n +2 | LC_ALL=C sort)
+target_tables=$(target <<< 'SHOW TABLES' | LC_ALL=C sort)
+test -n "$tables"
+test "$tables" = "$target_tables"
+queries=$(awk '!/^[a-zA-Z0-9_]+$/ {exit 1} {printf "SELECT \047%s\047, t.* FROM `%s` t;\n", $0, $0}' <<< "$tables")
+before=$(read_db rock-mariadb-0 <<< "$queries" | LC_ALL=C sort | sha256sum)
+after=$(read_db restored-mariadb-0 <<< "$queries" | LC_ALL=C sort | sha256sum)
+test "$before" = "$after"
+helm upgrade restored "$CHART" -n rock --set databaseRestore=false --wait --timeout 10m
+```
+
+`databaseRestore=true` 将 Rock 副本数设为 0，仅启动内置数据库，不会自动导入数据。只迁移应用库，不复制系统表。核对 `schema_migrations` 版本 52、登录、团队和凭证，确认后才将流量切到 `restored-server:80`。导入或校验失败时，保持目标停止，排查后换空卷重试。新库未接受写入前可停止目标并恢复 `rock-server` 为 1 副本；已有新写入时先停写并对账，不可直接切回旧库。不要同时运行两套控制器。
 
 ### 外部 MariaDB
 
@@ -192,8 +240,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.3.1.tgz" -n rock --set bootstrap.enabled=true
-python3 dev/k3s/check-chart.py "$OUT/rock-0.3.1.tgz"
+helm template rock "$OUT/rock-0.3.2-rc.1.tgz" -n rock --set bootstrap.enabled=true
+python3 dev/k3s/check-chart.py "$OUT/rock-0.3.2-rc.1.tgz"
 ```
 
-[Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 28.1.11 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-28.1.11.tgz` 的 SHA-256 为 `03bb1e966a9a8652903176fb007da8d0a96f4b3c337510cd524762c4332379f4`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。
+[Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

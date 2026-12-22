@@ -98,19 +98,35 @@ repo=localhost:15002/rock-dev
 docker build --provenance=false -f backend/Dockerfile.controlplane -t "$repo/rock-server:mariadb-check" .
 docker push "$repo/rock-server:mariadb-check"
 export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:mariadb-check")
-db=docker.io/bitnami/mariadb@sha256:b2520e465e76d7969c9c8482fa43bfc393fc517f118729dc8d8f73cdec5e4213
-mirror=localhost:15002/bitnami/mariadb:rock-13.1.2
+db=registry-1.docker.io/bitnami/mariadb@sha256:a1b946eaefe2da489f518daf6b00493b873b4593f3fe650658725a0a799f5e7b
+mirror=localhost:15002/bitnami/mariadb:rock-12.3.2
 docker pull --platform linux/amd64 "$db"
 docker tag "$db" "$mirror"
 docker push "$mirror"
 helm package charts/rock --destination charts
-candidate=charts/rock-0.3.1.tgz
+candidate=charts/rock-0.3.2-rc.1.tgz
 python3 dev/k3s/check-chart.py "$candidate" charts/rock-0.3.0.tgz
 ROCK_DRILL_MARIADB_DIGEST=$(.local/k3s/tools/crane digest --insecure "$mirror") \
   bash dev/k3s/drill-helm.sh "$candidate"
 ```
 
 The bundled drill overrides the image location only for the local mirror. It checks startup without an external DSN, deletion of the bootstrap Secret, replacement of both database and server Pods, upgrade, rollback, and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC.
+
+For the migration drill, obtain the original v0.3.1 release chart as `charts/rock-0.3.1.tgz` and verify its checksum. The drill starts the old database in an isolated namespace, stops the writer, verifies downgrade refusal, imports into a separate 12.3.2 volume, compares data and checks login and operation replay. It also tests a reinstall against the retained old volume. Do not use this test script for real data; see the [operator guide](../../charts/rock/README.md).
+
+```bash
+old=registry-1.docker.io/bitnami/mariadb@sha256:b2520e465e76d7969c9c8482fa43bfc393fc517f118729dc8d8f73cdec5e4213
+oldmirror=localhost:15002/bitnami/mariadb:rock-13.1.2
+docker pull --platform linux/amd64 "$old"
+docker tag "$old" "$oldmirror"
+docker push "$oldmirror"
+docker tag rock-server:0.3.1 "$repo/rock-server:baseline-031"
+docker push "$repo/rock-server:baseline-031"
+ROCK_DRILL_031_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:baseline-031") \
+  ROCK_DRILL_MARIADB_13_DIGEST=$(.local/k3s/tools/crane digest --insecure "$oldmirror") \
+  ROCK_DRILL_MARIADB_DIGEST=$(.local/k3s/tools/crane digest --insecure "$mirror") \
+  bash dev/k3s/drill-helm.sh charts/rock-0.3.1.tgz "$candidate"
+```
 
 For the external upgrade, first mirror `helm-mariadb:11.4` as above, and load the original v0.3.0 chart and server as described in the [release notes](../../docs/rock/releases/v0.3.0.md). The drill verifies that omitting `mariadb.enabled=false` is rejected, then upgrades and rolls back with the original external database. Both drills check schema 52, login and operation replay.
 
@@ -141,7 +157,7 @@ docker push "$repo/rock-server:r3"
 export ROCK_HEADLAMP_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/headlamp:r3-047")
 export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:r3")
 helm package charts/rock --destination charts
-candidate=charts/rock-0.3.1.tgz
+candidate=charts/rock-0.3.2-rc.1.tgz
 python3 dev/k3s/check-chart.py "$candidate" charts/rock-0.2.0.tgz charts/rock-0.1.0.tgz
 ROCK_DRILL_HEADLAMP=1 ROCK_DRILL_NAV=1 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_HEADLAMP=1 bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz "$candidate"

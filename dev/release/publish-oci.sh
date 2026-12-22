@@ -2,7 +2,7 @@
 set -euo pipefail
 
 version=${1:?expected release version}
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
 registry=ghcr.io/astro24002
 image=$registry/rock-server:$version
 chart=oci://$registry/charts/rock
