@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue'
+import { RefreshCw } from '@lucide/vue'
 
 const { registering } = defineProps<{ registering: boolean }>()
 const mode = registering ? 'register' : 'login'
@@ -12,6 +13,9 @@ const failed = ref(false)
 const feedback = ref<HTMLElement>()
 const password = ref<HTMLInputElement>()
 const changing = ref(false)
+const captcha = ref<HTMLInputElement>()
+const captchaImage = ref('')
+let changeToken = ''
 const newPassword = ref<HTMLInputElement>()
 const confirmation = ref<HTMLInputElement>()
 let generation = 0
@@ -46,6 +50,15 @@ function clearPasswords() {
   if (password.value) password.value.value = ''
   if (newPassword.value) newPassword.value.value = ''
   if (confirmation.value) confirmation.value.value = ''
+  if (captcha.value) captcha.value.value = ''
+}
+
+function resetLogin() {
+  clearPasswords()
+  changeToken = ''
+  captchaImage.value = ''
+  changing.value = false
+  document.title = `${action} Rock`
 }
 
 onMounted(() => {
@@ -57,7 +70,7 @@ onMounted(() => {
     if (notice === 'session-expired') notify('登录会话已失效，请重新登录。', true)
     if (notice === 'registered') notify('注册成功，请使用邮箱和密码登录。')
   } catch { /* Storage is optional. */ }
-  window.addEventListener('pagehide', () => { generation++; clearPasswords() })
+  window.addEventListener('pagehide', () => { generation++; resetLogin(); notify('') })
   window.addEventListener('pageshow', event => { if (event.persisted) { restore(); checkRegistration() } })
   checkRegistration()
   restore()
@@ -71,44 +84,62 @@ const errors: Record<string, string> = {
   INVALID_COMMAND: '请检查输入；密码需为 6 至 72 字节。',
   INVALID_ORIGIN: '请求来源与平台地址不一致，请使用平台配置的访问地址。',
   LOGIN_UNAVAILABLE: '登录服务暂时不可用，请稍后再试。',
+  CHANGE_EXPIRED: '改密凭证已失效，请重新登录。',
+  INVALID_CAPTCHA: '验证码错误，请输入新的验证码。',
+  INVALID_NEW_PASSWORD: '请设置与初始密码不同的新密码。',
 }
 
-async function submit(event: Event) {
-  if (busy.value || !password.value) return
-  const candidate = changing.value ? newPassword.value?.value ?? '' : password.value.value
-  if (changing.value && candidate === password.value.value) return notify('新密码不能与初始密码相同。', true)
+function submit(event: Event) {
+  if (busy.value) return
+  const candidate = (changing.value ? newPassword.value : password.value)?.value ?? ''
   if ((registering || changing.value) && candidate !== confirmation.value?.value) {
     notify('两次输入的密码不一致。', true)
     return
   }
   const size = new TextEncoder().encode(candidate).length
   if ((registering || changing.value) && (size < 6 || size > 72)) return notify('密码需为 6 至 72 字节。', true)
-  const body = JSON.stringify(Object.fromEntries(new FormData(event.currentTarget as HTMLFormElement)))
-  clearPasswords()
+  const fields = Object.fromEntries(new FormData(event.currentTarget as HTMLFormElement))
+  if (!changing.value) clearPasswords()
+  return send(fields)
+}
+
+async function send(fields: Record<string, unknown>) {
+  if (busy.value) return
+  const path = changing.value ? 'initial-password' : mode
+  const body = JSON.stringify(changing.value ? { ...fields, change_token: changeToken } : fields)
   const serial = ++generation
   busy.value = true
   notify('')
   try {
-    const response = await fetch(`/v1/auth/${mode}`, {
+    const response = await fetch(`/v1/auth/${path}`, {
       method: 'POST', body, headers: { 'Content-Type': 'application/json', 'X-Rock-CSRF': '1' },
     })
+    const payload = await response.json()
     if (serial !== generation) return
-    if (!response.ok) {
-      const payload = await response.json()
-      if (!registering && payload.error?.code === 'PASSWORD_CHANGE_REQUIRED') {
-        changing.value = true
-        document.title = '首次登录 · Rock'
-        notify('首次登录需要修改密码，请再次输入初始密码并设置新密码。')
-        nextTick(() => password.value?.focus())
-        return
-      }
-      return notify(errors[payload.error?.code] || `${action}失败，请稍后重试。`, true)
+    const code = payload.error?.code
+    if (!registering && payload.data?.change_token && payload.data.captcha_png) {
+      changeToken = payload.data.change_token
+      captchaImage.value = `data:image/png;base64,${payload.data.captcha_png}`
+      changing.value = true
+      document.title = '首次登录 · Rock'
+      if (captcha.value) captcha.value.value = ''
+      if (code === 'INVALID_NEW_PASSWORD') clearPasswords()
+      if (errors[code]) notify(errors[code], true)
+      nextTick(() => (code === 'PASSWORD_CHANGE_REQUIRED' || code === 'INVALID_NEW_PASSWORD' ? newPassword : captcha).value?.focus())
+      return
     }
+    if (!response.ok) {
+      if (changing.value) resetLogin()
+      return notify(errors[code] || `${action}失败，请稍后重试。`, true)
+    }
+    clearPasswords()
     if (registering) {
       try { sessionStorage.setItem('rock.login.notice', 'registered') } catch { /* optional */ }
     }
     location.replace(registering ? '/login' : '/workbench')
   } catch {
+    if (serial !== generation) return
+    if (changing.value) resetLogin()
     notify('暂时无法连接账号服务，请稍后重试。', true)
   } finally {
     busy.value = false
@@ -125,12 +156,12 @@ async function submit(event: Event) {
         <label for="register-name">显示名称</label>
         <input id="register-name" name="display_name" required maxlength="200" autocomplete="nickname">
       </div>
-      <div class="field">
+      <div v-if="!changing" class="field">
         <label :for="`${mode}-email`">{{ registering ? '邮箱' : '账号或邮箱' }}</label>
-        <input :id="`${mode}-email`" :type="registering ? 'email' : 'text'" name="email" :readonly="changing" required maxlength="320" autocomplete="username" autocapitalize="none" spellcheck="false">
+        <input :id="`${mode}-email`" :type="registering ? 'email' : 'text'" name="email" required maxlength="320" autocomplete="username" autocapitalize="none" spellcheck="false">
       </div>
-      <div class="field">
-        <label :for="`${mode}-password`">{{ changing ? '初始密码' : '密码' }}</label>
+      <div v-if="!changing" class="field">
+        <label :for="`${mode}-password`">密码</label>
         <input :id="`${mode}-password`" ref="password" type="password" name="password" required maxlength="72"
           :autocomplete="registering ? 'new-password' : 'current-password'" :aria-describedby="registering ? 'register-password-help' : undefined">
         <span v-if="registering" id="register-password-help" class="field-help">6 至 72 字节</span>
@@ -144,6 +175,16 @@ async function submit(event: Event) {
         <div class="field">
           <label for="login-confirm">确认新密码</label>
           <input id="login-confirm" ref="confirmation" type="password" required maxlength="72" autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="login-captcha">图形验证码</label>
+          <div class="login-captcha-row">
+            <input id="login-captcha" ref="captcha" name="captcha" required autocomplete="off" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="5 位数字">
+            <button type="button" title="刷新验证码" aria-label="刷新验证码" :disabled="busy" @click="send({refresh:true})">
+              <img :src="captchaImage" width="150" height="48" alt="五位数字验证码">
+              <RefreshCw :size="16" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </template>
       <div v-if="registering" class="field">

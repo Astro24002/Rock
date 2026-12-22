@@ -112,6 +112,8 @@ ROCK_DRILL_MARIADB_DIGEST=$(.local/k3s/tools/crane digest --insecure "$mirror") 
 
 The bundled drill overrides the image location only for the local mirror. For fresh installs starting with rc.3 enter the initial administrator password at the hidden prompt. The drill changes it to a random password, checks the absence of a bootstrap Secret and the projected server token, then verifies Pod replacement, upgrade, rollback and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC. Older charts still use the legacy fixture Secret.
 
+For development builds after rc.4, the first-login drill also requires a terminal and an operator to open the printed temporary PNG and enter the five digits within five minutes. The file is removed after input. Released rc.3 and rc.4 images still use the previous password confirmation flow.
+
 For the migration drill, obtain the original v0.3.1 release chart as `charts/rock-0.3.1.tgz` and verify its checksum. The drill starts the old database in an isolated namespace, stops the writer, verifies downgrade refusal, imports into a separate 12.3.2 volume, compares data and checks login and operation replay. It also tests a reinstall against the retained old volume. Do not use this test script for real data; see the [operator guide](../../charts/rock/README.md).
 
 ```bash

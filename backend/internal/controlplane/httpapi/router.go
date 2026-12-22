@@ -182,7 +182,9 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 		formSource = dependencies.WorkspaceAccess.Config.FormSource()
 	}
 	controlweb.Register(router, formSource)
-	router.POST("/v1/auth/login", loginRateLimit(), h.login)
+	login := &loginHandlers{handlers: h, pending: make(map[[32]byte]initialChange)}
+	router.POST("/v1/auth/login", loginRateLimit(), login.login)
+	router.POST("/v1/auth/initial-password", loginRateLimit(), login.initialPassword)
 	router.GET("/v1/auth/registration", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		writeSuccess(c, 200, gin.H{"enabled": !h.headlampEnabled})

@@ -129,11 +129,17 @@ func (s *Service) Register(ctx context.Context, email, displayName, password str
 	return user, nil
 }
 
-func (s *Service) Login(ctx context.Context, email, password string) (Session, string, error) {
-	return s.LoginWithInitialChange(ctx, email, password, nil)
+// InitialLogin is proof of the password check, not an authenticated session.
+type InitialLogin struct {
+	id      uuid.UUID
+	email   string
+	version int
 }
 
-func (s *Service) LoginWithInitialChange(ctx context.Context, email, password string, next *string) (Session, string, error) {
+func (*InitialLogin) Error() string { return ErrPasswordChangeRequired.Error() }
+func (*InitialLogin) Unwrap() error { return ErrPasswordChangeRequired }
+
+func (s *Service) Login(ctx context.Context, email, password string) (Session, string, error) {
 	alias := strings.EqualFold(strings.TrimSpace(email), "admin")
 	if alias {
 		email = DefaultAdminEmail
@@ -156,24 +162,39 @@ func (s *Service) LoginWithInitialChange(ctx context.Context, email, password st
 		return Session{}, "", ErrInvalidCredentials
 	}
 	if initial {
-		if next == nil {
-			return Session{}, "", ErrPasswordChangeRequired
-		}
-		if *next == password {
-			return Session{}, "", ErrInvalidInput
-		}
-		replacement, err := HashPassword(*next)
-		if err != nil {
-			return Session{}, "", err
-		}
-		// Only the first concurrent replacement can advance this credential version.
-		if err := s.Store.ChangeLoginPassword(ctx, credential.User.ID, credential.Version, replacement, s.Clock.Now().UTC()); err != nil {
-			return Session{}, "", err
-		}
-		credential.Version++
-	} else if next != nil {
+		return Session{}, "", &InitialLogin{credential.User.ID, normalized, credential.Version}
+	}
+	return s.startSession(ctx, credential)
+}
+
+func (s *Service) CompleteInitialLogin(ctx context.Context, proof *InitialLogin, next string) (Session, string, error) {
+	if proof == nil || proof.id == uuid.Nil {
+		return Session{}, "", ErrInvalidCredentials
+	}
+	credential, err := s.Store.FindLoginCredential(ctx, proof.email)
+	if err != nil {
+		return Session{}, "", err
+	}
+	hash, initial := strings.CutPrefix(credential.PasswordHash, initialPrefix)
+	if !initial || !credential.User.IsActive() || credential.User.ID != proof.id || credential.Version != proof.version {
+		return Session{}, "", ErrInvalidCredentials
+	}
+	if !errors.Is(bcrypt.CompareHashAndPassword([]byte(hash), []byte(next)), bcrypt.ErrMismatchedHashAndPassword) {
 		return Session{}, "", ErrInvalidInput
 	}
+	replacement, err := HashPassword(next)
+	if err != nil {
+		return Session{}, "", err
+	}
+	// Competing first logins may verify the password, but only one can advance its version.
+	if err := s.Store.ChangeLoginPassword(ctx, proof.id, proof.version, replacement, s.Clock.Now().UTC()); err != nil {
+		return Session{}, "", err
+	}
+	credential.Version++
+	return s.startSession(ctx, credential)
+}
+
+func (s *Service) startSession(ctx context.Context, credential Credential) (Session, string, error) {
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return Session{}, "", err

@@ -50,37 +50,43 @@ func (h handlers) browserCookie(c *gin.Context, raw string, clear bool) {
 	}
 	http.SetCookie(c.Writer, cookie)
 }
-func (h handlers) login(c *gin.Context) {
+func (h *loginHandlers) loginInput(c *gin.Context, input any) bool {
 	c.Header("Cache-Control", "no-store")
 	if h.accounts == nil {
 		writeError(c, 503, "LOGIN_UNAVAILABLE", "login is unavailable")
-		return
+		return false
 	}
 	if !sameOriginMutation(c, h.publicOrigin) {
 		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
-		return
-	}
-	var input struct {
-		Email       string  `json:"email"`
-		Password    string  `json:"password"`
-		NewPassword *string `json:"new_password"`
+		return false
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-	if decodeCommand(c, &input) != nil {
+	if decodeCommand(c, input) != nil {
 		writeError(c, 400, "INVALID_COMMAND", "invalid login input")
+		return false
+	}
+	return true
+}
+
+func (h *loginHandlers) login(c *gin.Context) {
+	var input struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if !h.loginInput(c, &input) {
 		return
 	}
-	value, raw, err := h.accounts.LoginWithInitialChange(c.Request.Context(), input.Email, input.Password, input.NewPassword)
+	value, raw, err := h.accounts.Login(c.Request.Context(), input.Email, input.Password)
 	input.Password = ""
-	input.NewPassword = nil
-	if errors.Is(err, account.ErrPasswordChangeRequired) {
-		writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "change the initial password before signing in")
+	var proof *account.InitialLogin
+	if errors.As(err, &proof) {
+		h.challenge(c, initialChange{proof: proof, expires: h.accounts.Clock.Now().Add(5 * time.Minute), attempts: 5}, "PASSWORD_CHANGE_REQUIRED")
 		return
 	}
-	if errors.Is(err, account.ErrInvalidInput) {
-		writeError(c, 400, "INVALID_COMMAND", "invalid password change")
-		return
-	}
+	h.finishLogin(c, value, raw, err)
+}
+
+func (h handlers) finishLogin(c *gin.Context, value account.Session, raw string, err error) {
 	if errors.Is(err, account.ErrInvalidCredentials) {
 		writeError(c, 401, "INVALID_CREDENTIALS", "email or password is incorrect")
 		return

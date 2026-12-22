@@ -1,19 +1,40 @@
 // Only used by drill-helm.sh in a disposable namespace. No passwords in argv.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+function readCaptcha(png) {
+  const tty = openSync('/dev/tty', 'r')
+  const dir = mkdtempSync(join(tmpdir(), 'rock-drill-'))
+  try {
+    const file = join(dir, 'captcha.png')
+    writeFileSync(file, Buffer.from(png, 'base64'), {mode:0o600})
+    process.stderr.write(`Open ${file} and enter the five digits: `)
+    const input = Buffer.alloc(32)
+    const answer = input.toString('utf8', 0, readSync(tty, input)).trim()
+    assert.match(answer, /^\d{5}$/)
+    return answer
+  } finally {
+    closeSync(tty)
+    rmSync(dir, {recursive:true,force:true})
+  }
+}
 
 const [password, next] = readFileSync(0, 'utf8').split('\n')
 const base = process.argv[2]
 const origin = process.env.ROCK_DRILL_ORIGIN
-const login = data => fetch(`${base}/v1/auth/login`, {
+const post = (path, data) => fetch(`${base}/v1/auth/${path}`, {
   method:'POST', redirect:'error', signal:AbortSignal.timeout(10000),
   headers:{origin, 'Content-Type':'application/json', 'X-Rock-CSRF':'1'},
-  body: JSON.stringify({email:'admin',password,...data}),
+  body: JSON.stringify(data),
 })
+const login = data => post('login', {email:'admin',password,...data})
 const challenge = await login()
 assert.equal(challenge.status, 403)
-assert.equal((await challenge.json()).error.code, 'PASSWORD_CHANGE_REQUIRED')
+const {error, data} = await challenge.json()
+assert.equal(error.code, 'PASSWORD_CHANGE_REQUIRED')
 assert.equal(challenge.headers.get('set-cookie'), null)
 assert.equal((await login({new_password:password})).status, 400)
 if (process.env.ROCK_PLAYWRIGHT_MODULE && origin.startsWith('http://')) {
@@ -31,13 +52,27 @@ if (process.env.ROCK_PLAYWRIGHT_MODULE && origin.startsWith('http://')) {
     await page.click('#login-submit')
     await page.locator('#login-new-password').waitFor()
     assert.equal((await page.context().cookies()).length, 0)
-    await page.fill('#login-password',password)
+    if (data?.change_token) {
+      assert.equal(await page.locator('#login-password').count(), 0)
+      const image = page.locator('.login-captcha-row img')
+      await image.waitFor()
+      const src = await image.getAttribute('src')
+      assert.match(src, /^data:image\/png;base64,/)
+      await page.fill('#login-captcha', readCaptcha(src.split(',')[1]))
+    } else {
+      await page.fill('#login-password',password)
+    }
     await page.fill('#login-new-password',next)
     await page.fill('#login-confirm',next)
     await page.click('#login-submit')
     await page.waitForURL(`${origin}/workbench`)
     await page.locator('#account-display-name').waitFor()
   } finally { await browser.close() }
+} else if (data?.change_token) {
+  const response = await post('initial-password', {
+    change_token:data.change_token, new_password:next, captcha:readCaptcha(data.captcha_png),
+  })
+  assert.equal(response.status, 200)
 } else {
   assert.equal((await login({new_password:next})).status, 200)
 }

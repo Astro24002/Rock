@@ -26,7 +26,11 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 			}
 			c.Header("X-Content-Type-Options", "nosniff")
 			c.Header("Cache-Control", cache)
-			c.Header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
+			policy := "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'"
+			if name == "dist/index.html" {
+				policy += "; img-src 'self' data:"
+			}
+			c.Header("Content-Security-Policy", policy)
 			c.Header("Referrer-Policy", "no-referrer")
 			c.Data(http.StatusOK, contentType, content)
 		}

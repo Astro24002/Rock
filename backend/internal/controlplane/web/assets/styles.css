@@ -217,6 +217,9 @@ body.in-admin #admin-top:not([hidden]){display:block}
 .login-form input{min-height:44px;font-size:16px}
 .login-form .inline-feedback{margin:0;font-size:13px}
 .login-form>.button{width:100%;min-height:44px;font-size:14px}
+.login-captcha-row{display:grid;grid-template-columns:minmax(0,1fr) 188px;gap:12px}
+.login-captcha-row button{display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 0;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);color:var(--muted)}
+.login-captcha-row button:hover{border-color:var(--blue);color:var(--blue)}
 .auth-switch-link{display:inline-flex;align-items:center;min-height:44px;margin-top:12px;color:var(--blue);font-size:13px}
 .admin-actions,.dialog-actions{display:flex;align-items:center;gap:8px}
 .dialog-actions{justify-content:flex-end;margin-top:8px}

@@ -3,6 +3,7 @@ module rock
 go 1.25.0
 
 require (
+	github.com/dchest/captcha v1.1.0
 	github.com/distribution/reference v0.6.0
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/gin-gonic/gin v1.9.1
