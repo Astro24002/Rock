@@ -1,4 +1,4 @@
-{{- if .Values.headlamp.enabled }}
+{{- if and .Values.headlamp.enabled .Values.headlamp.existingSecret }}
 {{- if ne .Values.headlamp.trustedUsersOnly true }}
   {{- fail "Headlamp shares administrator access; confirm headlamp.trustedUsersOnly=true" }}
 {{- end }}

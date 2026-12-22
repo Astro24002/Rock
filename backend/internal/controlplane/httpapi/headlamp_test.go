@@ -82,12 +82,21 @@ func TestHeadlampProxy(t *testing.T) {
 		return w
 	}
 	require.Equal(t, 404, request("GET", "/headlamp/", nil).Code)
+	requireJSONData(t, request("GET", "/v1/me", nil), "headlamp", true)
+	requireJSONData(t, request("GET", "/v1/me", nil), "headlamp_unconfigured", true)
 	requireJSONData(t, request("GET", "/v1/auth/registration", nil), "enabled", true)
 	d.HeadlampURL = upstream.URL
+	d.HeadlampDisabled = true
+	router = httpapi.NewRouter(d)
+	require.NotContains(t, request("GET", "/v1/me", nil).Body.String(), `"headlamp"`)
+	require.Equal(t, 404, request("GET", "/headlamp/", nil).Code)
+	d.HeadlampDisabled = false
 	router = httpapi.NewRouter(d)
 	requireJSONData(t, request("GET", "/v1/auth/registration", nil), "enabled", false)
 	require.Equal(t, 403, request("POST", "/v1/auth/register", nil).Code)
-	require.Equal(t, 503, request("GET", "/headlamp/", nil).Code)
+	missing := request("GET", "/headlamp/", nil)
+	require.Equal(t, 503, missing.Code)
+	require.Equal(t, "missing-token", missing.Header().Get("X-Rock-Headlamp"))
 	require.NoError(t, os.WriteFile(file, []byte("fixture-key\n"), 0600))
 	require.Equal(t, 401, request("GET", "/headlamp/", map[string]string{"Cookie": ""}).Code)
 	require.Equal(t, 401, request("GET", "/headlamp/", map[string]string{"Authorization": "Bearer bad"}).Code)

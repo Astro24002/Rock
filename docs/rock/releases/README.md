@@ -82,3 +82,9 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 隔离新装：32 个页面和 34 个静态资源、注册登录、重建数据库与服务 Pod、升级、回滚、操作幂等、卸载保留 PVC 通过。
 - 隔离迁移：以已发布 v0.3.1 服务及 13.1.2 数据库生成测试数据。原地降级和卸载后重挂旧卷均被拒绝。恢复到独立的 12.3.2 卷后，57 张表的表名和行数据核对一致；同一账号登录、同一操作重放通过。两版导出工具生成的 SQL 文本不同，验收比较数据库查询结果，不比较导出语句文本。回退策略见[迁移手册](../../../charts/rock/README.md#从-v031-内置库迁移)。
 - 隔离外部库与 Headlamp：使用临时命名空间只读身份，验证故障和恢复日志、退出关闭 WebSocket、拒绝直连、离线重试、移除及项目与应用记录保持。首次导航检查在团队列表异步加载时提前断言，改为等待列表可见后，以相同 RC 制品重跑完整演练，22 个桌面路由通过。常驻 RC 未启用 Headlamp。
+
+### v0.3.2-rc.2
+
+2026-12-22 UTC，提交 `09a57d7`：[只读检查](https://github.com/Astro24002/Rock/actions/runs/51031824670)和[预发布](https://github.com/Astro24002/Rock/actions/runs/51033494589)通过。首次发布运行的 `TestDiscoveryConcurrentImport` 报 `binding conflict`，相同提交重跑通过；本机该测试连续 30 次及持久层全套 race 通过，偶发失败原因仍需排查。
+
+两次构建各自校验附件通过。GHCR Chart 与发布附件一致，OCI 清单 `sha256:bcb01d56eccba968deebffe3b61712ee3534dbdc063ad4279dd009fd4112e89c`，服务镜像清单 `sha256:8bb15f856d3371914a0b2189b5e0f8e354393f111d63c6b6817ecdfc630b98ce`。本机 K3s 使用只读检查构建验证 rc.1 → rc.2 → rc.1、内网 HTTP 浏览器注册与登录、错误地址及缺少 CSRF 头的拒绝、操作重放、PVC 和 schema 52 保持。临时命名空间已清理。

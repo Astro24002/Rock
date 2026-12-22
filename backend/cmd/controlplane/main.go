@@ -186,6 +186,7 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	projectStore := persistence.NewProjectCIStore(repository, vault)
 	argo := projectci.NewArgoClient(nil)
 	return httpapi.NewRouter(httpapi.Dependencies{
+		HeadlampDisabled:    os.Getenv("ROCK_HEADLAMP_ENABLED") == "false",
 		HeadlampURL:         os.Getenv("ROCK_HEADLAMP_URL"),
 		HeadlampTokenFile:   os.Getenv("ROCK_HEADLAMP_TOKEN_FILE"),
 		DiscoveryStore:      projectStore,

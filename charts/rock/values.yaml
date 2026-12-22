@@ -58,9 +58,9 @@ verificationPolicyConfigMap: ""
 directDeployments: false
 runtimeObserver: false
 runtimeLogs: false
-# Isolated trials only: every signed-in user shares cluster administrator access.
+# The entry is visible by default. Shared access requires both trust and a token Secret.
 headlamp:
-  enabled: false
+  enabled: true
   trustedUsersOnly: false
   existingSecret: "" # Name only. The token key is mounted in rock-server.
   image:
@@ -74,11 +74,10 @@ telemetry:
 migrations:
   enabled: true
 bootstrap:
-  # Enable only for the first installation against a new database.
-  enabled: false
-  existingSecret: rock-bootstrap
+  # Install only. The initial administrator must change the password before access.
+  enabled: true
 
-# Optional pre-provisioned account for the platform's Kubernetes Secret mapping feature.
+# Empty creates a dedicated account without RBAC grants. Set to reuse an existing SA.
 serviceAccountName: ""
 resources:
   requests:

@@ -39,7 +39,7 @@ func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input
 	input.Email, err = account.NormalizeEmail(input.Email)
 	input.DisplayName = strings.TrimSpace(input.DisplayName)
 	input.ResourceUsername = strings.TrimSpace(input.ResourceUsername)
-	if err != nil || input.DisplayName == "" || len(input.DisplayName) > 200 || (input.ResourceUsername != "" && !resourceUsernamePattern.MatchString(input.ResourceUsername)) || len(input.Password) < account.MinPasswordBytes || len(input.Password) > account.MaxPasswordBytes {
+	if err != nil || input.Email == account.DefaultAdminEmail || input.DisplayName == "" || len(input.DisplayName) > 200 || (input.ResourceUsername != "" && !resourceUsernamePattern.MatchString(input.ResourceUsername)) || len(input.Password) < account.MinPasswordBytes || len(input.Password) > account.MaxPasswordBytes {
 		return operation.Operation{}, ErrInvalidCommand
 	}
 	if err := s.authorizer.RequirePlatformAdmin(ctx, actor); err != nil {

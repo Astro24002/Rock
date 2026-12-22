@@ -61,16 +61,26 @@ func (h handlers) login(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email       string  `json:"email"`
+		Password    string  `json:"password"`
+		NewPassword *string `json:"new_password"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if decodeCommand(c, &input) != nil {
 		writeError(c, 400, "INVALID_COMMAND", "invalid login input")
 		return
 	}
-	value, raw, err := h.accounts.Login(c.Request.Context(), input.Email, input.Password)
+	value, raw, err := h.accounts.LoginWithInitialChange(c.Request.Context(), input.Email, input.Password, input.NewPassword)
 	input.Password = ""
+	input.NewPassword = nil
+	if errors.Is(err, account.ErrPasswordChangeRequired) {
+		writeError(c, 403, "PASSWORD_CHANGE_REQUIRED", "change the initial password before signing in")
+		return
+	}
+	if errors.Is(err, account.ErrInvalidInput) {
+		writeError(c, 400, "INVALID_COMMAND", "invalid password change")
+		return
+	}
 	if errors.Is(err, account.ErrInvalidCredentials) {
 		writeError(c, 401, "INVALID_CREDENTIALS", "email or password is incorrect")
 		return

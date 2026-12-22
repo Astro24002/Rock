@@ -91,6 +91,7 @@ type DevelopmentEnvironmentCommands interface {
 }
 
 type Dependencies struct {
+	HeadlampDisabled               bool
 	HeadlampURL                    string
 	HeadlampTokenFile              string
 	RuntimeLogs                    bool
@@ -148,7 +149,8 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	router.HandleMethodNotAllowed = true
 	router.Use(requestIDMiddleware(), recoveryMiddleware(), limitRequestBody)
 	h := handlers{
-		headlampEnabled:    dependencies.HeadlampURL != "",
+		headlampVisible:    !dependencies.HeadlampDisabled,
+		headlampEnabled:    !dependencies.HeadlampDisabled && dependencies.HeadlampURL != "",
 		runtimeLogsEnabled: dependencies.RuntimeLogs,
 		telemetry:          dependencies.Telemetry,
 		discoveryStore:     dependencies.DiscoveryStore,

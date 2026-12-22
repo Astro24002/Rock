@@ -44,13 +44,13 @@ replay() {
 k create -f dev/k3s/headlamp-fixture.yaml
 if [[ -n $upgrade ]]; then
   h install rock "$chart" "${values[@]}" --set-string "image.repository=$registry/rock-server,image.digest=$ROCK_R2_DIGEST" --set bootstrap.enabled=true
-  k delete secret rock-bootstrap
+  first_login
   replay
   k create token drill-reader --duration=15m | tr -d '\n' | k create secret generic reader-token --from-file=token=/dev/stdin
   h upgrade rock "$upgrade" --reset-values "${values[@]}" "${candidate[@]}" "${trial[@]}"
 else
   h install rock "$chart" "${values[@]}" "${candidate[@]}" "${trial[@]}" --set bootstrap.enabled=true
-  k delete secret rock-bootstrap
+  first_login
   start_forward
   browser offline
   stop_forward
@@ -79,7 +79,7 @@ if [[ ${ROCK_DRILL_NAV:-0} == 1 ]]; then
     export ROCK_NAV_FIXTURE
     trap 'rm -f "$ROCK_NAV_FIXTURE"/{login-password.txt,bootstrap.json,*.png}; rmdir "$ROCK_NAV_FIXTURE"' EXIT
     printf '%s' "$password" > "$ROCK_NAV_FIXTURE/login-password.txt"
-    jq -n '{user:{email:"admin@example.com",display_name:"Admin"},team:{id:"22222222-2222-4222-8222-222222222222"}}' > "$ROCK_NAV_FIXTURE/bootstrap.json"
+    jq -n '{user:(if env.ROCK_DRILL_LOGIN=="admin" then {email:"admin@rock.invalid",display_name:"admin"} else {email:"admin@example.com",display_name:"Admin"} end),team:{id:env.ROCK_DRILL_TEAM}}' > "$ROCK_NAV_FIXTURE/bootstrap.json"
     ROCK_CONSOLE_URL="$ROCK_DRILL_ORIGIN" node dev/controlplane/check-navigation.cjs
   )
 fi
@@ -88,7 +88,7 @@ k scale deployment/rock-headlamp --replicas=0
 k wait --for=delete pod -l app.kubernetes.io/component=headlamp --timeout=60s
 browser offline
 stop_forward
-h upgrade rock "${upgrade:-$chart}" --reset-values "${values[@]}" "${candidate[@]}"
+h upgrade rock "${upgrade:-$chart}" --reset-values "${values[@]}" "${candidate[@]}" --set headlamp.enabled=false
 [[ -z $(k get deployment,service,networkpolicy rock-headlamp --ignore-not-found -o name) ]]
 k get secret reader-token -o name
 k delete sa drill-reader

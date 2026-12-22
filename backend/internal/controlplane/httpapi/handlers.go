@@ -24,6 +24,7 @@ import (
 )
 
 type handlers struct {
+	headlampVisible                bool
 	headlampEnabled                bool
 	discoveryStore                 DiscoveryStore
 	telemetry                      TelemetryQueries
@@ -73,13 +74,14 @@ type handlers struct {
 }
 
 type userDTO struct {
-	Headlamp         bool   `json:"headlamp,omitempty"`
-	PlatformAdmin    bool   `json:"platform_admin"`
-	ID               string `json:"id"`
-	Email            string `json:"email"`
-	DisplayName      string `json:"display_name"`
-	ResourceUsername string `json:"resource_username"`
-	Status           string `json:"status"`
+	Headlamp             bool   `json:"headlamp,omitempty"`
+	HeadlampUnconfigured bool   `json:"headlamp_unconfigured,omitempty"`
+	PlatformAdmin        bool   `json:"platform_admin"`
+	ID                   string `json:"id"`
+	Email                string `json:"email"`
+	DisplayName          string `json:"display_name"`
+	ResourceUsername     string `json:"resource_username"`
+	Status               string `json:"status"`
 }
 
 type teamMembershipDTO struct {
@@ -121,9 +123,10 @@ func (h handlers) me(c *gin.Context) {
 		return
 	}
 	writeSuccess(c, http.StatusOK, userDTO{
-		Headlamp:      h.headlampEnabled,
-		PlatformAdmin: admin,
-		ID:            user.ID.String(), Email: user.Email, DisplayName: user.DisplayName, ResourceUsername: user.ResourceUsername, Status: string(user.Status),
+		Headlamp:             h.headlampVisible,
+		HeadlampUnconfigured: h.headlampVisible && !h.headlampEnabled,
+		PlatformAdmin:        admin,
+		ID:                   user.ID.String(), Email: user.Email, DisplayName: user.DisplayName, ResourceUsername: user.ResourceUsername, Status: string(user.Status),
 	})
 }
 

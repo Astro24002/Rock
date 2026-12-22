@@ -21,15 +21,22 @@ import (
 )
 
 var (
-	ErrInvalidCredentials = errors.New("invalid email or password")
-	ErrInvalidSession     = errors.New("invalid browser session")
-	ErrEmailExists        = errors.New("email already exists")
-	ErrInvalidInput       = errors.New("invalid account input")
+	ErrInvalidCredentials     = errors.New("invalid email or password")
+	ErrInvalidSession         = errors.New("invalid browser session")
+	ErrEmailExists            = errors.New("email already exists")
+	ErrInvalidInput           = errors.New("invalid account input")
+	ErrPasswordChangeRequired = errors.New("initial password must be changed")
 )
 
 const SessionLifetime = 8 * time.Hour
 const MinPasswordBytes = 6
 const MaxPasswordBytes = 72
+
+const DefaultAdminEmail = "admin@rock.invalid"
+
+// The initial credential is not a usable bcrypt hash on older servers either.
+const initialPrefix = "initial:"
+const DefaultAdminHash = initialPrefix + "$2y$10$PpS6GWhZGEQZ9ZvpdGALPuGJzZ5XI1fLfSKQi8Rl34xPoYLBz63V."
 
 func ValidateOrigin(origin string) error {
 	if origin == "" {
@@ -107,7 +114,7 @@ func HashSession(raw string) [32]byte { return sha256.Sum256([]byte(raw)) }
 func (s *Service) Register(ctx context.Context, email, displayName, password string) (identity.User, error) {
 	email, err := NormalizeEmail(email)
 	displayName = strings.TrimSpace(displayName)
-	if err != nil || displayName == "" || len(displayName) > 200 || !utf8.ValidString(displayName) {
+	if err != nil || email == DefaultAdminEmail || displayName == "" || len(displayName) > 200 || !utf8.ValidString(displayName) {
 		return identity.User{}, ErrInvalidInput
 	}
 	hash, err := HashPassword(password)
@@ -123,8 +130,16 @@ func (s *Service) Register(ctx context.Context, email, displayName, password str
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Session, string, error) {
+	return s.LoginWithInitialChange(ctx, email, password, nil)
+}
+
+func (s *Service) LoginWithInitialChange(ctx context.Context, email, password string, next *string) (Session, string, error) {
+	alias := strings.EqualFold(strings.TrimSpace(email), "admin")
+	if alias {
+		email = DefaultAdminEmail
+	}
 	normalized, err := NormalizeEmail(email)
-	if err != nil || len(password) > 72 {
+	if err != nil || len(password) > MaxPasswordBytes {
 		return Session{}, "", ErrInvalidCredentials
 	}
 	credential, err := s.Store.FindLoginCredential(ctx, normalized)
@@ -132,13 +147,32 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, s
 		return Session{}, "", err
 	}
 	// Unknown accounts still pay the password verification cost.
-	hash := credential.PasswordHash
+	hash, initial := strings.CutPrefix(credential.PasswordHash, initialPrefix)
 	if hash == "" {
 		hash = "$2a$10$7EqJtq98hPqEX7fNZaFWoO5NYe8qoL3HnJvWM7uMFpM.KpJm/3c1y"
 	}
 	valid := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-	if err != nil || !valid || !credential.User.IsActive() {
+	if err != nil || !valid || !credential.User.IsActive() || (alias && (credential.User.Email != DefaultAdminEmail || credential.User.ResourceUsername != "admin")) {
 		return Session{}, "", ErrInvalidCredentials
+	}
+	if initial {
+		if next == nil {
+			return Session{}, "", ErrPasswordChangeRequired
+		}
+		if *next == password {
+			return Session{}, "", ErrInvalidInput
+		}
+		replacement, err := HashPassword(*next)
+		if err != nil {
+			return Session{}, "", err
+		}
+		// Only the first concurrent replacement can advance this credential version.
+		if err := s.Store.ChangeLoginPassword(ctx, credential.User.ID, credential.Version, replacement, s.Clock.Now().UTC()); err != nil {
+			return Session{}, "", err
+		}
+		credential.Version++
+	} else if next != nil {
+		return Session{}, "", ErrInvalidInput
 	}
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {

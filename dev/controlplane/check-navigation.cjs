@@ -65,7 +65,7 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     const chooser=page.locator('.wb-chooser');
     await chooser.waitFor();
     assert.equal((await chooser.boundingBox()).width,(await page.locator('#wb-body').boundingBox()).width);
-    const labels = ['工作台','工程项目','开发空间','开发镜像','制品仓库','应用管理','发布管理','环境总览',...(headlamp ? ['资源管理'] : []),'应用观测','服务状态'];
+    const labels = ['工作台','工程项目','开发空间','开发镜像','制品仓库','应用管理','发布管理','环境总览',...(headlamp ? ['Headlamp'] : []),'应用观测','服务状态'];
     assert.deepEqual(await page.locator('.side-nav > .side-link, .side-nav > .nav-group:not(#team-admin-navigation) .side-link').allTextContents(), labels);
     await page.click('.side-link[href="/projects"]');
     await assertPage('/projects');

@@ -105,8 +105,14 @@ YAML
 
 # Pass all secrets via stdin, never as Helm values or command arguments.
 password=$(openssl rand -hex 20)
+export ROCK_DRILL_LOGIN=admin@example.com ROCK_DRILL_TEAM=22222222-2222-4222-8222-222222222222
+if "$helm" show values "$chart" | grep -A3 '^bootstrap:' | grep -q 'enabled: true'; then
+  export ROCK_DRILL_LOGIN=admin
+  read -rs -p 'Initial Rock password for the disposable installation: ' initial
+  [[ -n $initial ]]
+fi
 printf '%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" "$password" |
-  jq -Rn --arg config "$secret" --arg bundled "$bundled" 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
+  jq -Rn --arg config "$secret" --arg bundled "$bundled" --arg login "$ROCK_DRILL_LOGIN" 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
     def secret($name;$fields): {apiVersion:"v1",kind:"Secret",metadata:{name:$name},stringData:$fields};
     {apiVersion:"v1",kind:"List",items:[
       (if $bundled!="" then secret("rock-mariadb-auth";{"mariadb-password":$db,"mariadb-root-password":$root})
@@ -114,10 +120,10 @@ printf '%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(openssl ran
       secret($config;{"credential-keyring.json":({active_key_id:"v1",keys:{v1:$key},idempotency_key:$idem}|tojson)} +
         (if $bundled!="" then {} else {"database-dsn":"rock:\($db)@tcp(db:3306)/rock?parseTime=true&loc=UTC",
         "migration-url":"mysql://rock:\($db)@tcp(db:3306)/rock?multiStatements=true"} end)),
-      secret("rock-bootstrap";{"admin-password.txt":$admin,"bootstrap.json":({
+      (if $login=="admin" then empty else secret("rock-bootstrap";{"admin-password.txt":$admin,"bootstrap.json":({
         user:{id:"11111111-1111-4111-8111-111111111111",email:"admin@example.com",display_name:"Admin"},
         team:{id:"22222222-2222-4222-8222-222222222222",slug:"platform-team",name:"Platform"},
-        platform_admin:true,grant_reference:"helm-drill"}|tojson)})]}' | k create -f -
+        platform_admin:true,grant_reference:"helm-drill"}|tojson)}) end)]}' | k create -f -
 if [[ -z $bundled ]]; then
   k create deployment db --image="$registry/helm-mariadb:11.4" --dry-run=client -o json |
     jq '.spec.template.spec.automountServiceAccountToken=false |
@@ -188,6 +194,27 @@ elif $legacy; then
 else
   install=("${candidate[@]}")
 fi
+first_login() {
+  if [[ $ROCK_DRILL_LOGIN != admin ]]; then k delete secret rock-bootstrap; return; fi
+  local ip
+  ip=$(k get svc rock-server -o jsonpath='{.spec.clusterIP}')
+  if [[ -n ${ROCK_PLAYWRIGHT_MODULE:-} && $tls == 0 ]]; then
+    kubectl --kubeconfig="$config" -n "$ns" port-forward --address 127.0.0.1 svc/rock-server "${ROCK_DRILL_PORT:-18097}:80" >/dev/null &
+    pf=$!
+    sleep 2
+    kill -0 "$pf"
+  fi
+  printf '%s\n%s' "$initial" "$password" | node dev/k3s/check-first-login.mjs "http://$ip:80"
+  unset initial
+  if [[ -n ${pf:-} ]]; then kill "$pf"; wait "$pf" || true; unset pf; fi
+  ROCK_DRILL_TEAM=$(sql "SELECT id FROM teams WHERE slug='default'")
+  [[ $ROCK_DRILL_TEAM =~ ^[0-9a-f-]{36}$ ]]
+  [[ -z $(k get secret rock-bootstrap --ignore-not-found -o name) ]]
+  k get pods -l app.kubernetes.io/component=server -o json | jq -e '
+    .items[0].spec | .serviceAccountName=="rock-server" and
+    any(.volumes[]; .name=="kubernetes-api" and .projected.sources[0].serviceAccountToken.path=="token") and
+    any(.containers[0].volumeMounts[]; .mountPath=="/var/run/secrets/kubernetes.io/serviceaccount" and .readOnly)' >/dev/null
+}
 check() {
   local service=$1 port=$2 mode=$3 expected=${4:-${ROCK_SERVER_DIGEST:-}}
   local release=${service%-*}
@@ -234,7 +261,7 @@ if [[ $headlamp == 1 ]]; then
   exit 0
 fi
 h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled=true
-k delete secret rock-bootstrap
+first_login
 if $legacy; then
   original=(rock-nginx 80 legacy-proxy)
   check rock-api 8090 legacy-direct

@@ -5,7 +5,7 @@ import { useSession } from '../app/session'
 
 const session = useSession()
 const frame = ref<HTMLIFrameElement>()
-const status = ref<'loading' | 'ready' | 'failed'>('loading')
+const status = ref<'loading' | 'ready' | 'failed' | 'missing-token'>('loading')
 const root = '/headlamp/'
 const scope = new AbortController()
 let timer: number
@@ -33,6 +33,10 @@ async function connect() {
     const signal = AbortSignal.any([scope.signal, session.signal, AbortSignal.timeout(10000)])
     const response = await fetch(root, {cache:'no-store', mode:'same-origin', redirect:'error', signal})
     if (response.status === 401) return session.login(true)
+    if (response.headers.get('X-Rock-Headlamp') === 'missing-token') {
+      status.value = 'missing-token'
+      return
+    }
     status.value = response.status === 200 ? 'ready' : 'failed'
   } catch { status.value = 'failed' }
 }
@@ -49,6 +53,7 @@ function loaded() {
 }
 
 onMounted(() => {
+  if (session.user?.headlamp_unconfigured) return
   connect()
   // SPA pushState doesn't fire load or popstate. Also capture immediate reloads.
   timer = window.setInterval(remember, 500)
@@ -64,12 +69,21 @@ onBeforeUnmount(() => {
 <template>
   <section data-page="/runtime/resources" class="resources">
     <header>
-      <h1>资源管理</h1><strong>集群：rock</strong>
-      <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="status === 'loading'" @click="connect"><RefreshCw :size="16" /></button>
+      <h1>Headlamp</h1>
+      <template v-if="!session.user?.headlamp_unconfigured">
+        <strong>集群：rock</strong>
+        <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="status === 'loading'" @click="connect"><RefreshCw :size="16" /></button>
+      </template>
     </header>
-    <p><ShieldAlert :size="18" aria-hidden="true" />共享管理员权限：所有登录用户均可读取 Secret 和修改整个集群的资源。切换团队不会改变 Kubernetes 身份。</p>
-    <iframe v-if="status === 'ready'" ref="frame" :src="source" title="Headlamp · rock 集群资源" referrerpolicy="no-referrer" @load="loaded"></iframe>
-    <div v-else-if="status === 'failed'" role="alert">资源管理暂不可用。<button class="button primary" @click="connect">重试</button></div>
-    <div v-else role="status">正在连接 Headlamp…</div>
+    <div v-if="session.user?.headlamp_unconfigured || status === 'missing-token'" role="status">
+      <ShieldAlert :size="20" aria-hidden="true" />未配置集群 Token，请联系平台管理员配置 Headlamp 凭证。
+      <button v-if="status === 'missing-token'" class="button primary" @click="connect">重试</button>
+    </div>
+    <template v-else>
+      <p><ShieldAlert :size="18" aria-hidden="true" />所有登录用户共享此 Token 的集群权限。若配置管理员 Token，所有用户均可读取 Secret 和修改集群资源。切换团队不会改变 Kubernetes 身份。</p>
+      <iframe v-if="status === 'ready'" ref="frame" :src="source" title="Headlamp · rock 集群资源" referrerpolicy="no-referrer" @load="loaded"></iframe>
+      <div v-else-if="status === 'failed'" role="alert">资源管理暂不可用。<button class="button primary" @click="connect">重试</button></div>
+      <div v-else role="status">正在连接 Headlamp…</div>
+    </template>
   </section>
 </template>

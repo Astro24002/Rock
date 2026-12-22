@@ -104,13 +104,13 @@ docker pull --platform linux/amd64 "$db"
 docker tag "$db" "$mirror"
 docker push "$mirror"
 helm package charts/rock --destination charts
-candidate=charts/rock-0.3.2-rc.2.tgz
+candidate=charts/rock-0.3.2-rc.3.tgz
 python3 dev/k3s/check-chart.py "$candidate" charts/rock-0.3.0.tgz
 ROCK_DRILL_MARIADB_DIGEST=$(.local/k3s/tools/crane digest --insecure "$mirror") \
   bash dev/k3s/drill-helm.sh "$candidate"
 ```
 
-The bundled drill overrides the image location only for the local mirror. It checks startup without an external DSN, deletion of the bootstrap Secret, replacement of both database and server Pods, upgrade, rollback, and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC.
+The bundled drill overrides the image location only for the local mirror. For rc.3 fresh installs enter the initial administrator password at the hidden prompt. The drill changes it to a random password, checks the absence of a bootstrap Secret and the projected server token, then verifies Pod replacement, upgrade, rollback and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC. Older charts still use the legacy fixture Secret.
 
 For the migration drill, obtain the original v0.3.1 release chart as `charts/rock-0.3.1.tgz` and verify its checksum. The drill starts the old database in an isolated namespace, stops the writer, verifies downgrade refusal, imports into a separate 12.3.2 volume, compares data and checks login and operation replay. It also tests a reinstall against the retained old volume. Do not use this test script for real data; see the [operator guide](../../charts/rock/README.md).
 
@@ -157,7 +157,7 @@ docker push "$repo/rock-server:r3"
 export ROCK_HEADLAMP_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/headlamp:r3-047")
 export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:r3")
 helm package charts/rock --destination charts
-candidate=charts/rock-0.3.2-rc.2.tgz
+candidate=charts/rock-0.3.2-rc.3.tgz
 python3 dev/k3s/check-chart.py "$candidate" charts/rock-0.2.0.tgz charts/rock-0.1.0.tgz
 ROCK_DRILL_HEADLAMP=1 ROCK_DRILL_NAV=1 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_HEADLAMP=1 bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz "$candidate"

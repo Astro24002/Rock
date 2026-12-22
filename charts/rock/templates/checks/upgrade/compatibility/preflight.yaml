@@ -1,5 +1,8 @@
 {{- /* Helm renders deeper paths first. Explain a mode mismatch before the
        MariaDB subchart looks up a password that external installs never needed. */ -}}
+{{- if and .Release.IsInstall .Values.bootstrap.enabled (hasKey .Values.bootstrap "existingSecret") }}
+  {{- fail "remove bootstrap.existingSecret: a fresh install uses the built-in admin and requires a password change" }}
+{{- end }}
 {{- if and .Values.databaseRestore (or (not .Values.mariadb.enabled) .Values.bootstrap.enabled) }}
   {{- fail "databaseRestore requires bundled MariaDB and bootstrap.enabled=false" }}
 {{- end }}
@@ -10,8 +13,8 @@
   {{- if not .Values.mariadb.primary.persistence.enabled }}
     {{- fail "bundled MariaDB requires persistent storage" }}
   {{- end }}
-  {{- if or (eq .Values.mariadb.auth.existingSecret .Values.existingSecret) (eq .Values.mariadb.auth.existingSecret .Values.bootstrap.existingSecret) }}
-    {{- fail "mariadb.auth.existingSecret must be separate from Rock and bootstrap Secrets" }}
+  {{- if eq .Values.mariadb.auth.existingSecret .Values.existingSecret }}
+    {{- fail "mariadb.auth.existingSecret must be separate from the Rock Secret" }}
   {{- end }}
   {{- /* A retained volume can also be reattached by a fresh install after uninstall.
          The 13.x release did not mark its volumes. Never infer compatibility from a name. */}}

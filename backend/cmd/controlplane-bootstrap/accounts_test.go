@@ -22,6 +22,50 @@ func TestWaitDatabaseDoesNotBootstrap(t *testing.T) {
 	cancel()
 	require.EqualError(t, run(ctx, []string{"-wait-database"}), "database not ready")
 	require.ErrorContains(t, run(ctx, []string{"-wait-database", "-skip-initialized"}), "cannot be combined")
+	require.ErrorContains(t, run(ctx, []string{"-default-admin", "-password-file", "/tmp/password"}), "cannot be combined")
+}
+
+func TestBuiltinAdministrator(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared&_foreign_keys=on"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { sqlDB.Close() })
+	require.NoError(t, persistence.AutoMigrateForTest(db))
+	ctx := context.Background()
+	require.NoError(t, initialize(ctx, db, "", "", true))
+	repo := persistence.NewRepository(db)
+	accounts := account.Service{Store: repo, Clock: testkit.FixedClock{Time: time.Now().UTC()}}
+	credential, err := repo.FindLoginCredential(ctx, account.DefaultAdminEmail)
+	require.NoError(t, err)
+	require.Equal(t, account.DefaultAdminHash, credential.PasswordHash)
+	require.Equal(t, "admin", credential.User.ResourceUsername)
+	// Use a test-only initial password to exercise login without copying the shipped credential.
+	initial, next := "first-test-password", "second-test-password"
+	hash, err := account.HashPassword(initial)
+	require.NoError(t, err)
+	require.NoError(t, db.Table("login_accounts").Where("user_id = ?", credential.User.ID.String()).Update("password_hash", "initial:"+hash).Error)
+	for _, name := range []string{"admin", account.DefaultAdminEmail} {
+		_, raw, err := accounts.Login(ctx, name, initial)
+		require.ErrorIs(t, err, account.ErrPasswordChangeRequired)
+		require.Empty(t, raw)
+	}
+	_, _, err = accounts.LoginWithInitialChange(ctx, "admin", initial, &initial)
+	require.ErrorIs(t, err, account.ErrInvalidInput)
+	_, _, err = accounts.LoginWithInitialChange(ctx, "admin", "wrong", &next)
+	require.ErrorIs(t, err, account.ErrInvalidCredentials)
+	var count int64
+	require.NoError(t, db.Table("browser_sessions").Count(&count).Error)
+	require.Zero(t, count)
+	_, raw, err := accounts.LoginWithInitialChange(ctx, "admin", initial, &next)
+	require.NoError(t, err)
+	_, err = accounts.Resolve(ctx, raw)
+	require.NoError(t, err)
+	require.NoError(t, initialize(ctx, db, "", "", true))
+	_, _, err = accounts.LoginWithInitialChange(ctx, "admin", initial, &next)
+	require.ErrorIs(t, err, account.ErrInvalidCredentials)
+	_, _, err = accounts.Login(ctx, "admin", next)
+	require.NoError(t, err)
 }
 
 func TestBootstrapCreatesLoginAtomically(t *testing.T) {

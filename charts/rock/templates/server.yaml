@@ -1,4 +1,5 @@
 {{- $origin := trimSuffix "/" .Values.publicOrigin }}
+{{- $headlamp := and .Values.headlamp.enabled .Values.headlamp.existingSecret }}
 {{- $octet := `(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])` }}
 {{- $private := printf `(10\.%s|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.%s\.%s` $octet $octet $octet }}
 {{- $http := printf `^http://(localhost|127\.0\.0\.1|%s)(:[1-9][0-9]{0,4})?$` $private }}
@@ -8,6 +9,16 @@
 {{- $port := trimPrefix ":" (regexFind `:[0-9]+$` $origin) }}
 {{- if and $port (or (hasPrefix "0" $port) (gt (len $port) 5) (gt (atoi $port) 65535)) }}
 {{- fail "publicOrigin port must be between 1 and 65535" }}
+{{- end }}
+{{- if not .Values.serviceAccountName }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "rock.serverName" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "rock.serverLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
 {{- end }}
 apiVersion: v1
 kind: Service
@@ -44,10 +55,8 @@ spec:
         {{- include "rock.versionLabels" . | nindent 8 }}
     spec:
       {{- include "rock.pod" . | nindent 6 }}
-      automountServiceAccountToken: {{ not (empty .Values.serviceAccountName) }}
-      {{- with .Values.serviceAccountName }}
-      serviceAccountName: {{ . | quote }}
-      {{- end }}
+      serviceAccountName: {{ default (include "rock.serverName" .) .Values.serviceAccountName | quote }}
+      automountServiceAccountToken: false
       {{- $bootstrap := and .Values.mariadb.enabled .Release.IsInstall .Values.bootstrap.enabled }}
       {{- if .Values.mariadb.enabled }}
       # Pre-install hooks cannot reach a database installed by the same release.
@@ -70,13 +79,9 @@ spec:
         - name: bootstrap
           {{- include "rock.container" . | nindent 10 }}
           command: ["/controlplane-bootstrap"]
-          args: ["-skip-initialized", "-manifest", "/bootstrap/bootstrap.json", "-password-file", "/bootstrap/admin-password.txt"]
+          args: ["-default-admin"]
           env:
             {{- include "rock.databaseEnv" (list . false) | nindent 12 }}
-          volumeMounts:
-            - name: bootstrap
-              mountPath: /bootstrap
-              readOnly: true
         {{- end }}
       {{- end }}
       containers:
@@ -97,7 +102,9 @@ spec:
               value: {{ .Values.runtimeObserver | quote }}
             - name: ROCK_RUNTIME_LOGS
               value: {{ .Values.runtimeLogs | quote }}
-            {{- if .Values.headlamp.enabled }}
+            - name: ROCK_HEADLAMP_ENABLED
+              value: {{ .Values.headlamp.enabled | quote }}
+            {{- if $headlamp }}
             - name: ROCK_HEADLAMP_URL
               value: {{ printf "http://%s:4466" (include "rock.headlampName" .) | quote }}
             - name: ROCK_HEADLAMP_TOKEN_FILE
@@ -124,7 +131,10 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
           volumeMounts:
-            {{- if .Values.headlamp.enabled }}
+            - name: kubernetes-api
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            {{- if $headlamp }}
             - name: headlamp
               mountPath: /headlamp
               readOnly: true
@@ -140,14 +150,19 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
-        {{- if $bootstrap }}
-        - name: bootstrap
-          secret:
-            secretName: {{ required "bootstrap.existingSecret is required" .Values.bootstrap.existingSecret | quote }}
-            optional: true
+        - name: kubernetes-api
+          projected:
             defaultMode: 0440
-        {{- end }}
-        {{- if .Values.headlamp.enabled }}
+            sources:
+              - serviceAccountToken: {path: token, expirationSeconds: 3600}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {fieldPath: metadata.namespace}
+        {{- if $headlamp }}
         - name: headlamp
           secret:
             secretName: {{ required "headlamp.existingSecret is required" .Values.headlamp.existingSecret | quote }}

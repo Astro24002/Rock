@@ -10,6 +10,12 @@
 
 两个版本都不扩展 CI、CD、Sandbox、多集群或通用集群管理。只为本线做必要的兼容修复、权限、测试与升级工作。既有发布和回滚仍走 Rock，生产执行保持关闭。没有预排后续版本。
 
+## v0.3.2-rc.3：入口与授权分离
+
+「运行环境 → Headlamp」默认显示，路径仍为 `/runtime/resources`。无 Secret 引用时仅展示提示，不加载 iframe，不部署上游，不注册代理。仅为可信用户显式配置 `headlamp.trustedUsersOnly=true` 和 `headlamp.existingSecret` 后才部署上游并关闭注册；Token 文件缺失时代理返回 503，不回退到其他身份。设置 `headlamp.enabled=false` 可隐藏入口并移除代理。
+
+Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间。默认不附加 RBAC 角色，不向 Headlamp 或浏览器传递这组凭证。后续原生功能仍需在请求 Kubernetes 前按 Rock 权限检查目标资源。
+
 ## v0.3.0：嵌入可用
 
 1. **先验证接入条件。** 对固定上游版本做最小可复现实验，记录镜像摘要、许可、认证方式和必需配置。实测嵌入响应头、静态资源子路径、深链、重定向、HTTP 和日志长连接。不得用关闭全站安全策略、浏览器保存管理员 Token 或开放独立入口来绕过不兼容。

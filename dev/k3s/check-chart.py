@@ -19,7 +19,9 @@ def version(chart):
 
 
 def render(chart, *values, name='rock', reject=False):
-    cmd = [HELM, 'template', name, chart, '--namespace', 'trial', '--set', 'bootstrap.enabled=true']
+    cmd = [HELM, 'template', name, chart, '--namespace', 'trial']
+    if not builtin:
+        cmd.extend(['--set', 'bootstrap.enabled=true'])
     for value in values:
         cmd.extend(['--set', value])
     result = subprocess.run(cmd, text=True, capture_output=True)
@@ -56,9 +58,14 @@ def workload(objects, name, port, secret, image):
 
 def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE):
     base = render(chart, *options, name=release)
-    assert 'headlamp' not in str(base).lower()
     enabled = render(chart, *options, ENABLE, name=release)
-    assert render(chart, *options, ENABLE, 'headlamp.enabled=false', name=release) == base
+    disabled = render(chart, *options, ENABLE, 'headlamp.enabled=false', name=release)
+    if builtin:
+        for objects, flag in [(base, 'true'), (enabled, 'true'), (disabled, 'false')]:
+            container, = objects['Deployment', server]['template']['spec']['containers']
+            container['env'].remove({'name': 'ROCK_HEADLAMP_ENABLED', 'value': flag})
+    assert 'headlamp' not in str(base).lower()
+    assert disabled == base
 
     # Removing the three resources and server-only wiring must restore the original specs.
     deployment = enabled.pop(('Deployment', lamp))
@@ -99,14 +106,25 @@ def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE)
 
 chart = sys.argv[1]
 candidate = version(chart)
+builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2')
 # Keep the documented v0.2.0 packaged release drill reproducible.
 assert re.fullmatch(r'0\.3\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
 fresh = render(chart, *external)
-assert set(fresh) == {('Deployment', 'rock-server'), ('Service', 'rock-server'),
-                      ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
+expected = {('Deployment', 'rock-server'), ('Service', 'rock-server'),
+            ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
+if builtin:
+    render(chart, 'bootstrap.existingSecret=rock-bootstrap', reject=True)
+    expected.add(('ServiceAccount', 'rock-server'))
+    job = fresh['Job', 'rock-bootstrap']['template']['spec']
+    assert job['containers'][0]['args'] == ['-default-admin'] and 'volumes' not in job
+    custom = render(chart, 'serviceAccountName=existing,bootstrap.enabled=false')
+    assert ('ServiceAccount', 'rock-server') not in custom
+    assert custom['Deployment', 'rock-server']['template']['spec']['serviceAccountName'] == 'existing'
+    assert [c['name'] for c in custom['Deployment', 'rock-server']['template']['spec']['initContainers']] == ['wait-database', 'migrate']
+assert set(fresh) == expected
 workload(fresh, 'rock-server', 80, 'rock-secret', server_image)
 if external:
     assert 'initContainers' not in fresh['Deployment', 'rock-server']['template']['spec']
@@ -131,6 +149,17 @@ if external:
         assert objects['Service', host]['ports'][0]['port'] == port
         pod = objects['Deployment', 'rock-server']['template']['spec']
         assert [c['name'] for c in pod['initContainers']] == ['wait-database', 'migrate', 'bootstrap']
+        if builtin:
+            assert pod['initContainers'][-1]['args'] == ['-default-admin']
+            assert not any(c.get('volumeMounts') for c in pod['initContainers'])
+            assert pod['serviceAccountName'] == 'rock-server' and not pod['automountServiceAccountToken']
+            assert {'name': 'kubernetes-api', 'readOnly': True,
+                    'mountPath': '/var/run/secrets/kubernetes.io/serviceaccount'} in pod['containers'][0]['volumeMounts']
+            sources = next(v['projected']['sources'] for v in pod['volumes'] if v['name'] == 'kubernetes-api')
+            assert sources[0]['serviceAccountToken'] == {'path': 'token', 'expirationSeconds': 3600}
+            assert sources[1]['configMap']['name'] == 'kube-root-ca.crt'
+            assert sources[2]['downwardAPI']['items'][0]['fieldRef']['fieldPath'] == 'metadata.namespace'
+            assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in objects)
         assert 'mariadb-root-password' not in str(pod) and 'database-dsn' not in str(pod)
         for c in pod['initContainers'] + pod['containers']:
             assert c['image'] == server_image

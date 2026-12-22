@@ -6,7 +6,7 @@ if out=$(h upgrade rock "$upgrade" --reset-values --dry-run=server "${candidate[
 # Keep the source intact and stop writers before taking the snapshot.
 k scale deployment/rock-server --replicas=0
 k wait --for=delete pod -l 'app.kubernetes.io/name=rock,app.kubernetes.io/instance=rock' --timeout=90s
-h install restored "$upgrade" "${values[@]}" "${candidate[@]}" --set databaseRestore=true
+h install restored "$upgrade" "${values[@]}" "${candidate[@]}" --set databaseRestore=true,bootstrap.enabled=false
 [[ $(k get deployment restored-server -o jsonpath='{.spec.replicas}') == 0 ]]
 [[ $(k get pvc data-restored-mariadb-0 -o jsonpath='{.metadata.uid}') != "$pvc" ]]
 dbPod=restored-mariadb-0

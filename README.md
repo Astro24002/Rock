@@ -52,7 +52,9 @@ The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.
 [v0.3.2-rc.2](docs/rock/releases/v0.3.2-rc.2.md) supports an explicit private IPv4 HTTP `publicOrigin` for trusted test networks. Upgrade both the Chart and server. Use HTTPS in production. The bundled MariaDB 12.3.2 requires a logical restore into a **new volume** when moving from the v0.3.1 bundled 13.1.2 database. Do not downgrade in place.
 
 > [!WARNING]
-> The optional Headlamp integration is off by default. Enabling it disables self-registration, but **all signed-in users share one Kubernetes identity**, regardless of team or role. An administrator token gives every signed-in user cluster administrator privileges. Use only in a dedicated, isolated cluster with trusted users.
+[v0.3.2-rc.3](docs/rock/releases/v0.3.2-rc.3.md) initializes `admin` on an empty Helm install without an administrator Secret. Restrict access to the installer until the first password change. Existing accounts are unchanged. The server gets its own projected ServiceAccount token, without new RBAC grants.
+
+> In rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. Connecting Headlamp disables self-registration, but **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 
 ## Optional development sandboxes
 

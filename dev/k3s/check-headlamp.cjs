@@ -26,7 +26,7 @@ async function run(browser) {
     assert.equal((await api.get('/headlamp/')).status(),401)
     assert.equal((await api.post('/v1/auth/register',{headers,data:{}})).status(),403)
     await page.goto('/login')
-    await page.fill('#login-email','admin@example.com')
+    await page.fill('#login-email',process.env.ROCK_DRILL_LOGIN || 'admin@example.com')
     await page.fill('#login-password',fs.readFileSync(0,'utf8'))
     await page.click('#login-submit')
     await page.waitForURL(origin+'/workbench')

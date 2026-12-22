@@ -35,18 +35,9 @@ spec:
             {{- include "rock.databaseEnv" (list $ true) | nindent 12 }}
           {{- else }}
           command: ["/controlplane-bootstrap"]
-          args: ["-manifest", "/bootstrap/bootstrap.json", "-password-file", "/bootstrap/admin-password.txt"]
+          args: ["-default-admin"]
           env:
             {{- include "rock.databaseEnv" (list $ false) | nindent 12 }}
-          volumeMounts:
-            - name: bootstrap
-              mountPath: /bootstrap
-              readOnly: true
-      volumes:
-        - name: bootstrap
-          secret:
-            secretName: {{ required "bootstrap.existingSecret is required" $.Values.bootstrap.existingSecret | quote }}
-            defaultMode: 0440
           {{- end }}
 {{- end }}
 {{- end }}

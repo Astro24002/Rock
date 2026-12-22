@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -39,17 +40,21 @@ func run(ctx context.Context, args []string) error {
 	manifestPath := flags.String("manifest", "", "absolute path to bootstrap manifest")
 	passwordPath := flags.String("password-file", "", "absolute path to initial administrator password file")
 	skipInitialized := flags.Bool("skip-initialized", false, "skip initialization if a login account already exists")
+	defaultAdmin := flags.Bool("default-admin", false, "initialize the built-in administrator on an empty installation")
 	wait := flags.Bool("wait-database", false, "wait for database connectivity without bootstrapping")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parse arguments: %w", err)
 	}
 	if *wait {
-		if flags.NArg() != 0 || *skipInitialized || *manifestPath != "" || *passwordPath != "" {
+		if flags.NArg() != 0 || *defaultAdmin || *skipInitialized || *manifestPath != "" || *passwordPath != "" {
 			return errors.New("-wait-database cannot be combined with bootstrap arguments")
 		}
 		return waitDatabase(ctx)
 	}
-	if flags.NArg() != 0 || !filepath.IsAbs(*manifestPath) || !filepath.IsAbs(*passwordPath) {
+	if *defaultAdmin && (*manifestPath != "" || *passwordPath != "") {
+		return errors.New("-default-admin cannot be combined with administrator files")
+	}
+	if flags.NArg() != 0 || !*defaultAdmin && (!filepath.IsAbs(*manifestPath) || !filepath.IsAbs(*passwordPath)) {
 		return errors.New("-manifest and -password-file must be absolute paths")
 	}
 
@@ -61,7 +66,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return initialize(ctx, db, *manifestPath, *passwordPath, *skipInitialized)
+	return initialize(ctx, db, *manifestPath, *passwordPath, *skipInitialized || *defaultAdmin)
 }
 
 func waitDatabase(ctx context.Context) error {
@@ -102,6 +107,14 @@ func initialize(ctx context.Context, db *gorm.DB, manifestPath, passwordPath str
 		if initialized {
 			return nil
 		}
+	}
+	if manifestPath == "" && passwordPath == "" {
+		manifest := bootstrap.Manifest{PlatformAdmin: true, GrantReference: "initial-administrator"}
+		manifest.User.ID, manifest.Team.ID = uuid.New(), uuid.New()
+		manifest.User.Email, manifest.User.DisplayName, manifest.User.ResourceUsername = account.DefaultAdminEmail, "admin", "admin"
+		manifest.Team.Slug, manifest.Team.Name = "default", "默认团队"
+		_, err := applyBootstrap(ctx, db, manifest, account.DefaultAdminHash)
+		return err
 	}
 	manifest, err := readManifest(filepath.Clean(manifestPath))
 	if err != nil {

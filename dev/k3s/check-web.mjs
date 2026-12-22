@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto'
 
 const [base, mode] = process.argv.slice(2)
 const password = readFileSync(0, 'utf8')
+const username = process.env.ROCK_DRILL_LOGIN || 'admin@example.com'
+const teamID = process.env.ROCK_DRILL_TEAM || '22222222-2222-4222-8222-222222222222'
 const origin = process.env.ROCK_DRILL_ORIGIN || 'http://127.0.0.1:8090'
 const tls = origin.startsWith('https://')
 const compareWeb = mode === 'server' && process.env.ROCK_DRILL_COMPARE_WEB === '1'
@@ -61,13 +63,14 @@ if (process.env.ROCK_DRILL_PRIVATE_HTTP === '1') {
     assert.equal((await r.json()).error.code, 'INVALID_ORIGIN')
   }
 }
-const login = await request('/v1/auth/login', 200, {method:'POST', headers, body:JSON.stringify({email:'admin@example.com',password})})
+const login = await request('/v1/auth/login', 200, {method:'POST', headers, body:JSON.stringify({email:username,password})})
 const session = login.headers.get('set-cookie') || ''
 assert.ok(session.startsWith('rock_session=') && session.includes('HttpOnly') && session.includes('SameSite=Strict'), 'session cookie policy')
 assert.equal(session.includes('; Secure'), tls, 'Secure cookie flag')
 const cookie = session.split(';')[0]
-assert.equal((await (await request('/v1/me', 200, {headers:{cookie}})).json()).data.email, 'admin@example.com')
-assert.equal((await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data[0].team_id, '22222222-2222-4222-8222-222222222222')
+const me = (await (await request('/v1/me', 200, {headers:{cookie}})).json()).data
+assert.equal(me.email, username === 'admin' ? 'admin@rock.invalid' : username)
+assert.ok((await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data.some(t => t.team_id === teamID))
 // Submit the identical command on every revision, including the restored old server.
 const replay = await request('/v1/teams', 200, {method:'POST',
   headers:{...headers, cookie, 'Idempotency-Key':'helm-drill-replay'},
@@ -76,7 +79,6 @@ const operation = (await replay.json()).data.operation_id
 assert.match(operation, /^[0-9a-f-]{36}$/)
 if (process.env.ROCK_DRILL_OPERATION) assert.equal(operation, process.env.ROCK_DRILL_OPERATION)
 if (process.env.ROCK_DRILL_HEADLAMP === '1') {
-  const teamID = '22222222-2222-4222-8222-222222222222'
   const team = `/v1/teams/${teamID}`
   const scoped = {...headers,cookie,'X-Active-Team-Id':teamID}
   async function read(path) {
@@ -147,11 +149,21 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     await page.getByText('注册成功，请使用邮箱和密码登录。').waitFor()
     assert.equal(await page.locator('.app-shell,.sidebar,.topbar').count(), 0)
     assert.equal(await page.locator('#login-password').getAttribute('autocomplete'), 'current-password')
-    await page.fill('#login-email', 'admin@example.com')
+    await page.fill('#login-email', username)
     await page.fill('#login-password', password)
     await submitAuth('login', 200)
     await page.waitForURL(`${origin}/workbench`)
     await page.locator('#account-display-name').waitFor()
+    if (username === 'admin') {
+      assert.ok(me.headlamp && me.headlamp_unconfigured)
+      let calls = 0
+      page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/headlamp/')) calls++ })
+      await page.getByRole('link', {name:'Headlamp'}).click()
+      await page.getByText(/未配置集群 Token/).waitFor()
+      assert.equal(await page.locator('iframe').count(), 0)
+      assert.equal(calls, 0)
+      await request('/headlamp/', 404, {headers:{cookie}})
+    }
     const auth = (await page.context().cookies(origin)).find(c => c.name === 'rock_session')
     assert.ok(auth && auth.httpOnly && auth.sameSite === 'Strict' && auth.secure === tls)
     await page.click('.side-link[href="/projects"]')

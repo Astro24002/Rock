@@ -52,7 +52,9 @@ v0.3.1 Chart 新装默认部署 MariaDB；使用自有数据库或**从 v0.3.0 �
 [v0.3.2-rc.2 预发布版](docs/rock/releases/v0.3.2-rc.2.md) 支持为可信测试网络显式配置内网 IPv4 HTTP `publicOrigin`，需同时更新 Chart 和服务镜像。生产环境请使用 HTTPS。内置 MariaDB 仍为 12.3.2。从 v0.3.1 内置的 13.1.2 迁移时，必须将逻辑备份恢复到**新卷**，禁止原地降级。
 
 > [!WARNING]
-> Headlamp 默认关闭。启用后，Rock 会关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，不区分团队和角色。若配置集群管理员令牌，所有登录用户都将获得集群管理员权限。仅限所有用户均可信的专用隔离集群试用。
+[v0.3.2-rc.3](docs/rock/releases/v0.3.2-rc.3.md) 的 Helm 空库安装默认创建 `admin`，无需管理员 Secret。首次改密前请只允许安装者访问。已有账户保持不变。服务自动挂载独立 ServiceAccount 的短期令牌，不附加 RBAC 授权。
+
+> 自 rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。接入后 Rock 关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
 
 ## 可选的开发沙箱
 

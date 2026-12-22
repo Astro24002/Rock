@@ -60,6 +60,7 @@ func registerHeadlamp(router *gin.Engine, d Dependencies) {
 		raw, _ := c.Cookie(browserCookie)
 		token, err := headlampToken(d.HeadlampTokenFile)
 		if err != nil {
+			c.Header("X-Rock-Headlamp", "missing-token")
 			c.Status(http.StatusServiceUnavailable)
 			return
 		}
