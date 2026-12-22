@@ -236,7 +236,29 @@ func TestDiscoveryRevalidation(t *testing.T) {
 }
 
 func TestDiscoveryConcurrentImport(t *testing.T) {
-	exerciseConcurrentDiscovery(t, newDiscoveryFixture(t))
+	f := newDiscoveryFixture(t)
+	// SQLite lacks FOR UPDATE. Keep concurrent callers but serialize DB writes here;
+	// TestDiscoveryMariaDB runs the same scenario with concurrent transactions.
+	db, err := f.db.DB()
+	require.NoError(t, err)
+	db.SetMaxOpenConns(1)
+	exerciseConcurrentDiscovery(t, f)
+}
+
+func TestDiscoveryReplayAfterRollback(t *testing.T) {
+	f := newDiscoveryFixture(t)
+	in := f.preview(t)
+	committed, err := f.ImportDiscovery(context.Background(), f.actor, "same-key", in)
+	require.NoError(t, err)
+
+	receipt := discoveryReceipt{TeamID: f.actor.TeamID, ActorID: f.actor.UserID,
+		KeyHash: delivery.Hash("same-key"), Action: "import", RequestHash: delivery.Hash(in)}
+	// The competing transaction allocated its own ID before its insert rolled back.
+	result := delivery.DiscoveryImport{ID: uuid.New()}
+	replayed, err := receipt.replay(f.db, &result)
+	require.NoError(t, err)
+	require.True(t, replayed)
+	require.Equal(t, committed, result)
 }
 
 func TestDiscoveryOwnership(t *testing.T) {

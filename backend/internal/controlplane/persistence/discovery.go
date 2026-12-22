@@ -129,13 +129,16 @@ func (r *discoveryReceipt) replay(tx *gorm.DB, result *delivery.DiscoveryImport)
 	}
 	r.HandoverID = old.HandoverID
 	if r.Action == "import" {
-		err := tx.Where("team_id=? AND id=?", r.TeamID, old.ImportID).Take(result).Error
+		// GORM would add the primary key of a rolled-back insert in result to the query.
+		var committed delivery.DiscoveryImport
+		err := tx.Where("team_id=? AND id=?", r.TeamID, old.ImportID).Take(&committed).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, delivery.ErrConflict
 		}
 		if err != nil {
 			return false, err
 		}
+		*result = committed
 	}
 	return true, nil
 }
