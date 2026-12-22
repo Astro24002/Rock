@@ -71,6 +71,24 @@ python3 dev/k3s/check-chart.py charts/rock-0.2.0.tgz rock-0.1.0.tgz
 
 The drill creates a disposable namespace and database. It checks schema 52, Web routes, login, team access and body limits after installation, upgrade and rollback, then uninstalls and deletes the namespace after checking its UID. Two chart arguments check the old resource identity, incompatible values and removal of the proxy. Set `ROCK_PLAYWRIGHT_MODULE` to the installed Playwright module path for Chromium registration/login checks on the candidate via loopback port `ROCK_DRILL_PORT` (default 18097). The offline chart comparison requires PyYAML. Neither check proves a business database restore or reverses schema changes. After hard interruption inspect the printed namespace and its `rock.dev/purpose=local-helm-drill` label before cleanup.
 
+### Native resource reader drill (R4-01 to R4-07)
+
+Use the local K3s, Chromium and loopback registry as above. Mirror the v0.3.0 server, Headlamp and fault fixture as in the R3 drill. Package the candidate and build its matching server under a separate tag in `localhost:15002/rock-dev/rock-server`. Use local registry digests. Run each command separately. The fresh install prompts for the initial password and image challenge in a TTY. The upgrade starts with a real Headlamp reader, diagnoses the fault, upgrades without the proxy and revokes the trial identity before repeating the same diagnosis natively.
+
+```bash
+export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...
+export ROCK_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright
+candidate=rock-0.4.0-rc.1.tgz
+bash dev/k3s/drill-helm.sh "$candidate"
+ROCK_DRILL_030_DIGEST=sha256:... ROCK_HEADLAMP_DIGEST=sha256:... bash dev/k3s/drill-helm.sh rock-0.3.0.tgz "$candidate"
+ROCK_RC2_DIGEST=sha256:... ROCK_DRILL_REQUIRE_METRICS=1 bash dev/k3s/drill-helm.sh rock-0.3.2-rc.2.tgz "$candidate"
+unset ROCK_DRILL_RESOURCES
+```
+
+Requires permission to create a temporary ClusterRole and ClusterRoleBinding restricted to `get` on the generated Namespace by name. Both have that Namespace as their owner. A temporary namespaced Role grants list access to 12 resource types, including Secrets **only in this disposable namespace**, events, workload reads, Pod logs and metrics. This exercises `secret_metadata`, `logs`, four roles, audit outcomes, UID replacement and revocation. Do not reuse this Role on real data. The optional RC2 check above requires metrics-server with live samples. Run `bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"` separately for the complete delivery regression.
+
+The drill checks seven workload APIs, a non-Rock Deployment, Pod details, Service ports, Ingress routes, ConfigMap and Secret metadata redaction, a Pending PVC, browser navigation and revoking all 12 list permissions. The synthetic Service has no selector. Ingress and PVC use nonexistent classes to avoid real routing or provisioning. `ROCK_DRILL_SCREENSHOT` and `ROCK_DRILL_NETWORK_SCREENSHOT` optionally save Pod and Ingress detail screenshots. On interruption inspect the printed namespace and both `<namespace>-uid` objects before cleanup; verify the UID and owner references before deleting anything.
+
 ### Single-server candidate acceptance
 
 Use the same packaged chart and three registry digest variables from above. Build the host assets from the same checkout. Install Playwright with Chromium and export `ROCK_PLAYWRIGHT_MODULE` as an absolute path. The TLS run requires curl, K3s Traefik with its `traefik.io/v1alpha1` Middleware provider, and port-forward permission on `kube-system/traefik`. Use only the dedicated local development cluster.

@@ -27,7 +27,7 @@ def render(chart, *values, name='rock', reject=False):
     result = subprocess.run(cmd, text=True, capture_output=True)
     if reject:
         assert result.returncode != 0, values
-        return
+        return result.stderr
     assert not result.returncode, result.stderr
     objects = {}
     for doc in yaml.safe_load_all(result.stdout):
@@ -107,11 +107,40 @@ def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE)
     assert enabled == base
 
 
+def check_resource_policy(chart):
+    # The published RC4 package predates the option but shares the development version.
+    defaults = yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
+    if chart.endswith('.tgz') and candidate in ('0.3.2-rc.3', '0.3.2-rc.4') and 'resourcePolicyConfigMap' not in defaults:
+        return
+    assert defaults['resourcePolicyConfigMap'] == ''
+    policy = 'resourcePolicyConfigMap=rock-resources'
+    for options in [[], ['mariadb.enabled=false', ENABLE, 'headlamp.enabled=false']]:
+        base = render(chart, *options)
+        assert 'ROCK_RESOURCE_POLICY_FILE' not in str(base) and 'resource-policy' not in str(base)
+        native = render(chart, *options, policy)
+        pod = native['Deployment', 'rock-server']['template']['spec']
+        server, = pod['containers']
+        server['env'].remove({'name': 'ROCK_RESOURCE_POLICY_FILE', 'value': '/resource-policy/namespaces.json'})
+        server['volumeMounts'].remove({'name': 'resource-policy', 'mountPath': '/resource-policy', 'readOnly': True})
+        pod['volumes'].remove({'name': 'resource-policy', 'configMap': {
+            'name': 'rock-resources', 'items': [{'key': 'namespaces.json', 'path': 'namespaces.json'}]}})
+        # No new RBAC, Headlamp resources, init container or hook changes.
+        assert native == base
+    for headlamp in (ENABLE, 'headlamp.enabled=true,headlamp.existingSecret=trial-credential'):
+        error = render(chart, policy, headlamp, reject=True)
+        assert 'resourcePolicyConfigMap' in error and 'headlamp.enabled=false' in error, error
+    for bad in ('true', 'bad/name', 'a' * 254):
+        render(chart, f'resourcePolicyConfigMap={bad}', reject=True)
+
+
 chart = sys.argv[1]
 candidate = version(chart)
 builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2')
 # Keep the documented v0.2.0 packaged release drill reproducible.
-assert re.fullmatch(r'0\.3\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
+assert re.fullmatch(r'0\.[34]\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
+if candidate.startswith('0.4.'):
+    meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
+    assert meta['annotations']['rock.dev/database-schema'] == '53'
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
@@ -119,6 +148,7 @@ fresh = render(chart, *external)
 expected = {('Deployment', 'rock-server'), ('Service', 'rock-server'),
             ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
 if builtin:
+    check_resource_policy(chart)
     render(chart, 'bootstrap.existingSecret=rock-bootstrap', reject=True)
     expected.add(('ServiceAccount', 'rock-server'))
     job = fresh['Job', 'rock-bootstrap']['template']['spec']

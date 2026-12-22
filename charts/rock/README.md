@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.3.2-rc.4 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.4.0-rc.1 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl -n rock logs deployment/rock-server` 默认读取 `server` 日志；查看迁移日志时指定 `-c migrate`。旧版兼容模式的默认容器为 `api`。
 
@@ -16,10 +16,10 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 ## 准备镜像
 
-[v0.3.2-rc.4](../../docs/rock/releases/v0.3.2-rc.4.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
+[v0.4.0-rc.1](../../docs/rock/releases/v0.4.0-rc.1.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
 
 ```bash
-VERSION=0.3.2-rc.4
+VERSION=0.4.0-rc.1
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -32,8 +32,8 @@ CHART=./rock-$VERSION.tgz
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.2-rc.4" .
-docker push "$IMAGE:0.3.2-rc.4"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.1" .
+docker push "$IMAGE:0.4.0-rc.1"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -127,7 +127,7 @@ test "$before" = "$after"
 helm upgrade restored "$CHART" -n rock --set databaseRestore=false --wait --timeout 10m
 ```
 
-`databaseRestore=true` 将 Rock 副本数设为 0，仅启动内置数据库，不会自动导入数据。只迁移应用库，不复制系统表。核对 `schema_migrations` 版本 52、登录、团队和凭证，确认后才将流量切到 `restored-server:80`。导入或校验失败时，保持目标停止，排查后换空卷重试。新库未接受写入前可停止目标并恢复 `rock-server` 为 1 副本；已有新写入时先停写并对账，不可直接切回旧库。不要同时运行两套控制器。
+`databaseRestore=true` 将 Rock 副本数设为 0，仅启动内置数据库，不会自动导入数据。只迁移应用库，不复制系统表。核对 `schema_migrations` 版本 53、登录、团队和凭证，确认后才将流量切到 `restored-server:80`。导入或校验失败时，保持目标停止，排查后换空卷重试。新库未接受写入前可停止目标并恢复 `rock-server` 为 1 副本；已有新写入时先停写并对账，不可直接切回旧库。不要同时运行两套控制器。
 
 ### 外部 MariaDB
 
@@ -219,9 +219,85 @@ ingress:
 
 私有镜像可设置 `imagePullSecrets: [{name: rock-pull}]`。默认创建与服务同名的独立 ServiceAccount；也可用 `serviceAccountName` 指定现有账号。Chart 不创建 RBAC 授权。Pod 关闭自动挂载，仅给主容器只读投射 `/var/run/secrets/kubernetes.io/serviceaccount/{token,ca.crt,namespace}`。Token 请求有效期 3600 秒，由 kubelet 轮换。按目标命名空间和操作单独授权；不要将该身份交给 Headlamp。
 
+## 原生资源只读访问
+
+从 v0.4.0-rc.1 开始，设置 `resourcePolicyConfigMap` 启用「运行环境 → 资源管理」。默认为空，保留既有 Headlamp 兼容模式。新装尚无团队 ID 时先使用 `[]`，创建团队后再更新。原生模式不使用 Headlamp 或交付凭证。
+
+原生模式只访问 Rock 所在集群。将以下内容写入 `namespaces.json`，把 `team_id` 换成 Rock 团队 UUID，`uid` 换成 `kubectl get namespace demo -o jsonpath='{.metadata.uid}'` 返回的实际值。每个命名空间只能出现一次；同名重建后须重新核实 UID 并授权。
+
+```json
+[{"team_id":"e1492805-8f93-4b73-a5a1-a1b405f6f8de","namespace":"demo","uid":"f13d9759-d6a9-4bc4-9fb1-3695443e6ae7"}]
+```
+
+先在 Rock 的命名空间创建 ConfigMap，更新授权时修改文件并重复执行：
+
+```bash
+kubectl -n rock create configmap rock-resources --from-file=namespaces.json --dry-run=client -o yaml | kubectl apply -f -
+```
+
+安装或升级时追加 `--set-string resourcePolicyConfigMap=rock-resources`。仅主容器以只读目录挂载该键，`ROCK_RESOURCE_POLICY_FILE=/resource-policy/namespaces.json`。不使用 `subPath`，kubelet 同步后，服务端在下次请求时重读文件。同步有延迟；撤销全部授权时将文件内容改为 `[]`，并清理不再需要的 RBAC 绑定。
+
+原生模式与 Headlamp 代理互斥。未设置 `headlamp.existingSecret` 时可保留默认 `headlamp.enabled=true`，服务端自动停用 Headlamp。若已配置代理，须设置 `headlamp.enabled=false`，否则 Chart 拒绝渲染；按下节说明清理旧凭证。
+
+**Chart 不自动授权。** 以下示例由集群管理员另行应用，使用 `rock` 命名空间的默认 `rock-server` ServiceAccount。若改过发布名或 `serviceAccountName`，请核对两处绑定。集群级权限只允许按 `resourceNames` 指定的名字 `get namespaces`；每个授权命名空间分别创建 Role 和 RoleBinding。按需删减资源，示例不包含 Secret、写权限或 `cluster-admin`。请检查该账号已有的其他授权。
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: rock-namespace-check}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [demo]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: rock-namespace-check}
+subjects:
+  - {kind: ServiceAccount, name: rock-server, namespace: rock}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rock-namespace-check}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rock-workload-reader, namespace: demo}
+rules:
+  - apiGroups: [""]
+    resources: [services, configmaps, persistentvolumeclaims, events]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, daemonsets, statefulsets]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rock-workload-reader, namespace: demo}
+subjects:
+  - {kind: ServiceAccount, name: rock-server, namespace: rock}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rock-workload-reader}
+```
+
+**可选：Pod 日志。** 仅在允许排障的命名空间增加 Role 规则 `{apiGroups: [""], resources: [pods/log], verbs: [get]}` 并为对应授权设置 `"logs": true`。不受 D4 绑定实例日志开关控制。只读成员始终禁止；其他团队角色按次审计，最多最近 15 分钟、200 行、64 KiB。敏感行过滤不能识别所有业务秘密，业务应避免输出凭证。缺少 metrics API 或样本时显示不可用。
+
+**可选：Secret 元数据。** 上述示例默认禁用。Rock 只请求 `PartialObjectMetadataList`，对 ConfigMap 和 Secret 仅返回名称、UID、创建时间和删除中标记；不支持该表示时直接报错。不会返回注解、标签、数据键值或 Secret 类型。
+
+Kubernetes RBAC 的 `list secrets` 实际可读取该 Namespace 内完整的 Secret，不能把权限限制为元数据。只有在能接受该服务账号具有完整列表权限、且所有团队成员都可以看到 Secret 名称时，才在对应命名空间另行授予 `apiGroups: [""]`、`resources: [secrets]`、`verbs: [list]`，并在 `namespaces.json` 的该条记录增加 `"secret_metadata": true`。不要使用集群级 Secret 授权。撤销时先移除这项 RBAC，再清理配置。无论是否开启，其他资源查询都不需要 Secret 权限。
+
 ## Headlamp
 
-默认显示「运行环境 → Headlamp」（`/runtime/resources`）。未指定 `headlamp.existingSecret` 时只显示未配置提示，不部署 Headlamp，不注册代理，不改变自助注册。旧配置显式设置了 `headlamp.enabled=false` 时需改为 `true` 才能看到入口。
+未启用原生模式时，默认显示「运行环境 → Headlamp」（`/runtime/resources`）。未指定 `headlamp.existingSecret` 时只显示未配置提示，不部署 Headlamp，不注册代理，不改变自助注册。旧配置显式设置了 `headlamp.enabled=false` 时需改为 `true` 才能看到入口。
 
 **凭证接入仅限隔离试用集群，禁止生产和多租户。** 配置代理后 Rock 关闭自助注册，但所有现有登录者（包括只读成员）共享所配置的 Kubernetes 身份，团队切换不改变权限。若使用管理员凭证，所有登录者均获得集群管理员权限。必须确认所有登录者可信；仅隔离命名空间不够。先确认网络插件执行 NetworkPolicy、没有其他策略放宽入站、非受信任用户不能创建或改标同命名空间的 Pod，且 `default` 服务账号无额外授权。详见[接入边界](../../docs/rock/headlamp.md)。
 
@@ -244,8 +320,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.3.2-rc.4.tgz" -n rock
-python3 dev/k3s/check-chart.py "$OUT/rock-0.3.2-rc.4.tgz"
+helm template rock "$OUT/rock-0.4.0-rc.1.tgz" -n rock
+python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.1.tgz"
 ```
 
 [Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

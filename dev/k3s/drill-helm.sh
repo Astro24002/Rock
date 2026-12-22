@@ -9,6 +9,7 @@ registry=localhost:15002/rock-dev
 tls=${ROCK_DRILL_TLS:-0}
 fault=${ROCK_DRILL_FAULT:-0}
 headlamp=${ROCK_DRILL_HEADLAMP:-0}
+resources=${ROCK_DRILL_RESOURCES:-0}
 bundled=${ROCK_DRILL_MARIADB_DIGEST:-}
 oldDb=${ROCK_DRILL_MARIADB_13_DIGEST:-}
 oldServer=${ROCK_DRILL_030_DIGEST:-}
@@ -18,7 +19,7 @@ if [[ -n $oldDb ]]; then
   "$helm" show chart "$chart" | grep -q '^version: 0.3.1$'
 elif [[ -n $oldServer ]]; then
   [[ $oldServer =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade && $headlamp == 0 && $fault == 0 ]]
-  "$helm" show chart "$chart" | grep -q '^version: 0.3.0$'
+  "$helm" show chart "$chart" | grep -Fxq 'version: 0.3.0'
 fi
 if [[ -n $bundled || -n $oldDb ]]; then
   [[ $bundled =~ ^sha256:[0-9a-f]{64}$ && $headlamp == 0 && $fault == 0 && -z ${ROCK_DRILL_030_DIGEST:-} ]]
@@ -26,6 +27,21 @@ if [[ -n $bundled || -n $oldDb ]]; then
     [[ $oldDb =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade ]]
   else
     [[ -z $upgrade ]]
+  fi
+fi
+# Resources: candidate alone, v0.3.0 with a real trial reader, or v0.3.2-rc.2.
+if [[ $resources == 1 ]]; then
+  [[ -z $bundled && $headlamp == 0 && $fault == 0 && $tls == 0 && ${ROCK_DRILL_PRIVATE_HTTP:-0} == 0 ]]
+  [[ -n ${ROCK_PLAYWRIGHT_MODULE:-} && $# -le 2 ]]
+  target=$("$helm" show chart "${upgrade:-$chart}")
+  grep -Fxq 'name: rock' <<<"$target"
+  grep -Fxq 'version: 0.4.0-rc.1' <<<"$target"
+  grep -Eq '^  rock\.dev/database-schema: "?53"?$' <<<"$target"
+  if [[ -n $oldServer ]]; then
+    [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+  elif [[ -n $upgrade ]]; then
+    [[ ${ROCK_RC2_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+    "$helm" show chart "$chart" | grep -Fxq 'version: 0.3.2-rc.2'
   fi
 fi
 if [[ $headlamp == 1 ]]; then
@@ -38,7 +54,7 @@ if [[ $headlamp == 1 ]]; then
   fi
 fi
 certDir=
-unset ROCK_DRILL_OPERATION ROCK_DRILL_SPKI
+unset ROCK_DRILL_OPERATION ROCK_DRILL_SPKI ROCK_DRILL_NAMESPACE ROCK_DRILL_REVOKED ROCK_DRILL_OLD_UID
 export ROCK_DRILL_ORIGIN=http://127.0.0.1:${ROCK_DRILL_PORT:-18097}
 if [[ ${ROCK_DRILL_PRIVATE_HTTP:-0} == 1 ]]; then
   [[ $tls == 0 && $headlamp == 0 && -z $upgrade ]]
@@ -141,6 +157,10 @@ fi
 h() { "$helm" --kubeconfig="$config" -n "$ns" "$@"; }
 secretVersion=$(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}')
 values=(--set-string "publicOrigin=$ROCK_DRILL_ORIGIN" --wait --timeout 3m)
+if [[ $resources == 1 ]]; then
+  # The single-core test node also hosts Argo and two permanent releases.
+  values+=(--set-string resources.requests.cpu=10m)
+fi
 if [[ $tls == 1 ]]; then
   host=$ns.test
   export ROCK_DRILL_ORIGIN=https://$host
@@ -215,6 +235,26 @@ first_login() {
     any(.volumes[]; .name=="kubernetes-api" and .projected.sources[0].serviceAccountToken.path=="token") and
     any(.containers[0].volumeMounts[]; .mountPath=="/var/run/secrets/kubernetes.io/serviceaccount" and .readOnly)' >/dev/null
 }
+schema=52
+use_chart_schema() {
+  # Helm rollback restores the old image, not the migrated database.
+  if "$helm" show chart "$1" | grep -Eq '^  rock\.dev/database-schema: "?53"?$'; then schema=53; fi
+}
+check_replay() {
+  [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == "$schema" ]]
+  local operation app
+  operation=$(sql "SELECT id FROM operations WHERE type='team.create' AND status='succeeded' AND idempotency_key='helm-drill-replay'")
+  [[ $operation =~ ^[0-9a-f-]{36}$ && $operation == "${ROCK_DRILL_OPERATION:-$operation}" ]]
+  export ROCK_DRILL_OPERATION=$operation
+  [[ $(sql "SELECT COUNT(*) FROM teams WHERE slug='drill-replay'") == 1 ]]
+  [[ $(sql "SELECT COUNT(*) FROM outbox_messages WHERE operation_id='$operation'") == 1 ]]
+  if [[ $headlamp == 1 || $resources == 1 ]]; then
+    app=$(sql "SELECT id FROM applications WHERE slug='drill' AND version=1")
+    [[ $app =~ ^[0-9a-f-]{36}$ && $app == "${previousApp:-$app}" ]]
+    previousApp=$app
+  fi
+  echo "Replay: schema $schema, operation $operation, one team and one outbox event"
+}
 check() {
   local service=$1 port=$2 mode=$3 expected=${4:-${ROCK_SERVER_DIGEST:-}}
   local release=${service%-*}
@@ -247,19 +287,20 @@ check() {
   fi
   printf '%s' "$password" | node dev/k3s/check-web.mjs "http://$(k get svc "$service" -o jsonpath='{.spec.clusterIP}'):$port" "$mode"
   if [[ -n ${pf:-} ]]; then kill "$pf"; wait "$pf" || true; unset pf; fi
-  [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == 52 ]]
-  local operation
-  operation=$(sql "SELECT id FROM operations WHERE type='team.create' AND status='succeeded' AND idempotency_key='helm-drill-replay'")
-  [[ $operation =~ ^[0-9a-f-]{36}$ && $operation == "${ROCK_DRILL_OPERATION:-$operation}" ]]
-  export ROCK_DRILL_OPERATION=$operation
-  [[ $(sql "SELECT COUNT(*) FROM teams WHERE slug='drill-replay'") == 1 ]]
-  [[ $(sql "SELECT COUNT(*) FROM outbox_messages WHERE operation_id='$operation'") == 1 ]]
-  echo "Replay: operation $operation, one team and one outbox event"
+  check_replay
 }
+if [[ $headlamp == 1 || $resources == 1 ]]; then
+  source dev/k3s/drill-fixture.sh
+fi
 if [[ $headlamp == 1 ]]; then
   source dev/k3s/drill-headlamp.sh
   exit 0
 fi
+if [[ $resources == 1 ]]; then
+  source dev/k3s/drill-resources.sh
+  exit 0
+fi
+use_chart_schema "$chart"
 h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled=true
 first_login
 if $legacy; then
@@ -277,6 +318,7 @@ if [[ -n $bundled ]]; then
   pvc=$(k get pvc data-rock-mariadb-0 -o jsonpath='{.metadata.uid}')
   [[ -n $pvc ]]
   if [[ -n $oldDb ]]; then
+    use_chart_schema "$upgrade"
     source dev/k3s/drill-mariadb-restore.sh
     exit 0
   fi
@@ -317,6 +359,7 @@ else
   h "${args[@]}"
   current=("${original[@]}")
 fi
+if [[ -n $upgrade ]]; then use_chart_schema "$upgrade"; fi
 check "${current[@]}"
 if [[ $fault == 1 ]]; then
   # Force a real mount failure after removing the previous Recreate pod.
@@ -339,4 +382,4 @@ if [[ -n $bundled ]]; then
   [[ $(k get pvc data-rock-mariadb-0 -o jsonpath='{.metadata.uid}') == "$pvc" ]]
   echo 'PASS: MariaDB persisted across Pod replacement, upgrade, rollback and Helm uninstall'
 fi
-echo 'PASS: clean install, schema 52, login, upgrade without bootstrap, rollback and uninstall'
+echo "PASS: clean install, schema $schema, login, upgrade without bootstrap, rollback and uninstall"

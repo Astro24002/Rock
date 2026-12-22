@@ -150,6 +150,7 @@ func TestRequestIDPropagationAndInternalErrorRedaction(t *testing.T) {
 
 type fixture struct {
 	ci            httpapi.ProjectCIQueries
+	configure     func(*fakeReader, *httpapi.Dependencies)
 	userStatus    identity.UserStatus
 	userErr       error
 	membershipErr error
@@ -172,12 +173,16 @@ func newTestRouter(t *testing.T, input fixture) http.Handler {
 		},
 	}
 	clock := testkit.FixedClock{Time: httpNow}
-	return httpapi.NewRouter(httpapi.Dependencies{
+	d := httpapi.Dependencies{
 		ProjectCIQueries: input.ci,
 		Authenticator:    testkit.Authenticator{Token: "valid-token", Principal: authn.Principal{Subject: httpUserID, Email: "claim@example.com", AuthenticatedAt: httpNow.Add(-time.Minute)}},
 		Identity:         identity.NewService(reader), Teams: team.NewService(reader, clock), Scope: scope.NewResolver(reader, clock),
 		Readiness: fakePinger{err: input.pingErr},
-	})
+	}
+	if input.configure != nil {
+		input.configure(reader, &d)
+	}
+	return httpapi.NewRouter(d)
 }
 
 type catalogReader struct{ httpapi.ProjectCIQueries }

@@ -92,6 +92,8 @@ type DevelopmentEnvironmentCommands interface {
 
 type Dependencies struct {
 	HeadlampDisabled               bool
+	Resources                      ResourceReader
+	ResourceStore                  ResourceStore
 	HeadlampURL                    string
 	HeadlampTokenFile              string
 	RuntimeLogs                    bool
@@ -149,8 +151,9 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	router.HandleMethodNotAllowed = true
 	router.Use(requestIDMiddleware(), recoveryMiddleware(), limitRequestBody)
 	h := handlers{
-		headlampVisible:    !dependencies.HeadlampDisabled,
-		headlampEnabled:    !dependencies.HeadlampDisabled && dependencies.HeadlampURL != "",
+		nativeResources:    dependencies.Resources != nil,
+		headlampVisible:    dependencies.Resources == nil && !dependencies.HeadlampDisabled,
+		headlampEnabled:    dependencies.Resources == nil && !dependencies.HeadlampDisabled && dependencies.HeadlampURL != "",
 		runtimeLogsEnabled: dependencies.RuntimeLogs,
 		telemetry:          dependencies.Telemetry,
 		discoveryStore:     dependencies.DiscoveryStore,
@@ -222,6 +225,13 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	teamScoped := authenticated.Group("/teams/:team_id", teamScopeMiddleware(dependencies.Scope))
 	teamScoped.GET("/applications", h.applications)
 	teamScoped.GET("/runtime", h.runtimeOverview)
+	if h.nativeResources {
+		read := resourceHandler(dependencies)
+		teamScoped.GET("/resources/namespaces", read)
+		teamScoped.GET("/resources/namespaces/:namespace/:kind", read)
+		teamScoped.GET("/resources/namespaces/:namespace/:kind/:name/:uid/:action", read)
+		teamScoped.GET("/resources/namespaces/:namespace/:kind/:name/:uid/:action/:container", read)
+	}
 	discovery := teamScoped.Group("/discovery", requireTeamAdmin)
 	discovery.GET("/targets/:target_id", h.discovery("preview"))
 	discovery.GET("/imports", h.discovery("list"))

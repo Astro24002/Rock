@@ -55,6 +55,8 @@ The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.
 
 [v0.3.2-rc.4](docs/rock/releases/v0.3.2-rc.4.md) sets the default container for `kubectl` and fixes stale ServiceAccount references when rolling back to rc.2.
 
+[v0.4.0-rc.1](docs/rock/releases/v0.4.0-rc.1.md) adds a native read-only Kubernetes workspace. Configure [namespace grants and RBAC](charts/rock/README.md#原生资源只读访问) to inspect workloads, events, logs, metrics and ownership without Headlamp. Log access and Secret metadata are opt-in per namespace. The previous Headlamp mode is still available separately.
+
 > [!WARNING]
 > Since rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. Connecting Headlamp disables self-registration, but **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 

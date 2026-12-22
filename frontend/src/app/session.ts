@@ -6,7 +6,10 @@ const labels = {admin:'团队管理员', developer:'开发人员', release_manag
 type Role = keyof typeof labels
 export interface Membership { role?: Role; roles?: Role[] }
 interface Team extends Membership { team_id: string; name: string }
-interface User { id: string; display_name: string; email: string; platform_admin: boolean; headlamp?: boolean; headlamp_unconfigured?: boolean }
+interface User {
+  id: string; display_name: string; email: string; platform_admin: boolean
+  native_resources?: boolean; headlamp?: boolean; headlamp_unconfigured?: boolean
+}
 export interface Project {
   id: string; name: string; slug: string; project_number: string; repository_url: string
   activity?: Record<string, {at: string; value: string} | null>
@@ -20,6 +23,8 @@ export const roleText = (team: Team) => roles(team).map(role => labels[role]).jo
 
 export const useSession = defineStore('session', () => {
   const user = ref<User>()
+  const resourceTitle = computed(() => user.value?.native_resources === true ? '资源管理' :
+    user.value?.headlamp === true ? 'Headlamp' : '')
   const teams = ref<Team[]>([])
   const team = ref<Team>()
   const error = ref('')
@@ -89,6 +94,6 @@ export const useSession = defineStore('session', () => {
     const result = await api<Project[]>('/projects')
     if (!active.aborted) projects.value = result || []
   }
-  return {user, teams, team, error, denied, admin, publisher, projects, generation, signal,
+  return {user, resourceTitle, teams, team, error, denied, admin, publisher, projects, generation, signal,
     initialize, select, login, api, loadProjects, reset}
 })

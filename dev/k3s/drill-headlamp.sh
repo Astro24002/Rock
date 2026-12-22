@@ -1,5 +1,5 @@
 # Sourced only by drill-helm.sh inside its temporary namespace, DB and cleanup trap.
-[[ ${headlamp:-} == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ ]]
+[[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && ( $headlamp == 1 || ( $resources == 1 && -n $oldServer ) ) ]]
 trial=(--set headlamp.enabled=true,headlamp.trustedUsersOnly=true,headlamp.existingSecret=reader-token
   --set-string "headlamp.image.repository=$registry/headlamp,headlamp.image.digest=$ROCK_HEADLAMP_DIGEST")
 start_forward() {
@@ -29,24 +29,22 @@ replay() {
   [[ $(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}') == "$secretVersion" ]]
   local serviceIP
   serviceIP=$(k get svc rock-server -o jsonpath='{.spec.clusterIP}')
-  printf '%s' "$password" | ROCK_PLAYWRIGHT_MODULE='' node dev/k3s/check-web.mjs "http://$serviceIP:80" server
-  local op app
-  app=$(sql "SELECT id FROM applications WHERE slug='drill' AND version=1")
-  [[ $app =~ ^[0-9a-f-]{36}$ && $app == "${previousApp:-$app}" ]]
-  previousApp=$app
-  op=$(sql "SELECT id FROM operations WHERE type='team.create' AND status='succeeded' AND idempotency_key='helm-drill-replay'")
-  [[ $op =~ ^[0-9a-f-]{36}$ && $op == "${ROCK_DRILL_OPERATION:-$op}" ]]
-  export ROCK_DRILL_OPERATION=$op
-  [[ $(sql "SELECT COUNT(*) FROM outbox_messages WHERE operation_id='$op'") == 1 ]]
-  [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == 52 ]]
-  echo "Replay: $op, schema 52, one outbox event"
+  printf '%s' "$password" | ROCK_PLAYWRIGHT_MODULE='' ROCK_DRILL_COMPARE_WEB=0 node dev/k3s/check-web.mjs "http://$serviceIP:80" server
+  check_replay
 }
-k create -f dev/k3s/headlamp-fixture.yaml
-if [[ -n $upgrade ]]; then
+issue_token() {
+  k create token drill-reader --duration=15m | tr -d '\n' | k create secret generic reader-token --from-file=token=/dev/stdin
+}
+if [[ $resources == 1 ]]; then
+  # Only the dedicated v0.3.0 baseline uses this token. Keep it live until the upgrade.
+  issue_token
+  h install rock "$chart" "${values[@]}" "${install[@]}" "${trial[@]}" --set bootstrap.enabled=true
+  first_login
+elif [[ -n $upgrade ]]; then
   h install rock "$chart" "${values[@]}" --set-string "image.repository=$registry/rock-server,image.digest=$ROCK_R2_DIGEST" --set bootstrap.enabled=true
   first_login
   replay
-  k create token drill-reader --duration=15m | tr -d '\n' | k create secret generic reader-token --from-file=token=/dev/stdin
+  issue_token
   h upgrade rock "$upgrade" --reset-values "${values[@]}" "${candidate[@]}" "${trial[@]}"
 else
   h install rock "$chart" "${values[@]}" "${candidate[@]}" "${trial[@]}" --set bootstrap.enabled=true
@@ -54,23 +52,20 @@ else
   start_forward
   browser offline
   stop_forward
-  k create token drill-reader --duration=15m | tr -d '\n' | k create secret generic reader-token --from-file=token=/dev/stdin
+  issue_token
   k delete pod -l app.kubernetes.io/component=server --wait=true
   k rollout status deployment/rock-server --timeout=90s
   k wait --for=condition=Ready pod -l app.kubernetes.io/component=server --timeout=90s
 fi
 start_forward
 replay
-fault=$(k get pods -l app=rock-fault -o jsonpath='{.items[0].metadata.name}')
-k wait --for=jsonpath='{.reason}'=BackOff events --field-selector "reason=BackOff,involvedObject.name=$fault" --timeout=80s
-oldUID=$(k get pod "$fault" -o json | jq -er 'select(.status.containerStatuses[0] | .ready == false and .restartCount > 0) | .metadata.uid')
-echo "Fault: $fault $oldUID"
+wait_fault
 browser failed
-k set env deployment/rock-fault STATE=recovered
-k rollout status deployment/rock-fault --timeout=80s
-newUID=$(k get pod -l app=rock-fault -o json | jq -er '.items[] | select(.status.containerStatuses[0].ready) | .metadata.uid')
-[[ $oldUID != "$newUID" ]]
-echo "Recovered: $newUID"
+if [[ $resources == 1 ]]; then
+  stop_forward
+  return 0
+fi
+recover_fault
 browser recovered
 if [[ ${ROCK_DRILL_NAV:-0} == 1 ]]; then
   (
@@ -90,9 +85,7 @@ browser offline
 stop_forward
 h upgrade rock "${upgrade:-$chart}" --reset-values "${values[@]}" "${candidate[@]}" --set headlamp.enabled=false
 [[ -z $(k get deployment,service,networkpolicy rock-headlamp --ignore-not-found -o name) ]]
-k get secret reader-token -o name
-k delete sa drill-reader
-k delete secret reader-token
+remove_reader
 start_forward
 replay
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$ROCK_DRILL_ORIGIN/headlamp/") == 404 ]]

@@ -2,8 +2,8 @@ apiVersion: v2
 name: rock
 description: Rock server with embedded Web UI, API and delivery controllers
 type: application
-version: 0.3.2-rc.4
-appVersion: "0.3.2-rc.4"
+version: 0.4.0-rc.1
+appVersion: "0.4.0-rc.1"
 home: https://github.com/Astro24002/Rock
 sources:
   - https://github.com/Astro24002/Rock
@@ -13,4 +13,4 @@ dependencies:
     repository: oci://registry-1.docker.io/bitnamicharts
     condition: mariadb.enabled
 annotations:
-  rock.dev/database-schema: "52"
+  rock.dev/database-schema: "53"

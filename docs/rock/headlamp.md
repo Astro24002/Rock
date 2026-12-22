@@ -27,18 +27,35 @@ Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间�
 
 ## v0.4.0：原生核心可用
 
-入口不变，替换工作区内容。用户从应用或环境进入时保留团队、环境和应用绑定；后端重新核验归属，不能信任浏览器提交的 namespace、资源名或 UID。没有有效绑定时返回无可见资源，不回退到全局集群。
+入口不变，替换工作区内容。展示当前团队授权 Namespace 中的全部受支持资源，不以应用绑定或 Rock 发布记录作为可见条件。每个 Namespace 独占分配给一个团队，团队和逻辑环境均可包含多个 Namespace。R4 只使用运维预置的只读授权，不建设分配页面或修改环境模型。服务端校验成员、授权、Namespace UID 和资源范围，无授权时不回退到全局集群。
 
 | 核心页面 | 必需能力 |
 | --- | --- |
-| 资源概览与详情 | Deployment → ReplicaSet → Pod → 容器；期望和实际镜像、就绪数、重启原因、脱敏 YAML。按允许字段构造视图，不直接输出原始对象。 |
+| 资源概览与详情 | Pod、Deployment、ReplicaSet、StatefulSet、DaemonSet、Job、CronJob；期望和实际镜像、就绪数、重启原因、脱敏 YAML。按允许字段构造视图，不直接输出原始对象。 |
+| 网络、配置、存储 | Service、Ingress、ConfigMap、Secret（仅元数据）、PVC。只读，不处理写入和接管。 |
 | 实例排障 | 按 UID 读取事件、有界容器日志与刷新结果；沿用 [D4 日志与审计约束](operations.md#运行数据)。失联、过期、无权限和无数据分别展示。 |
 | 应用关联 | 从应用版本定位工作负载和实例，回到发布记录；基础资源拓扑不冒充网络流量图。展示 CPU、内存，缺少指标源时明确不可用。 |
 
-- Rock Web 只请求 Rock API；Go 后端复用已有绑定、运行快照和审计，使用受限只读凭证访问 Kubernetes。按[四角色](product.md#团队权限)、环境和资源归属授权。只读成员不可读实例日志，平台身份不自动取得团队权限。拒绝时不能降级到共享凭证。
+- Rock Web 只请求 Rock API；Go 后端使用受限的本集群服务账号访问 Kubernetes，已有绑定和运行快照仅用于关联。按[四角色](product.md#团队权限)和 Namespace 归属授权。只读成员不可读实例日志，平台身份不自动取得团队权限。拒绝时不能降级到共享凭证。
 - 可以移植上游代码。按文件记录上游地址、Commit、路径、许可、版权及修改，保留必要声明并补回归测试。不得以 Headlamp API、服务、共享凭证或运行时作为原生模块依赖。
-- 迁移中每项原生功能都应能在停用 Headlamp 后单独验证。升级完成后移除嵌入、代理、临时 Chart 资源及凭证引用；提供旧 values 清理与凭证撤销步骤。回退不得静默重新打开管理员入口。
-- **不阻塞 v0.4.0**：完整资源类型覆盖、网络和存储管理、Secret 明文、资源编辑、终端、多集群、监控体系扩建。未迁移的 Headlamp 高级入口随组件退出，不预设后续开发承诺。
+- 暂缓删除 Headlamp 兼容功能。切换原生模式的实例不再加载嵌入页，停用代理、临时 Chart 资源及凭证引用；撤销专用 Token。回退不得静默重新打开管理员入口。
+- **不在 v0.4.0 范围内**：完整资源类型覆盖、Secret 明文、资源编辑、终端、多集群、监控体系扩建、平台管理工作台和 Docker Compose。
+
+### 迁移期原生只读接口
+
+配置和最小权限见 [Chart 说明](../../charts/rock/README.md#原生资源只读访问)。启用 `resourcePolicyConfigMap` 后，使用当前登录会话和匹配路径的 `X-Active-Team-Id`。普通列表对四种有效团队角色开放，不接受额外查询参数。
+
+- `GET /v1/teams/:team_id/resources/namespaces` 返回授权文件中的名称列表，不代表集群可达。空授权返回空数组。
+- `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind` 返回 `items` 和 `observed_at`。支持 `pods`、`deployments`、`replicasets`、`statefulsets`、`daemonsets`、`jobs`、`cronjobs`、`services`、`ingresses`、`configmaps`、`secrets`、`persistentvolumeclaims`。查询前后校验 Namespace UID 和 Active 状态，返回前复核授权、会话和成员资格。只传允许字段，不含原始对象和凭证。
+- `configmaps` 和 `secrets` 仅使用 Kubernetes `PartialObjectMetadataList`，禁止协商回退，返回名称、UID、创建时间和删除中标记。Secret 需要对应 Namespace 的 `secret_metadata: true` 和单独的 `list secrets` 权限，默认拒绝。授权前注意：Kubernetes 本身不提供仅限 Secret 元数据的 RBAC，须评估服务账号能读取完整对象的风险。禁止通过后续 YAML、拓扑等接口绕过相同限制。
+- 请求 Kubernetes 最多 15 秒，每页请求 100 条、最多 25 页、每页上限 8 MiB。拒绝访问为 403，同名重建或游标失效为 409，超限为 413，配置或连接异常为 503；整次失败不返回半份列表。ConfigMap 投射存在传播延迟，紧急撤权需同步移除对应 RBAC 绑定。
+
+在列表路径后追加 `/:name/:uid/:action`，只允许以下只读动作：
+
+- `yaml` 重读列表并匹配名称、UID，渲染允许字段摘要，不是可重新部署的清单。Secret、ConfigMap 无内容字段。
+- `events`、`topology` 面向七种工作负载。事件限定 `involvedObject.uid`，不回传消息原文。拓扑只沿控制器引用关联，应用映射须匹配团队、Namespace UID、当前代次与有效观测中的 Pod 名称和 UID。无绑定时只显示归属树，不创建应用。
+- `metrics` 仅 Pod，读取 `metrics.k8s.io`。窗口不属于该实例或无样本时返回 503，不回填零值。
+- `logs/:container` 仅 Pod，要求非只读角色、`logs: true`、`get pods/log`，不支持跟随。限定最近 900 秒、200 行、64 KiB。前后校验资源与授权。独立表 `resource_log_access` 只记录主体、成员关系、团队、Namespace、Pod UID、容器、时间和结果，`requested` 转 `read` 或 `denied`。写入失败拒绝返回日志，异常中断可能保留 `requested` 待检查。
 
 ## 两次验收使用同一故障
 

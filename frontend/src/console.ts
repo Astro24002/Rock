@@ -22,8 +22,9 @@ const router = createRouter({
 })
 router.beforeEach(async to => {
   await session.initialize(to.query.team)
-  if (to.meta.feature === 'headlamp' && session.user?.headlamp !== true) {
-    return {path:'/workbench', replace:true}
+  if (to.meta.feature === 'headlamp') {
+    if (!session.resourceTitle) return {path:'/workbench', replace:true}
+    to.meta.title = session.resourceTitle
   }
   if (session.user && to.meta.access === 'admin' && !session.admin) {
     if (!session.denied) session.error = session.team ? '仅团队管理员可管理环境。' : '请先选择具有管理权限的团队。'

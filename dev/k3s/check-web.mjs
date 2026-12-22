@@ -9,6 +9,8 @@ const username = process.env.ROCK_DRILL_LOGIN || 'admin@example.com'
 const teamID = process.env.ROCK_DRILL_TEAM || '22222222-2222-4222-8222-222222222222'
 const origin = process.env.ROCK_DRILL_ORIGIN || 'http://127.0.0.1:8090'
 const tls = origin.startsWith('https://')
+const resourceDrill = process.env.ROCK_DRILL_RESOURCES === '1'
+const nativeNS = resourceDrill && process.env.ROCK_DRILL_NAMESPACE
 const compareWeb = mode === 'server' && process.env.ROCK_DRILL_COMPARE_WEB === '1'
 const web = 'backend/internal/controlplane/web'
 const entries = compareWeb ? JSON.parse(readFileSync(`${web}/dist/routes.json`)) : []
@@ -78,7 +80,7 @@ const replay = await request('/v1/teams', 200, {method:'POST',
 const operation = (await replay.json()).data.operation_id
 assert.match(operation, /^[0-9a-f-]{36}$/)
 if (process.env.ROCK_DRILL_OPERATION) assert.equal(operation, process.env.ROCK_DRILL_OPERATION)
-if (process.env.ROCK_DRILL_HEADLAMP === '1') {
+if (process.env.ROCK_DRILL_HEADLAMP === '1' || resourceDrill) {
   const team = `/v1/teams/${teamID}`
   const scoped = {...headers,cookie,'X-Active-Team-Id':teamID}
   async function read(path) {
@@ -125,6 +127,11 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     const page = await browser.newPage({ viewport: {width: 1366, height: 768} })
     page.setDefaultTimeout(20000)
     const failures = []
+    const proxyAttempt = url => {
+      if (nativeNS && /^\/headlamp(?:\/|$)/.test(new URL(url).pathname)) failures.push('Headlamp traffic')
+    }
+    page.context().on('request', req => proxyAttempt(req.url()))
+    page.on('websocket', socket => proxyAttempt(socket.url()))
     page.on('pageerror', error => failures.push(error.name))
     page.on('requestfailed', req => console.error(new URL(req.url()).pathname, req.failure()?.errorText))
     async function submitAuth(path, expected) {
@@ -138,7 +145,8 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     }
     await page.goto(`${origin}/register`)
     await page.fill('#register-name', 'Rock drill')
-    await page.fill('#register-email', `drill-${Date.now()}@example.com`)
+    const roleFixture = nativeNS && process.env.ROCK_DRILL_OLD_UID && !process.env.ROCK_DRILL_REVOKED
+    await page.fill('#register-email', roleFixture ? `${nativeNS}@example.com` : `drill-${Date.now()}@example.com`)
     await page.fill('#register-password', password)
     await page.fill('#register-confirm', 'different')
     await page.click('#login-submit')
@@ -154,7 +162,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     await submitAuth('login', 200)
     await page.waitForURL(`${origin}/workbench`)
     await page.locator('#account-display-name').waitFor()
-    if (username === 'admin') {
+    if (username === 'admin' && !nativeNS) {
       assert.ok(me.headlamp && me.headlamp_unconfigured)
       let calls = 0
       page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/headlamp/')) calls++ })
@@ -166,6 +174,10 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     }
     const auth = (await page.context().cookies(origin)).find(c => c.name === 'rock_session')
     assert.ok(auth && auth.httpOnly && auth.sameSite === 'Strict' && auth.secure === tls)
+    if (nativeNS) {
+      const { checkResources } = await import('./check-resources.mjs')
+      await checkResources(page, me, origin, teamID, nativeNS)
+    }
     await page.click('.side-link[href="/projects"]')
     await page.reload()
     await page.locator('#account-display-name').waitFor()

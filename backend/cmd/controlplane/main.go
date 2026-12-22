@@ -31,6 +31,7 @@ import (
 	"rock/internal/controlplane/persistence"
 	"rock/internal/controlplane/projectci"
 	"rock/internal/controlplane/repobrowse"
+	"rock/internal/controlplane/resources"
 	"rock/internal/controlplane/scope"
 	"rock/internal/controlplane/team"
 	"rock/internal/controlplane/telemetry"
@@ -185,7 +186,13 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	}
 	projectStore := persistence.NewProjectCIStore(repository, vault)
 	argo := projectci.NewArgoClient(nil)
+	var reader httpapi.ResourceReader
+	if file := os.Getenv("ROCK_RESOURCE_POLICY_FILE"); file != "" {
+		reader = resources.New(file)
+	}
 	return httpapi.NewRouter(httpapi.Dependencies{
+		Resources:           reader,
+		ResourceStore:       projectStore,
 		HeadlampDisabled:    os.Getenv("ROCK_HEADLAMP_ENABLED") == "false",
 		HeadlampURL:         os.Getenv("ROCK_HEADLAMP_URL"),
 		HeadlampTokenFile:   os.Getenv("ROCK_HEADLAMP_TOKEN_FILE"),

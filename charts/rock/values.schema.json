@@ -3,6 +3,12 @@
   "type": "object",
   "required": ["image", "publicOrigin", "existingSecret", "mariadb", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
   "not": {"required": ["nginx"]},
+  "$comment": "With a resource policy, server.yaml rejects any active Headlamp Secret with a disable instruction.",
+  "if": {"properties": {
+    "resourcePolicyConfigMap": {"const": ""},
+    "headlamp": {"properties": {"enabled": {"const": true}, "existingSecret": {"minLength": 1}}}
+  }},
+  "then": {"properties": {"headlamp": {"properties": {"trustedUsersOnly": {"const": true}}}}},
   "properties": {
     "databaseRestore": {"type": "boolean"},
     "mariadb": {
@@ -43,11 +49,8 @@
           }
         }
       },
-      "if": {"properties": {"enabled": {"const": true}}},
-      "then": {"oneOf": [
-        {"properties": {"trustedUsersOnly": {"const": false}, "existingSecret": {"const": ""}}},
-        {"properties": {"trustedUsersOnly": {"const": true}, "existingSecret": {"minLength": 1}}}
-      ]}
+      "if": {"properties": {"enabled": {"const": true}, "trustedUsersOnly": {"const": true}}},
+      "then": {"properties": {"existingSecret": {"minLength": 1}}}
     },
     "service": {
       "type":"object", "required":["port"], "additionalProperties":false,
@@ -85,6 +88,10 @@
     "directDeployments": {"type": "boolean"},
     "runtimeObserver": {"type": "boolean"},
     "runtimeLogs": {"type": "boolean"},
+    "resourcePolicyConfigMap": {
+      "type": "string", "maxLength": 253,
+      "pattern": "^$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"
+    },
     "migrations": {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}},
     "serviceAccountName": {"type": "string", "maxLength": 253, "pattern": "^$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"},
     "bootstrap": {"type": "object", "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}}}

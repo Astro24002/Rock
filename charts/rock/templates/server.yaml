@@ -1,5 +1,8 @@
 {{- $origin := trimSuffix "/" .Values.publicOrigin }}
 {{- $headlamp := and .Values.headlamp.enabled .Values.headlamp.existingSecret }}
+{{- if and .Values.resourcePolicyConfigMap $headlamp }}
+{{- fail "resourcePolicyConfigMap conflicts with Headlamp access; set headlamp.enabled=false" }}
+{{- end }}
 {{- $octet := `(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])` }}
 {{- $private := printf `(10\.%s|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.%s\.%s` $octet $octet $octet }}
 {{- $http := printf `^http://(localhost|127\.0\.0\.1|%s)(:[1-9][0-9]{0,4})?$` $private }}
@@ -107,6 +110,10 @@ spec:
               value: {{ .Values.runtimeObserver | quote }}
             - name: ROCK_RUNTIME_LOGS
               value: {{ .Values.runtimeLogs | quote }}
+            {{- if .Values.resourcePolicyConfigMap }}
+            - name: ROCK_RESOURCE_POLICY_FILE
+              value: /resource-policy/namespaces.json
+            {{- end }}
             - name: ROCK_HEADLAMP_ENABLED
               value: {{ .Values.headlamp.enabled | quote }}
             {{- if $headlamp }}
@@ -139,6 +146,11 @@ spec:
             - name: kubernetes-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
+            {{- if .Values.resourcePolicyConfigMap }}
+            - name: resource-policy
+              mountPath: /resource-policy
+              readOnly: true
+            {{- end }}
             {{- if $headlamp }}
             - name: headlamp
               mountPath: /headlamp
@@ -167,6 +179,14 @@ spec:
                   items:
                     - path: namespace
                       fieldRef: {fieldPath: metadata.namespace}
+        {{- with .Values.resourcePolicyConfigMap }}
+        - name: resource-policy
+          configMap:
+            name: {{ . | quote }}
+            items:
+              - key: namespaces.json
+                path: namespaces.json
+        {{- end }}
         {{- if $headlamp }}
         - name: headlamp
           secret:

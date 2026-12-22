@@ -564,7 +564,11 @@
         if(logs&&deliveryAccess.deliver(member())&&!s.error&&pod.phase!=='Terminating'){
           action=text('button','查看日志','ci-run-select');action.type='button';action.onclick=()=>showLog(item.binding_id,pod);
         }
-        row(grid,caption(pod.name,pod.node),digest,pod.phase||'未知',pod.ready?'是':'否',String(pod.restarts),action);
+        const instance=caption(pod.name,pod.node);
+        if(state.user.native_resources&&pod.uid&&item.namespace&&!s.error){
+          instance.firstChild.replaceWith(link(pod.name,'/runtime/resources?'+new URLSearchParams({team,namespace:item.namespace,pod_uid:pod.uid})));
+        }
+        row(grid,instance,digest,pod.phase||'未知',pod.ready?'是':'否',String(pod.restarts),action);
       }
       section.append(c.instances?.length?grid:text('p','未发现归属该组件的实例。'));content.append(section);
     }

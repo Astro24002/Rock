@@ -56,7 +56,7 @@
   });
 
   function permitted(path) {
-    if (path === '/runtime/resources') return state.user?.headlamp === true;
+    if (path === '/runtime/resources') return state.user?.native_resources === true || state.user?.headlamp === true;
     if (path.startsWith('/team/')) {
       return state.user && RockRoles.has(selectedMembership(), 'admin');
     }
@@ -66,7 +66,9 @@
 
   function syncAccess() {
     identityReady = true;
-    sidebar.querySelector('[href="/runtime/resources"]').hidden = !permitted('/runtime/resources');
+    const resources = sidebar.querySelector('[href="/runtime/resources"]');
+    resources.hidden = !permitted('/runtime/resources');
+    resources.replaceChildren(resources.querySelector('svg'), state.user?.native_resources === true ? '资源管理' : 'Headlamp');
     search.close();
     if (state.user && !permitted(currentPath)) navigate('/workbench', {replace: true});
     else requestAnimationFrame(revealActiveLink);

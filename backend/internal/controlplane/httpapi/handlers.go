@@ -24,6 +24,7 @@ import (
 )
 
 type handlers struct {
+	nativeResources                bool
 	headlampVisible                bool
 	headlampEnabled                bool
 	discoveryStore                 DiscoveryStore
@@ -74,6 +75,7 @@ type handlers struct {
 }
 
 type userDTO struct {
+	NativeResources      bool   `json:"native_resources,omitempty"`
 	Headlamp             bool   `json:"headlamp,omitempty"`
 	HeadlampUnconfigured bool   `json:"headlamp_unconfigured,omitempty"`
 	PlatformAdmin        bool   `json:"platform_admin"`
@@ -123,6 +125,7 @@ func (h handlers) me(c *gin.Context) {
 		return
 	}
 	writeSuccess(c, http.StatusOK, userDTO{
+		NativeResources:      h.nativeResources,
 		Headlamp:             h.headlampVisible,
 		HeadlampUnconfigured: h.headlampVisible && !h.headlampEnabled,
 		PlatformAdmin:        admin,

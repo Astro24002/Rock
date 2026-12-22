@@ -23,8 +23,8 @@ const account = ref<HTMLDetailsElement>()
 const search = ref<HTMLDialogElement>()
 const query = ref('')
 const busy = ref(false)
-const allowed = computed(() => pages.filter(p => p.label && (!p.feature || session.user?.headlamp === true) && (!p.access ||
-  (p.access === 'platform' ? session.user?.platform_admin : session.admin))))
+const allowed = computed(() => pages.map(p => p.feature === 'headlamp' ? {...p, label:session.resourceTitle} : p)
+  .filter(p => p.label && (!p.access || (p.access === 'platform' ? session.user?.platform_admin : session.admin))))
 const groups = computed(() => {
   const links = allowed.value.filter(p => p.icon && p.group)
   return Array.from(new Set(links.map(p => p.group)), name => ({name, links: links.filter(p => p.group === name)}))

@@ -1,0 +1,170 @@
+# Sourced only by the isolated loopback K3s Helm drill.
+[[ $resources == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && -z $bundled ]]
+native=("${values[@]}" "${candidate[@]}" --set headlamp.enabled=false,resourcePolicyConfigMap=rock-resource-policy)
+if [[ -z $upgrade ]]; then
+  [[ $ROCK_DRILL_LOGIN == admin ]]
+  # Bootstrap generates a random team ID. Install native from revision one with no grants.
+  k create configmap rock-resource-policy --from-literal='namespaces.json=[]' --save-config
+  h install rock "$chart" "${native[@]}" --set bootstrap.enabled=true
+  first_login
+elif [[ -n $oldServer ]]; then
+  [[ $ROCK_DRILL_LOGIN != admin ]]
+  source dev/k3s/drill-headlamp.sh
+else
+  [[ $ROCK_DRILL_LOGIN != admin ]]
+  h install rock "$chart" "${values[@]}" "${candidate[@]}" --set-string "image.digest=$ROCK_RC2_DIGEST" --set bootstrap.enabled=true
+  first_login
+  ROCK_DRILL_COMPARE_WEB=0 check rock-server 80 server "$ROCK_RC2_DIGEST"
+fi
+
+policy=$(jq -cn --arg team "$ROCK_DRILL_TEAM" --arg ns "$ns" --arg uid "$uid" '[{team_id:$team,namespace:$ns,uid:$uid,secret_metadata:true,logs:true}]')
+k create configmap rock-resource-policy --from-literal="namespaces.json=$policy" --dry-run=client -o json | k apply -f -
+if [[ -n $upgrade ]]; then
+  h upgrade rock "$upgrade" --reset-values "${native[@]}" --set bootstrap.enabled=false
+else
+  # Pick up the new projection without waiting for the kubelet sync interval.
+  k rollout restart deployment/rock-server
+  k rollout status deployment/rock-server --timeout=90s
+fi
+schema=53
+remove_reader
+[[ -z $(k get deployment,service,networkpolicy rock-headlamp --ignore-not-found -o name) ]]
+if [[ -n $(k get pod -l app.kubernetes.io/component=headlamp -o name) ]]; then
+  k wait --for=delete pod -l app.kubernetes.io/component=headlamp --timeout=60s
+fi
+k get deployment rock-server -o json | jq -e '
+  .spec.template.spec | .serviceAccountName=="rock-server" and
+  all(.volumes[]; .name!="headlamp" and .secret.secretName!="reader-token") and
+  all(.containers[].env[]; .name!="ROCK_HEADLAMP_URL" and .name!="ROCK_HEADLAMP_TOKEN_FILE")' >/dev/null
+echo 'Native: no Headlamp workload, proxy credentials or trial reader'
+# The namespace owns both cluster-scoped objects, including on failed upgrades.
+owned_by_drill() {
+  jq --arg ns "$ns" --arg uid "$uid" '.metadata.ownerReferences=[{apiVersion:"v1",kind:"Namespace",name:$ns,uid:$uid}]' | kube create -f -
+}
+kube create clusterrole "$ns-uid" --verb=get --resource=namespaces --resource-name="$ns" --dry-run=client -o json | owned_by_drill
+kube create clusterrolebinding "$ns-uid" --clusterrole="$ns-uid" --serviceaccount="$ns:rock-server" --dry-run=client -o json | owned_by_drill
+k create -f - <<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: workload-reader}
+rules:
+  - {apiGroups: [''], resources: [services, configmaps, secrets, persistentvolumeclaims, events], verbs: [list]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses], verbs: [list]}
+  - {apiGroups: [''], resources: [pods], verbs: [get, list]}
+  - {apiGroups: [apps], resources: [deployments, replicasets, daemonsets, statefulsets], verbs: [get, list]}
+  - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [get, list]}
+  - {apiGroups: [''], resources: [pods/log], verbs: [get]}
+  - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [get]}
+YAML
+k create rolebinding workload-reader --role=workload-reader --serviceaccount="$ns:rock-server"
+k create deployment external-demo --image=example.invalid/demo:v1 --replicas=0 --dry-run=client -o json |
+  jq '.spec.template.spec.containers[0].env=[{name:"DEMO",value:"private-drill-marker"}]' | k create -f -
+# Exercise YAML for otherwise empty kinds without launching any additional Pods.
+k get deployment external-demo -o json | jq --arg ns "$ns" '
+  .spec.template.spec as $pod |
+  def controller($kind;$name;$extra): {apiVersion:"apps/v1",kind:$kind,metadata:{name:$name},spec:({
+    selector:{matchLabels:{app:$name}},template:{metadata:{labels:{app:$name}},spec:$pod}} + $extra)};
+  {suspend:true,template:{spec:($pod + {restartPolicy:"Never"})}} as $job |
+  {apiVersion:"v1",kind:"List",items:[
+    controller("StatefulSet";"drill-stateful";{replicas:0,serviceName:"drill-service"}),
+    (controller("DaemonSet";"drill-daemon";{}) | .spec.template.spec.nodeSelector={"rock.dev/drill":$ns}),
+    {apiVersion:"batch/v1",kind:"Job",metadata:{name:"drill-job"},spec:$job},
+    {apiVersion:"batch/v1",kind:"CronJob",metadata:{name:"drill-cron"},spec:{suspend:true,schedule:"0 0 * * *",jobTemplate:{spec:$job}}}
+  ]}' | k create -f -
+# No selector or endpoints. Both class names belong only to this drill and are never created.
+k create -f - <<YAML
+apiVersion: v1
+kind: Service
+metadata: {name: drill-service}
+spec:
+  type: ClusterIP
+  ports: [{name: http, protocol: TCP, port: 8080, targetPort: 9080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: drill-ingress}
+spec:
+  ingressClassName: missing-$ns
+  rules:
+    - host: $ns.invalid
+      http:
+        paths:
+          - path: /drill
+            pathType: Prefix
+            backend:
+              service: {name: drill-service, port: {number: 8080}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: drill-config
+  annotations: {drill.invalid/private-drill-config-note: private-drill-config-annotation}
+data: {private-drill-config-key: private-drill-config-value}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: drill-secret
+  annotations: {drill.invalid/private-drill-secret-note: private-drill-secret-annotation}
+type: Opaque
+stringData: {private-drill-secret-key: private-drill-secret-value}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: drill-pvc}
+spec:
+  storageClassName: missing-$ns
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Mi}
+YAML
+if [[ -z $oldServer ]]; then wait_fault; fi
+[[ $oldUID =~ ^[0-9a-f-]{36}$ ]]
+export ROCK_DRILL_NAMESPACE=$ns ROCK_DRILL_POD_UID=$oldUID ROCK_DRILL_POD_NAME=$oldName
+check rock-server 80 server
+adminID=$(sql "SELECT user_id FROM team_memberships WHERE team_id='$ROCK_DRILL_TEAM' AND source='bootstrap'")
+[[ $adminID =~ ^[0-9a-f-]{36}$ ]]
+audit_count() {
+  sql "SELECT COUNT(*) FROM resource_log_access WHERE team_id='$ROCK_DRILL_TEAM' AND actor_id='$1'
+    AND namespace='$ns' AND pod_uid='$2' AND container='demo' AND outcome='$3'"
+}
+[[ $(audit_count "$adminID" "$oldUID" read) -gt 0 ]]
+recover_fault
+export ROCK_DRILL_OLD_UID=$oldUID ROCK_DRILL_OLD_NAME=$oldName ROCK_DRILL_POD_UID=$newUID ROCK_DRILL_POD_NAME=$newName
+check rock-server 80 server
+[[ $(audit_count "$adminID" "$newUID" read) -gt 0 ]]
+[[ $(audit_count "$adminID" "$oldUID" denied) -ge 2 ]]
+
+# Use the non-platform account registered by Chromium in this disposable DB only.
+actor=$(sql "SELECT id FROM users WHERE email='$ns@example.com'")
+other=$(sql "SELECT id FROM teams WHERE slug='drill-replay'")
+[[ $actor =~ ^[0-9a-f-]{36}$ && $other =~ ^[0-9a-f-]{36}$ && $actor != "$adminID" && $other != "$ROCK_DRILL_TEAM" ]]
+[[ $(kube get ns "$ns" -o jsonpath='{.metadata.uid}') == "$uid" ]]
+sql "INSERT INTO team_memberships (id,team_id,user_id,role,status,effective_at,source,created_at,updated_at)
+  SELECT UUID(),id,'$actor','viewer','active',UTC_TIMESTAMP(6),'resource-drill',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
+  FROM teams WHERE id IN ('$ROCK_DRILL_TEAM','$other')"
+member="user_id='$actor' AND team_id='$ROCK_DRILL_TEAM' AND source='resource-drill' AND status='active'"
+ip=$(k get svc rock-server -o jsonpath='{.spec.clusterIP}')
+role_probe() {
+  printf '%s' "$password" | node dev/k3s/check-resource-role.mjs "http://$ip:80" "$actor" "$other" "$1"
+}
+for role in admin developer release_manager viewer; do
+  sql "UPDATE team_memberships SET role='$role',version=version+1 WHERE $member"
+  outcome=read
+  if [[ $role == viewer ]]; then outcome=denied; fi
+  before=$(audit_count "$actor" "$newUID" "$outcome")
+  role_probe "$role"
+  [[ $(audit_count "$actor" "$newUID" "$outcome") -eq $((before+1)) ]]
+  echo "Audit: $role $outcome on $newUID"
+done
+sql "UPDATE team_memberships SET status='revoked',version=version+1 WHERE $member"
+role_probe revoked
+before=$(audit_count "$adminID" "$newUID" denied)
+k delete rolebinding workload-reader
+export ROCK_DRILL_REVOKED=1
+check rock-server 80 server
+[[ $(audit_count "$adminID" "$newUID" denied) -eq $((before+1)) ]]
+[[ $(sql "SELECT COUNT(*) FROM resource_log_access WHERE outcome='requested'") == 0 ]]
+h history rock
+h uninstall rock --wait --timeout 2m
+echo 'PASS: native diagnostics, recovery, four roles, audit, revocation and delivery replay'

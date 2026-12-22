@@ -54,6 +54,8 @@ mariadb:
                 app.kubernetes.io/instance: "{{ .Release.Name }}"
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
+# Existing ConfigMap with namespaces.json for native resources (post-rc.4 builds only).
+resourcePolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.
 directDeployments: false
 runtimeObserver: false
