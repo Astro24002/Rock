@@ -7,5 +7,10 @@ appVersion: "0.3.1"
 home: https://github.com/Astro24002/Rock
 sources:
   - https://github.com/Astro24002/Rock
+dependencies:
+  - name: mariadb
+    version: "28.1.11"
+    repository: oci://registry-1.docker.io/bitnamicharts
+    condition: mariadb.enabled
 annotations:
   rock.dev/database-schema: "52"

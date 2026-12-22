@@ -103,10 +103,44 @@ candidate = version(chart)
 assert re.fullmatch(r'0\.3\.\d+', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
-fresh = render(chart)
+external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
+fresh = render(chart, *external)
 assert set(fresh) == {('Deployment', 'rock-server'), ('Service', 'rock-server'),
                       ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
 workload(fresh, 'rock-server', 80, 'rock-secret', server_image)
+if external:
+    assert 'initContainers' not in fresh['Deployment', 'rock-server']['template']['spec']
+    assert 'migration-url' in str(fresh['Job', 'rock-migrate'])
+    assert 'database-dsn' in str(fresh['Job', 'rock-bootstrap'])
+    for options, host, port, user, database, secret in [
+        ([], 'rock-mariadb', 3306, 'rock', 'rock', 'rock-mariadb-auth'),
+        (['mariadb.fullnameOverride=db,mariadb.primary.service.ports.mysql=3307',
+          'mariadb.auth.database=platform,mariadb.auth.username=app,mariadb.auth.existingSecret=db-auth'],
+         'db', 3307, 'app', 'platform', 'db-auth'),
+    ]:
+        objects = render(chart, *options)
+        assert not any(kind in ('Job', 'Secret') for kind, _ in objects)
+        db = objects['StatefulSet', host]
+        assert db['volumeClaimTemplates'][0]['spec']['resources']['requests']['storage'] == '8Gi'
+        assert '@sha256:' in db['template']['spec']['containers'][0]['image']
+        assert objects['Service', host]['ports'][0]['port'] == port
+        pod = objects['Deployment', 'rock-server']['template']['spec']
+        assert [c['name'] for c in pod['initContainers']] == ['wait-database', 'migrate', 'bootstrap']
+        assert 'mariadb-root-password' not in str(pod) and 'database-dsn' not in str(pod)
+        for c in pod['initContainers'] + pod['containers']:
+            assert c['image'] == server_image
+            password, dsn = c['env'][:2]
+            assert password['name'] == 'ROCK_DB_PASSWORD'
+            assert password['valueFrom']['secretKeyRef'] == {'name': secret, 'key': 'mariadb-password'}
+            base = f'{user}:$(ROCK_DB_PASSWORD)@tcp({host}:{port})/{database}'
+            if c['name'] == 'migrate':
+                assert dsn == {'name': 'MIGRATION_URL', 'value': f'mysql://{base}?multiStatements=true'}
+            else:
+                assert dsn == {'name': 'ROCK_CONTROL_PLANE_DATABASE_DSN', 'value': f'{base}?parseTime=true&loc=UTC'}
+    for bad in ('mariadb.auth.existingSecret=', 'mariadb.auth.existingSecret=rock-secret',
+                'mariadb.auth.username=root', 'mariadb.auth.password=secret',
+                'mariadb.architecture=replication', 'mariadb.primary.persistence.enabled=false'):
+        render(chart, bad, reject=True)
 digest = 'sha256:' + 'a' * 64
 tls_options = ('ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert',
                'publicOrigin=https://rock.example.com,service.port=8888',
@@ -143,14 +177,14 @@ for baseline in sys.argv[2:]:
         assert candidate not in ('0.2.0', previous)
         for name, port, options in [('rock-server', 80, []), ('rock-api', 8090, [legacy])]:
             before = render(baseline, *options, 'existingSecret=custom-config')
-            after = render(chart, *options, 'existingSecret=custom-config', ENABLE)
+            after = render(chart, *external, *options, 'existingSecret=custom-config', ENABLE)
             assert workload(before, name, port, 'custom-config', 'rock-server:' + previous) == workload(
                 after, name, port, 'custom-config', server_image)
         continue
     assert previous == '0.1.0', previous
     for secret in ('rock-config', 'custom-config'):
         before = render(baseline, *([] if secret == 'rock-config' else [f'existingSecret={secret}']))
-        after = render(chart, legacy, f'existingSecret={secret}')
+        after = render(chart, *external, legacy, f'existingSecret={secret}')
         assert ('Service', 'rock-nginx') in before and ('Service', 'rock-nginx') not in after
         assert workload(before, 'rock-api', 8090, secret, 'rock-controlplane:0.1.0') == workload(
             after, 'rock-api', 8090, secret, server_image)

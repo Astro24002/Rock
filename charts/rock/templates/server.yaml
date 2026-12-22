@@ -19,6 +19,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "rock.serverName" . }}
+  annotations:
+    rock.dev/database-mode: {{ ternary "bundled" "external" .Values.mariadb.enabled | quote }}
   namespace: {{ .Release.Namespace | quote }}
   labels: {{- include "rock.serverLabels" . | nindent 4 }}
     {{- include "rock.versionLabels" . | nindent 4 }}
@@ -38,6 +40,37 @@ spec:
       {{- with .Values.serviceAccountName }}
       serviceAccountName: {{ . | quote }}
       {{- end }}
+      {{- $bootstrap := and .Values.mariadb.enabled .Release.IsInstall .Values.bootstrap.enabled }}
+      {{- if .Values.mariadb.enabled }}
+      # Pre-install hooks cannot reach a database installed by the same release.
+      initContainers:
+        - name: wait-database
+          {{- include "rock.container" . | nindent 10 }}
+          command: ["/controlplane-bootstrap"]
+          args: ["-wait-database"]
+          env:
+            {{- include "rock.databaseEnv" (list . false) | nindent 12 }}
+        {{- if .Values.migrations.enabled }}
+        - name: migrate
+          {{- include "rock.container" . | nindent 10 }}
+          command: ["/migrate"]
+          args: ["-path", "/migrations", "-database", "$(MIGRATION_URL)", "up"]
+          env:
+            {{- include "rock.databaseEnv" (list . true) | nindent 12 }}
+        {{- end }}
+        {{- if $bootstrap }}
+        - name: bootstrap
+          {{- include "rock.container" . | nindent 10 }}
+          command: ["/controlplane-bootstrap"]
+          args: ["-skip-initialized", "-manifest", "/bootstrap/bootstrap.json", "-password-file", "/bootstrap/admin-password.txt"]
+          env:
+            {{- include "rock.databaseEnv" (list . false) | nindent 12 }}
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /bootstrap
+              readOnly: true
+        {{- end }}
+      {{- end }}
       containers:
         - name: {{ include "rock.component" . }}
           {{- include "rock.container" . | nindent 10 }}
@@ -45,7 +78,7 @@ spec:
             - name: http
               containerPort: 8090
           env:
-            - {{ include "rock.database" . | indent 14 | trim }}
+            {{- include "rock.databaseEnv" (list . false) | nindent 12 }}
             - name: ROCK_CONTROL_PLANE_PUBLIC_ORIGIN
               value: {{ .Values.publicOrigin | quote }}
             - name: ROCK_CREDENTIAL_KEYRING_FILE
@@ -99,6 +132,13 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- if $bootstrap }}
+        - name: bootstrap
+          secret:
+            secretName: {{ required "bootstrap.existingSecret is required" .Values.bootstrap.existingSecret | quote }}
+            optional: true
+            defaultMode: 0440
+        {{- end }}
         {{- if .Values.headlamp.enabled }}
         - name: headlamp
           secret:

@@ -16,6 +16,14 @@ import (
 	"rock/internal/controlplane/testkit"
 )
 
+func TestWaitDatabaseDoesNotBootstrap(t *testing.T) {
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "rock:secret@tcp(localhost:3306)/rock")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.EqualError(t, run(ctx, []string{"-wait-database"}), "database not ready")
+	require.ErrorContains(t, run(ctx, []string{"-wait-database", "-skip-initialized"}), "cannot be combined")
+}
+
 func TestBootstrapCreatesLoginAtomically(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared&_foreign_keys=on"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
@@ -23,6 +31,8 @@ func TestBootstrapCreatesLoginAtomically(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { sqlDB.Close() })
 	require.NoError(t, persistence.AutoMigrateForTest(db))
+	ctx := context.Background()
+	require.Error(t, initialize(ctx, db, "/missing/manifest", "/missing/password", true))
 	manifest := bootstrap.Manifest{PlatformAdmin: true, GrantReference: "email-login-bootstrap"}
 	manifest.User.ID, manifest.Team.ID = uuid.New(), uuid.New()
 	manifest.User.Email, manifest.User.DisplayName = "admin@example.com", "Administrator"
@@ -38,6 +48,10 @@ func TestBootstrapCreatesLoginAtomically(t *testing.T) {
 	require.NoError(t, db.Exec("DROP TRIGGER reject_login").Error)
 	_, err = applyBootstrap(context.Background(), db, manifest, hash)
 	require.NoError(t, err)
+	require.NoError(t, initialize(ctx, db, "/missing/manifest", "/missing/password", true))
+	require.Error(t, initialize(ctx, db, "/missing/manifest", "/missing/password", false))
+	_, err = applyBootstrap(ctx, db, manifest, hash)
+	require.ErrorIs(t, err, bootstrap.ErrSchemaNotEmpty)
 	accounts := account.Service{Store: persistence.NewRepository(db), Clock: testkit.FixedClock{Time: time.Now().UTC()}}
 	_, _, err = accounts.Login(context.Background(), manifest.User.Email, "123456")
 	require.NoError(t, err)

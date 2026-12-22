@@ -4,7 +4,7 @@
 
 Rock 是面向研发团队的应用交付与运行管理平台。你可以从一次 Git 提交出发，查看 CI 构建和验证结果，确认 Kubernetes 中实际运行的镜像；也可以从异常实例反查最近一次发布，定位变更来源。
 
-[正式版 v0.3.0](https://github.com/Astro24002/Rock/releases/tag/v0.3.0) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
+[正式版 v0.3.1](https://github.com/Astro24002/Rock/releases/tag/v0.3.1) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
 
 ## 从代码提交到应用运行
 
@@ -39,16 +39,15 @@ make controlplane-dev-up
 
 ## 使用 Helm 部署
 
-`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。[v0.3.0 的 Chart 和 Linux amd64 镜像](docs/rock/releases/v0.3.0.md)均可从 GHCR 匿名拉取。
+`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart 和 Linux amd64 镜像见 [v0.3.1 发布说明](docs/rock/releases/v0.3.1.md)。
 
-以下命令只预览资源清单，不会修改集群。v0.3.0 原版 Chart 使用短镜像名，从 GHCR 安装时也需保留 `image.repository` 参数。
+以下命令只预览资源清单，不会修改集群：
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.0 \
-  --namespace rock --set-string image.repository=ghcr.io/astro24002/rock-server
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.1 --namespace rock
 ```
 
-按 [Helm 安装手册](charts/rock/README.md)准备外部 MariaDB 和 Kubernetes Secret，再选择首次安装或原地升级。仅空库首次安装时启用 bootstrap。
+v0.3.1 Chart 新装默认部署 MariaDB；使用自有数据库或**从 v0.3.0 及更早版本升级**时，须设置 `mariadb.enabled=false`。按 [Helm 安装手册](charts/rock/README.md)准备 Secret 和存储。仅空库首次安装时启用 bootstrap。
 
 > [!WARNING]
 > Headlamp 默认关闭。启用后，Rock 会关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，不区分团队和角色。若配置集群管理员令牌，所有登录用户都将获得集群管理员权限。仅限所有用户均可信的专用隔离集群试用。
@@ -76,7 +75,7 @@ git diff --check
 | 交付与运行 | [架构设计](docs/rock/architecture.md) · [制品验证](docs/rock/artifact-plan.md) · [运行与治理](docs/rock/operations.md) · [K3s 演练](dev/k3s/README.md) |
 | 项目维护 | [实施计划](docs/rock/implementation.md) · [任务校验工具](docs/rock/plan.py) · [GitHub Actions 自动发布](docs/rock/releases/README.md) |
 
-GitHub Actions 用于发布 Rock 自身，平台内的工程项目仍由 Argo Workflows 执行 CI。v0.3.1 自动发布流程已通过试跑，尚未正式发布。
+GitHub Actions 用于发布 Rock 自身，平台内的工程项目仍由 Argo Workflows 执行 CI。
 
 ## 许可证
 

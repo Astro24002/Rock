@@ -8,8 +8,33 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Existing Secret keys: database-dsn, migration-url, credential-keyring.json
+# External DB: database-dsn, migration-url, credential-keyring.json.
+# Bundled DB: credential-keyring.json only.
 existingSecret: rock-secret
+# Set enabled=false for an external database, including pre-0.3.1 upgrades.
+mariadb:
+  enabled: true
+  architecture: standalone
+  image:
+    digest: sha256:b2520e465e76d7969c9c8482fa43bfc393fc517f118729dc8d8f73cdec5e4213
+  auth:
+    database: rock
+    username: rock
+    existingSecret: rock-mariadb-auth # mariadb-password and mariadb-root-password
+  primary:
+    extraFlags: "--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci"
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 1Gi}
+    persistence:
+      enabled: true
+      size: 8Gi
+  networkPolicy:
+    allowExternal: false
+    allowExternalEgress: false
+    addExternalClientAccess: false
+    ingressReleaseMatchLabels:
+      app.kubernetes.io/name: rock
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.

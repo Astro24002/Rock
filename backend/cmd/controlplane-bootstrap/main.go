@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -37,26 +38,21 @@ func run(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard)
 	manifestPath := flags.String("manifest", "", "absolute path to bootstrap manifest")
 	passwordPath := flags.String("password-file", "", "absolute path to initial administrator password file")
+	skipInitialized := flags.Bool("skip-initialized", false, "skip initialization if a login account already exists")
+	wait := flags.Bool("wait-database", false, "wait for database connectivity without bootstrapping")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parse arguments: %w", err)
+	}
+	if *wait {
+		if flags.NArg() != 0 || *skipInitialized || *manifestPath != "" || *passwordPath != "" {
+			return errors.New("-wait-database cannot be combined with bootstrap arguments")
+		}
+		return waitDatabase(ctx)
 	}
 	if flags.NArg() != 0 || !filepath.IsAbs(*manifestPath) || !filepath.IsAbs(*passwordPath) {
 		return errors.New("-manifest and -password-file must be absolute paths")
 	}
 
-	manifest, err := readManifest(filepath.Clean(*manifestPath))
-	if err != nil {
-		return err
-	}
-	password, err := os.ReadFile(filepath.Clean(*passwordPath))
-	if err != nil {
-		return errors.New("read initial administrator password file")
-	}
-	hash, err := account.HashPassword(strings.TrimRight(string(password), "\r\n"))
-	clear(password)
-	if err != nil {
-		return err
-	}
 	databaseConfig, err := config.LoadDatabase()
 	if err != nil {
 		return err
@@ -65,7 +61,61 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	return initialize(ctx, db, *manifestPath, *passwordPath, *skipInitialized)
+}
 
+func waitDatabase(ctx context.Context) error {
+	cfg, err := config.LoadDatabase()
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("mysql", cfg.DSN)
+	if err != nil {
+		return errors.New("invalid database configuration")
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
+	defer cancel()
+	for {
+		// Retry a dropped SYN promptly when the database Service gets its first endpoint.
+		attempt, stop := context.WithTimeout(ctx, 3*time.Second)
+		err := db.PingContext(attempt)
+		stop()
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("database not ready")
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func initialize(ctx context.Context, db *gorm.DB, manifestPath, passwordPath string, skipInitialized bool) error {
+	// A replacement Pod must start after the one-time bootstrap Secret is removed.
+	if skipInitialized {
+		var initialized bool
+		if err := db.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM login_accounts)").Scan(&initialized).Error; err != nil {
+			return errors.New("check whether login accounts exist")
+		}
+		if initialized {
+			return nil
+		}
+	}
+	manifest, err := readManifest(filepath.Clean(manifestPath))
+	if err != nil {
+		return err
+	}
+	password, err := os.ReadFile(filepath.Clean(passwordPath))
+	if err != nil {
+		return errors.New("read initial administrator password file")
+	}
+	hash, err := account.HashPassword(strings.TrimRight(string(password), "\r\n"))
+	clear(password)
+	if err != nil {
+		return err
+	}
 	result, err := applyBootstrap(ctx, db, manifest, hash)
 	if err != nil {
 		return err

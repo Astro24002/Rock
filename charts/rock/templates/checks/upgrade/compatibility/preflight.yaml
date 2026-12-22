@@ -1,3 +1,16 @@
+{{- /* Helm renders deeper paths first. Explain a mode mismatch before the
+       MariaDB subchart looks up a password that external installs never needed. */ -}}
+{{- if .Values.mariadb.enabled }}
+  {{- if eq (lower .Values.mariadb.auth.username) "root" }}
+    {{- fail "mariadb.auth.username must be a dedicated application user" }}
+  {{- end }}
+  {{- if not .Values.mariadb.primary.persistence.enabled }}
+    {{- fail "bundled MariaDB requires persistent storage" }}
+  {{- end }}
+  {{- if or (eq .Values.mariadb.auth.existingSecret .Values.existingSecret) (eq .Values.mariadb.auth.existingSecret .Values.bootstrap.existingSecret) }}
+    {{- fail "mariadb.auth.existingSecret must be separate from Rock and bootstrap Secrets" }}
+  {{- end }}
+{{- end }}
 {{- if and .Values.compatibility.legacyApi (ne (int .Values.service.port) 8090) }}
   {{- fail "legacyApi requires service.port=8090" }}
 {{- end }}
@@ -16,6 +29,10 @@
   {{- end }}
   {{- if or (not (deepEqual $labels $deployment.spec.selector.matchLabels)) (not (deepEqual $labels $service.spec.selector)) }}
     {{- fail "Rock selector mismatch; refusing to change workload identity" }}
+  {{- end }}
+  {{- $previous := default "external" (index $deployment.metadata.annotations "rock.dev/database-mode") }}
+  {{- if ne $previous (ternary "bundled" "external" .Values.mariadb.enabled) }}
+    {{- fail (printf "database mode change blocked; keep mariadb.enabled=%t for this release and migrate data separately" (eq $previous "bundled")) }}
   {{- end }}
   {{- if .Values.compatibility.legacyApi }}
     {{- $config := "" }}

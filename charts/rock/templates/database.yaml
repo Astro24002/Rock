@@ -1,3 +1,4 @@
+{{- if not .Values.mariadb.enabled }}
 {{- range $action := list "migrate" "bootstrap" }}
 {{- $migrate := eq $action "migrate" }}
 {{- if or (and $migrate $.Values.migrations.enabled) (and (not $migrate) $.Release.IsInstall $.Values.bootstrap.enabled) }}
@@ -31,16 +32,12 @@ spec:
           command: ["/migrate"]
           args: ["-path", "/migrations", "-database", "$(MIGRATION_URL)", "up"]
           env:
-            - name: MIGRATION_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $.Values.existingSecret | quote }}
-                  key: migration-url
+            {{- include "rock.databaseEnv" (list $ true) | nindent 12 }}
           {{- else }}
           command: ["/controlplane-bootstrap"]
           args: ["-manifest", "/bootstrap/bootstrap.json", "-password-file", "/bootstrap/admin-password.txt"]
           env:
-            - {{ include "rock.database" $ | indent 14 | trim }}
+            {{- include "rock.databaseEnv" (list $ false) | nindent 12 }}
           volumeMounts:
             - name: bootstrap
               mountPath: /bootstrap
@@ -51,5 +48,6 @@ spec:
             secretName: {{ required "bootstrap.existingSecret is required" $.Values.bootstrap.existingSecret | quote }}
             defaultMode: 0440
           {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

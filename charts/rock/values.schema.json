@@ -1,9 +1,25 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["image", "publicOrigin", "existingSecret", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
+  "required": ["image", "publicOrigin", "existingSecret", "mariadb", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
   "not": {"required": ["nginx"]},
   "properties": {
+    "mariadb": {
+      "type": "object", "required": ["enabled"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "architecture": {"const": "standalone"},
+        "auth": {
+          "type": "object", "required": ["database", "username", "existingSecret"],
+          "properties": {
+            "existingSecret": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"},
+            "database": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"},
+            "username": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,31}$", "not": {"enum": ["root", "ROOT"]}},
+            "password": {"const": ""}, "rootPassword": {"const": ""}, "replicationPassword": {"const": ""}
+          }
+        }
+      }
+    },
     "headlamp": {
       "type": "object", "additionalProperties": false,
       "required": ["enabled", "trustedUsersOnly", "existingSecret", "image"],

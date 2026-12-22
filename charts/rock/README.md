@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.3.1 开发版**，旧版见 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.3.1**，旧版见 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 项目验证和联合验证默认关闭。按[运行配置](../../docs/rock/artifact-plan.md#运行配置)准备现有 ConfigMap 的 `policies.json` 和 Argo 服务账号后，使用 `--set verificationPolicyConfigMap=rock-verify-v1` 启用。策略变更时使用新的 ConfigMap 名称。先完成迁移 45 及所有控制器升级，再按[联合验证](../../docs/rock/operations.md#测试部署联合验证)配置测试绑定的专用验证器。
 
@@ -10,14 +10,14 @@
 
 数据库版本仍为 **52**，包含预发审批消费记录。`telemetry.prometheusURL`、`telemetry.lokiURL`、`telemetry.alertmanagerURL`、`telemetry.jaegerURL` 为空时分别停用对应查询。填写受信任的 HTTPS 基地址，不带用户信息、凭证或查询串；身份认证交给受控网关，采集侧必须提供三个范围标签，Jaeger 另需组件标签。`runtimeLogs` 不控制 Loki。参见 [D6 接入与观测](../../docs/rock/operations.md#d6-接入与观测)。
 
-需要外部 MariaDB、集群可拉取的镜像和预先创建的 Secret。Argo Workflows 由平台管理员另行接入。当前 Docker Workspace Worker 和 Web IDE / SSH Gateway 需要单独部署，此包不会挂载 Docker Socket 或创建用户工作区 Pod。
+新装默认部署单实例 MariaDB，也可接入自有 MariaDB。两种模式都需要集群可拉取的镜像和预先创建的 Secret。Argo Workflows 由平台管理员另行接入。当前 Docker Workspace Worker 和 Web IDE / SSH Gateway 需要单独部署，此包不会挂载 Docker Socket 或创建用户工作区 Pod。
 
 ## 准备镜像
 
-当前正式版 [v0.3.0](../../docs/rock/releases/v0.3.0.md) 的 Chart 和 Linux amd64 镜像均可从 GHCR 匿名拉取。原版 Chart 默认使用短镜像名，安装和升级时需保留下方 `IMAGE` 并传入 `--set-string image.repository="$IMAGE"`。`main` 中的 v0.3.1 Chart 已默认指向 GHCR，但[试跑](../../docs/rock/releases/README.md#首次实测)不发布镜像，正式发布前测试开发版请自行构建。
+[v0.3.1](../../docs/rock/releases/v0.3.1.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。如果安装旧版 v0.3.0，请保留下方 `IMAGE` 并传入 `--set-string image.repository="$IMAGE"`。
 
 ```bash
-VERSION=0.3.0
+VERSION=0.3.1
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -38,28 +38,56 @@ docker push "$IMAGE:0.3.1"
 
 ## 准备数据库和密钥
 
-在 MariaDB 中预先创建专用数据库。新库需要迁移账号具备建表和修改表结构的权限。准备集群可达的连接串，在仓库外的受保护目录 `$SECURE` 下分别保存为两个无尾随换行的文件，替换下方示例中的主机、库名和账号密码。
+| 安装场景 | `mariadb.enabled` | 必须预置的 Secret（不含首次初始化） |
+| --- | --- | --- |
+| v0.3.1 新装，使用内置库 | `true`（默认） | `rock-secret`、`rock-mariadb-auth` |
+| v0.3.1 使用自有库、从 v0.3.0 及更早版本升级 | `false` | `rock-secret` 或原实例的配置 Secret |
+| 已发布的 v0.3.0 | 仅外部库，无此开关 | `rock-secret` 或原实例的配置 Secret |
 
-| 文件 | 内容示例 |
-| --- | --- |
-| `database-dsn` | `rock:password@tcp(mariadb.db.svc:3306)/rock?parseTime=true&loc=UTC` |
-| `migration-url` | `mysql://rock:password@tcp(mariadb.db.svc:3306)/rock?multiStatements=true` |
-
-**已有 Rock 数据库必须复用原来的 `credential-keyring.json`**，否则无法解密已保存的凭证。仅在新库首次安装时生成并安全备份密钥文件。
+**已有 Rock 数据库必须复用原来的 `credential-keyring.json`**，否则无法解密已保存的凭证。仅在新库首次安装时生成并安全备份密钥文件。以下 Bash 命令使用仓库外的受保护目录，命名空间已有时跳过创建。
 
 ```bash
 SECURE=/secure/path
 umask 077
+mkdir -p "$SECURE"
+kubectl create namespace rock
 if [ ! -e "$SECURE/credential-keyring.json" ]; then
   printf '{"active_key_id":"v1","keys":{"v1":"%s"},"idempotency_key":"%s"}\n' \
     "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" > "$SECURE/credential-keyring.json"
 fi
 ```
 
-命名空间已有时跳过创建。Secret 必须在 Helm 执行安装前存在。
+### 内置 MariaDB（默认）
+
+使用同一源码版本的 Chart 和 `rock-server` 镜像，旧镜像不支持等待数据库的启动参数。默认申请 8Gi PVC，需要可用的默认 StorageClass，或设置 `mariadb.primary.persistence.storageClass`。可通过 `mariadb.primary.persistence.size` 指定初始容量。此模式不是高可用部署。
+
+仅为全新数据卷生成两份独立的随机密码，不带换行。使用已有 PVC 时必须恢复对应的密码、库名、用户名和密钥环。不要把密码放进 values 或 `--set`。
 
 ```bash
-kubectl create namespace rock
+DB_ARGS=()
+for key in mariadb-password mariadb-root-password; do
+  if [ ! -e "$SECURE/$key" ]; then
+    openssl rand -hex 32 | tr -d '\n' > "$SECURE/$key"
+  fi
+done
+kubectl -n rock create secret generic rock-mariadb-auth \
+  --from-file="$SECURE/mariadb-password" --from-file="$SECURE/mariadb-root-password"
+kubectl -n rock create secret generic rock-secret --from-file="$SECURE/credential-keyring.json"
+```
+
+子 Chart 创建 `rock` 库和 `rock` 用户。Rock 自动引用 Service 地址和应用密码，不读取 root 密码。默认 NetworkPolicy 允许同一发布的 Rock Pod 访问数据库，需网络插件支持。默认卸载保留 PVC；删除命名空间可能删除数据，PVC 不能替代备份。
+
+### 外部 MariaDB
+
+预先创建专用数据库，迁移账号需有建表和修改表结构的权限。将实际连接串分别存入 `$SECURE` 下两个无尾随换行的文件。旧实例继续使用原 Secret，不要重新创建。
+
+| 文件 | 内容示例 |
+| --- | --- |
+| `database-dsn` | `rock:password@tcp(mariadb.db.svc:3306)/rock?parseTime=true&loc=UTC` |
+| `migration-url` | `mysql://rock:password@tcp(mariadb.db.svc:3306)/rock?multiStatements=true` |
+
+```bash
+DB_ARGS=(--set mariadb.enabled=false) # 使用已发布的 v0.3.0 包时可改为 DB_ARGS=()
 kubectl -n rock create secret generic rock-secret \
   --from-file="$SECURE/database-dsn" \
   --from-file="$SECURE/migration-url" \
@@ -82,11 +110,11 @@ kubectl -n rock create secret generic rock-secret \
 ```bash
 kubectl -n rock create secret generic rock-bootstrap \
   --from-file="$SECURE/bootstrap.json" --from-file="$SECURE/admin-password.txt"
-helm install rock "$CHART" -n rock --wait --timeout 10m \
+helm install rock "$CHART" -n rock --wait --timeout 10m "${DB_ARGS[@]}" \
   --set-string image.repository="$IMAGE" --set bootstrap.enabled=true
 ```
 
-迁移和初始化按顺序执行。初始化成功后删除临时 Secret 和初始密码文件。若初始化已成功但安装后续步骤失败，重试时关闭 `bootstrap.enabled`，避免在已有账号的库上重复初始化。
+内置库使用 Rock Pod 的 init containers 依次等待数据库、执行迁移、初始化账号。删除临时 Secret 后，替换 Pod 会检查已有账号并跳过初始化。外部库沿用安装前的迁移和初始化 Job。初始化成功后删除临时 Secret 和初始密码文件。若初始化已成功但安装后续步骤失败，重试时关闭 `bootstrap.enabled`。
 
 ```bash
 kubectl -n rock delete secret rock-bootstrap
@@ -95,6 +123,15 @@ kubectl -n rock delete secret rock-bootstrap
 ## 原地升级
 
 **不要直接覆盖旧版本的 values。** 先备份数据库、密钥、旧包、镜像和生效配置，确认能恢复。按[迁移清单](../../docs/rock/server-web.md#从-v010-升级)人工核对 `helm get values rock -n rock --all`，将自定义配置整理到受保护的 `migrated.yaml`，不要复制整个旧子 Chart 的默认值。使用已初始化数据库首次安装时跳过 bootstrap，按新装资源命名安装。
+
+**从 v0.3.0 及更早版本升级或继续使用外部库时，必须在 `migrated.yaml` 保留以下配置：**
+
+```yaml
+mariadb:
+  enabled: false
+```
+
+原地升级会拒绝在内置库和外部库之间切换。若需迁移数据，请另行备份、恢复到目标库并验证后切换发布。内置库升级保留原发布名、存储配置、数据库身份和 Secret。
 
 从 v0.2.0 升级保留原 Service、`compatibility.legacyApi`、数据库、密钥及业务设置，更新 Rock 镜像版本或摘要；不指定 `headlamp` 时保持关闭。从 v0.1.0 升级需移除 `nginx`，保留原 `publicOrigin`、账号、运行开关、策略和外部 Secret。以下是**需要合并**的兼容项，后续升级也须保留：
 
@@ -113,7 +150,7 @@ helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string 
 helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string image.repository="$IMAGE" --wait --timeout 10m
 ```
 
-默认在安装和升级前执行迁移，Helm 回滚不会撤销数据库变更。旧版兼容时可 `helm rollback rock <旧 revision> -n rock --wait` 并恢复旧网关和策略；不兼容时停止写入并在独立库恢复备份。由外部工具管理迁移时设 `migrations.enabled=false`，可省略 `migration-url`。更新 Secret 后重启对应 Deployment 加载新配置。
+内置库在每次 Rock Pod 启动时检查并应用待执行的迁移；外部库在安装和升级前执行迁移。Helm 回滚不会撤销数据库变更。旧版兼容时可 `helm rollback rock <旧 revision> -n rock --wait` 并恢复旧网关和策略；不兼容时停止写入并在独立库恢复备份。由外部工具管理迁移时设 `migrations.enabled=false`，可省略 `migration-url`。更新 Secret 后重启对应 Deployment 加载新配置。
 
 ## 访问
 
@@ -159,4 +196,4 @@ helm template rock "$OUT/rock-0.3.1.tgz" -n rock --set bootstrap.enabled=true
 python3 dev/k3s/check-chart.py "$OUT/rock-0.3.1.tgz"
 ```
 
-无需拉取子 Chart。验证步骤见 [K3s 演练](../../dev/k3s/README.md#packaged-helm-release-drill)。
+[Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 28.1.11 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-28.1.11.tgz` 的 SHA-256 为 `03bb1e966a9a8652903176fb007da8d0a96f4b3c337510cd524762c4332379f4`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

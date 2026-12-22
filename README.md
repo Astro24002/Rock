@@ -4,7 +4,7 @@
 
 Rock is a web console for teams to build, deliver, and operate applications. Follow a Git commit through CI and verification to the exact image running in Kubernetes, or start with an unhealthy instance and trace it back to the release that changed it.
 
-[Release v0.3.0](https://github.com/Astro24002/Rock/releases/tag/v0.3.0) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
+[Release v0.3.1](https://github.com/Astro24002/Rock/releases/tag/v0.3.1) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
 
 ## From commit to running application
 
@@ -39,16 +39,15 @@ Use `make controlplane-dev-status` or `make controlplane-dev-logs` to troublesho
 
 ## Deploy with Helm
 
-One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. The [v0.3.0 Chart and Linux amd64 image](docs/rock/releases/v0.3.0.md) are public on GHCR.
+One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. See the [v0.3.1 release notes](docs/rock/releases/v0.3.1.md) for the Chart and Linux amd64 image.
 
-Preview the manifests without modifying a cluster. The original v0.3.0 Chart uses a short image name, so keep the repository override when installing from GHCR.
+Preview the manifests without modifying a cluster:
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.0 \
-  --namespace rock --set-string image.repository=ghcr.io/astro24002/rock-server
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.1 --namespace rock
 ```
 
-Follow the [Helm guide](charts/rock/README.md) to prepare an external MariaDB database and Kubernetes Secrets, then choose a fresh install or an upgrade. Bootstrap only an empty database.
+The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.enabled=false` to use your own database **and when upgrading from v0.3.0 or earlier**. Follow the [Helm guide](charts/rock/README.md) to prepare Secrets and storage. Bootstrap only an empty database.
 
 > [!WARNING]
 > The optional Headlamp integration is off by default. Enabling it disables self-registration, but **all signed-in users share one Kubernetes identity**, regardless of team or role. An administrator token gives every signed-in user cluster administrator privileges. Use only in a dedicated, isolated cluster with trusted users.
@@ -76,7 +75,7 @@ git diff --check
 | Delivery and operations | [Architecture](docs/rock/architecture.md) · [Artifact verification](docs/rock/artifact-plan.md) · [Operations](docs/rock/operations.md) · [K3s drills](dev/k3s/README.md) |
 | Project maintenance | [Implementation plan](docs/rock/implementation.md) · [Backlog validator](docs/rock/plan.py) · [GitHub Actions release workflow](docs/rock/releases/README.md) |
 
-The GitHub Actions workflow publishes Rock itself. Project CI inside Rock uses Argo Workflows. The v0.3.1 release workflow has passed a verification run; v0.3.1 has not been released.
+The GitHub Actions workflow publishes Rock itself. Project CI inside Rock uses Argo Workflows.
 
 ## License
 

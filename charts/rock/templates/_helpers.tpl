@@ -70,10 +70,26 @@ securityContext:
     drop: ["ALL"]
 {{- end -}}
 
-{{- define "rock.database" -}}
-name: ROCK_CONTROL_PLANE_DATABASE_DSN
-valueFrom:
-  secretKeyRef:
-    name: {{ required "existingSecret is required" .Values.existingSecret | quote }}
-    key: database-dsn
+{{- define "rock.databaseEnv" -}}
+{{- $root := index . 0 -}}
+{{- $migrate := index . 1 -}}
+{{- $variable := ternary "MIGRATION_URL" "ROCK_CONTROL_PLANE_DATABASE_DSN" $migrate -}}
+{{- $db := $root.Values.mariadb -}}
+{{- if $db.enabled -}}
+{{- $host := include "mariadb.primary.fullname" $root.Subcharts.mariadb -}}
+{{- $dsn := printf "%s:$(ROCK_DB_PASSWORD)@tcp(%s:%d)/%s" $db.auth.username $host (int $db.primary.service.ports.mysql) $db.auth.database -}}
+- name: ROCK_DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ $db.auth.existingSecret | quote }}
+      key: mariadb-password
+- name: {{ $variable }}
+  value: {{ ternary (printf "mysql://%s?multiStatements=true" $dsn) (printf "%s?parseTime=true&loc=UTC" $dsn) $migrate | quote }}
+{{- else -}}
+- name: {{ $variable }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "existingSecret is required" $root.Values.existingSecret | quote }}
+      key: {{ ternary "migration-url" "database-dsn" $migrate }}
+{{- end -}}
 {{- end -}}

@@ -15,7 +15,7 @@
 | 获取当前可执行任务 | [机器可读任务表](rock/backlog.json) · [校验工具](rock/plan.py) | 唯一任务依赖、排序和状态来源 |
 | 当前版本主线 | [v0.3.0 嵌入 Headlamp → v0.4.0 原生核心](rock/headlamp.md) · [发布说明](rock/releases/v0.3.0.md) | [R3 隔离验收通过](rock/evidence/R3-05.md)，R4 未开工，其他方向冻结 |
 | 安装正式版 v0.3.0 | [GHCR 与离线附件](rock/releases/v0.3.0.md#安装与校验) · [Helm 安装与升级](../charts/rock/README.md) | 两个 GHCR 包已公开；使用原版 Chart 需显式指定 GHCR 镜像仓库 |
-| v0.3.1 发布工程 | [自动发布手册](rock/releases/README.md) · [待发布说明](rock/releases/v0.3.1.md) | 2026-12-22 只读试跑通过，未发布；维护者确认后才可推送标签 |
+| v0.3.1 发布工程 | [自动发布手册](rock/releases/README.md) · [发布说明](rock/releases/v0.3.1.md) · [数据库配置](../charts/rock/README.md#准备数据库和密钥) | 新装默认内置 MariaDB，旧版升级保留外部库 |
 | 回查制品登记 | [D1 制品登记详细施工单](rock/artifact-plan.md) | 具体到文件、测试与回退 |
 | 本地运行、已有 API、部署控制面 | [本地开发](../dev/controlplane/README.md) · [后端手册](../backend/controlplane/README.md) · [Helm](../charts/rock/README.md) | 部署 Rock 与用 Rock 部署业务是两件事 |
 

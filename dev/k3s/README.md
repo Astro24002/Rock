@@ -42,7 +42,7 @@ For a dedicated Worker process use the same runtime configuration and `--workspa
 
 ## Packaged Helm release drill
 
-Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums. The following historical commands require the v0.2.0 source checkout. For the current candidate use the [Headlamp drill](#headlamp-drill) instead.
+Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums. The following historical commands require the v0.2.0 source checkout. For the current candidate use the [MariaDB drill](#mariadb-drill) or [Headlamp drill](#headlamp-drill).
 
 ```bash
 repo=localhost:15002/rock-dev
@@ -88,6 +88,38 @@ bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
 The fresh install uses a temporary `.test` host, a one-day certificate and a loopback-only Traefik middleware. Curl verifies the certificate, hostname and direct ingress rejection. Chromium pins the temporary public key and reaches the TLS endpoint via a local port-forward. The upgrade run forwards directly to the candidate Service. It deliberately references a missing ConfigMap with migrations off, checks the mount failure and Helm atomic recovery to revision 2, then restores revision 1 explicitly.
 
 Every revision replays one team creation and checks the operation ID, team and outbox row, plus the original Secret identity and version. Candidate checks compare the HTML and linked JS/CSS to the local Go embed inputs. The delivery drill runs separately on a Go test server with those inputs, not against the Helm database. Do not run additional controllers on either database.
+
+### MariaDB drill
+
+Use a disposable development K3s with a default StorageClass, enforced NetworkPolicy and direct host access to ClusterIPs. Mirror the database image pinned in [values.yaml](../../charts/rock/values.yaml) into the local registry. Never point this drill at a team database. Use an isolated tag for the candidate image.
+
+```bash
+repo=localhost:15002/rock-dev
+docker build --provenance=false -f backend/Dockerfile.controlplane -t "$repo/rock-server:mariadb-check" .
+docker push "$repo/rock-server:mariadb-check"
+export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:mariadb-check")
+db=docker.io/bitnami/mariadb@sha256:b2520e465e76d7969c9c8482fa43bfc393fc517f118729dc8d8f73cdec5e4213
+mirror=localhost:15002/bitnami/mariadb:rock-13.1.2
+docker pull --platform linux/amd64 "$db"
+docker tag "$db" "$mirror"
+docker push "$mirror"
+helm package charts/rock --destination charts
+candidate=charts/rock-0.3.1.tgz
+python3 dev/k3s/check-chart.py "$candidate" charts/rock-0.3.0.tgz
+ROCK_DRILL_MARIADB_DIGEST=$(.local/k3s/tools/crane digest --insecure "$mirror") \
+  bash dev/k3s/drill-helm.sh "$candidate"
+```
+
+The bundled drill overrides the image location only for the local mirror. It checks startup without an external DSN, deletion of the bootstrap Secret, replacement of both database and server Pods, upgrade, rollback, and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC.
+
+For the external upgrade, first mirror `helm-mariadb:11.4` as above, and load the original v0.3.0 chart and server as described in the [release notes](../../docs/rock/releases/v0.3.0.md). The drill verifies that omitting `mariadb.enabled=false` is rejected, then upgrades and rolls back with the original external database. Both drills check schema 52, login and operation replay.
+
+```bash
+docker tag rock-server:0.3.0 "$repo/rock-server:baseline-030"
+docker push "$repo/rock-server:baseline-030"
+ROCK_DRILL_030_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:baseline-030") \
+  bash dev/k3s/drill-helm.sh charts/rock-0.3.0.tgz "$candidate"
+```
 
 ### Headlamp drill
 

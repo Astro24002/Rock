@@ -9,6 +9,15 @@ registry=localhost:15002/rock-dev
 tls=${ROCK_DRILL_TLS:-0}
 fault=${ROCK_DRILL_FAULT:-0}
 headlamp=${ROCK_DRILL_HEADLAMP:-0}
+bundled=${ROCK_DRILL_MARIADB_DIGEST:-}
+oldServer=${ROCK_DRILL_030_DIGEST:-}
+if [[ -n $oldServer ]]; then
+  [[ $oldServer =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade && $headlamp == 0 && $fault == 0 ]]
+  "$helm" show chart "$chart" | grep -q '^version: 0.3.0$'
+fi
+if [[ -n $bundled ]]; then
+  [[ $bundled =~ ^sha256:[0-9a-f]{64}$ && -z $upgrade && $headlamp == 0 && $fault == 0 ]]
+fi
 if [[ $headlamp == 1 ]]; then
   [[ $tls == 0 && $fault == 0 && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]
   [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -70,7 +79,9 @@ kind: NetworkPolicy
 metadata: {name: same-namespace-only}
 spec:
   podSelector:
-    matchExpressions: [{key: app.kubernetes.io/component, operator: NotIn, values: [headlamp]}]
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: NotIn, values: [headlamp]}
+      - {key: app.kubernetes.io/name, operator: NotIn, values: [mariadb]}
   policyTypes: [Ingress]
   ingress:
     - from: [{podSelector: {}}]
@@ -79,27 +90,32 @@ YAML
 # Pass all secrets via stdin, never as Helm values or command arguments.
 password=$(openssl rand -hex 20)
 printf '%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" "$password" |
-  jq -Rn --arg config "$secret" 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
+  jq -Rn --arg config "$secret" --arg bundled "$bundled" 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
     def secret($name;$fields): {apiVersion:"v1",kind:"Secret",metadata:{name:$name},stringData:$fields};
     {apiVersion:"v1",kind:"List",items:[
-      secret("db";{MARIADB_PASSWORD:$db,MARIADB_ROOT_PASSWORD:$root}),
-      secret($config;{"database-dsn":"rock:\($db)@tcp(db:3306)/rock?parseTime=true&loc=UTC",
-        "migration-url":"mysql://rock:\($db)@tcp(db:3306)/rock?multiStatements=true",
-        "credential-keyring.json":({active_key_id:"v1",keys:{v1:$key},idempotency_key:$idem}|tojson)}),
+      (if $bundled!="" then secret("rock-mariadb-auth";{"mariadb-password":$db,"mariadb-root-password":$root})
+       else secret("db";{MARIADB_PASSWORD:$db,MARIADB_ROOT_PASSWORD:$root}) end),
+      secret($config;{"credential-keyring.json":({active_key_id:"v1",keys:{v1:$key},idempotency_key:$idem}|tojson)} +
+        (if $bundled!="" then {} else {"database-dsn":"rock:\($db)@tcp(db:3306)/rock?parseTime=true&loc=UTC",
+        "migration-url":"mysql://rock:\($db)@tcp(db:3306)/rock?multiStatements=true"} end)),
       secret("rock-bootstrap";{"admin-password.txt":$admin,"bootstrap.json":({
         user:{id:"11111111-1111-4111-8111-111111111111",email:"admin@example.com",display_name:"Admin"},
         team:{id:"22222222-2222-4222-8222-222222222222",slug:"platform-team",name:"Platform"},
         platform_admin:true,grant_reference:"helm-drill"}|tojson)})]}' | k create -f -
-k create deployment db --image="$registry/helm-mariadb:11.4" --dry-run=client -o json |
-  jq '.spec.template.spec.automountServiceAccountToken=false |
-      .spec.template.spec.containers[0] += {envFrom:[{secretRef:{name:"db"}}],
-        env:[{name:"MARIADB_DATABASE",value:"rock"},{name:"MARIADB_USER",value:"rock"}],
-        readinessProbe:{exec:{command:["sh","-c","MYSQL_PWD=\"$MARIADB_PASSWORD\" mariadb --protocol=tcp -h 127.0.0.1 -u rock rock -e \"SELECT 1\""]},periodSeconds:3}}' | k create -f -
-k expose deployment db --port 3306
-k rollout status deployment/db --timeout=120s
-k wait --for=jsonpath='{.endpoints[0].conditions.ready}'=true endpointslices -l kubernetes.io/service-name=db --timeout=30s
+if [[ -z $bundled ]]; then
+  k create deployment db --image="$registry/helm-mariadb:11.4" --dry-run=client -o json |
+    jq '.spec.template.spec.automountServiceAccountToken=false |
+        .spec.template.spec.containers[0] += {envFrom:[{secretRef:{name:"db"}}],
+          env:[{name:"MARIADB_DATABASE",value:"rock"},{name:"MARIADB_USER",value:"rock"}],
+          readinessProbe:{exec:{command:["sh","-c","MYSQL_PWD=\"$MARIADB_PASSWORD\" mariadb --protocol=tcp -h 127.0.0.1 -u rock rock -e \"SELECT 1\""]},periodSeconds:3}}' | k create -f -
+  k expose deployment db --port 3306
+  k rollout status deployment/db --timeout=120s
+  k wait --for=jsonpath='{.endpoints[0].conditions.ready}'=true endpointslices -l kubernetes.io/service-name=db --timeout=30s
+  sql() { k exec deployment/db -- sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -u rock rock -e "$1"' sh "$1"; }
+else
+  sql() { k exec rock-mariadb-0 -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -N -h 127.0.0.1 -u rock rock -e "$1"' sh "$1"; }
+fi
 h() { "$helm" --kubeconfig="$config" -n "$ns" "$@"; }
-sql() { k exec deployment/db -- sh -c 'MYSQL_PWD="$MARIADB_PASSWORD" mariadb -N -u rock rock -e "$1"' sh "$1"; }
 secretVersion=$(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}')
 values=(--set-string "publicOrigin=$ROCK_DRILL_ORIGIN" --wait --timeout 3m)
 if [[ $tls == 1 ]]; then
@@ -138,7 +154,15 @@ YAML
     --set-string 'ingress.annotations.traefik\.ingress\.kubernetes\.io/router\.entrypoints=websecure')
 fi
 candidate=(--set-string "image.repository=$registry/rock-server,image.digest=${ROCK_SERVER_DIGEST:-}")
-if $legacy; then
+if [[ -n $bundled ]]; then
+  # The drill mirrors the pinned upstream image into the local, single-platform registry.
+  candidate+=(--set-string "mariadb.image.registry=localhost:15002,mariadb.image.digest=$bundled" --set global.security.allowInsecureImages=true)
+else
+  candidate+=(--set mariadb.enabled=false)
+fi
+if [[ -n $oldServer ]]; then
+  install=(--set-string "image.repository=$registry/rock-server,image.digest=$oldServer")
+elif $legacy; then
   install=(--set-string "image.repository=$registry/helm-rock,image.digest=$ROCK_HELM_DIGEST"
     --set-string "nginx.image.registry=localhost:15002,nginx.image.repository=rock-dev/helm-nginx,nginx.image.digest=$ROCK_NGINX_DIGEST"
     --set global.security.allowInsecureImages=true)
@@ -146,13 +170,13 @@ else
   install=("${candidate[@]}")
 fi
 check() {
-  local service=$1 port=$2 mode=$3
+  local service=$1 port=$2 mode=$3 expected=${4:-${ROCK_SERVER_DIGEST:-}}
   [[ $(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}') == "$secretVersion" ]]
   if [[ $mode == server ]]; then
     [[ $(k get deploy -l app.kubernetes.io/instance=rock -o name) == deployment.apps/"$service" ]]
     [[ -z $(k get svc rock-nginx --ignore-not-found -o name) ]]
     k rollout status "deployment/$service" --timeout=60s
-    k get pods -l app.kubernetes.io/instance=rock -o json | jq -e --arg image "$registry/rock-server@$ROCK_SERVER_DIGEST" '
+    k get pods -l 'app.kubernetes.io/instance=rock,app.kubernetes.io/name=rock' -o json | jq -e --arg image "$registry/rock-server@$expected" '
       (.items | length) == 1 and (.items[0] | [.spec.containers[].image] == [$image] and
       (.status.containerStatuses[0] | .ready and .restartCount == 0))' >/dev/null
   fi
@@ -195,10 +219,32 @@ if $legacy; then
   original=(rock-nginx 80 legacy-proxy)
   check rock-api 8090 legacy-direct
 else
-  original=(rock-server 80 server)
+  original=(rock-server 80 server "${oldServer:-$ROCK_SERVER_DIGEST}")
 fi
 check "${original[@]}"
-if [[ -n $upgrade ]]; then
+if [[ -n $bundled ]]; then
+  pvc=$(k get pvc data-rock-mariadb-0 -o jsonpath='{.metadata.uid}')
+  [[ -n $pvc ]]
+  if out=$(h upgrade rock "$chart" --reset-values --dry-run=server --set mariadb.enabled=false 2>&1); then exit 1; fi
+  [[ $out == *'database mode change blocked'* ]]
+  k delete pod rock-mariadb-0 --wait=true
+  k rollout status statefulset/rock-mariadb --timeout=150s
+  k rollout restart deployment/rock-server
+  k rollout status deployment/rock-server --timeout=150s
+  check "${original[@]}"
+fi
+if [[ -n $oldServer ]]; then
+  args=(upgrade rock "$upgrade" --reset-values "${values[@]}")
+  if out=$(h "${args[@]}" --dry-run=server 2>&1); then exit 1; fi
+  if [[ $out != *'keep mariadb.enabled=false'* ]]; then
+    printf 'Unexpected preflight failure: %.500s\n' "$out" >&2
+    exit 1
+  fi
+  args+=("${candidate[@]}")
+  h "${args[@]}"
+  [[ -z $(k get statefulset -o name) ]]
+  current=(rock-server 80 server)
+elif [[ -n $upgrade ]]; then
   $legacy
   args=(upgrade rock "$upgrade" --reset-values "${values[@]}" "${candidate[@]}")
   if out=$(h "${args[@]}" --dry-run=server 2>&1); then exit 1; fi
@@ -234,4 +280,8 @@ h rollback rock 1 --wait --timeout 3m
 check "${original[@]}"
 h history rock
 h uninstall rock --wait
+if [[ -n $bundled ]]; then
+  [[ $(k get pvc data-rock-mariadb-0 -o jsonpath='{.metadata.uid}') == "$pvc" ]]
+  echo 'PASS: MariaDB persisted across Pod replacement, upgrade, rollback and Helm uninstall'
+fi
 echo 'PASS: clean install, schema 52, login, upgrade without bootstrap, rollback and uninstall'
