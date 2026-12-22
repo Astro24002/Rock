@@ -41,8 +41,15 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
           (!active || (active.top >= sidebar.top && active.bottom <= sidebar.bottom + 1));
       }, null, {timeout: 3000});
       assert.equal(await page.locator('#admin-top').isVisible(),inAdmin);
-      if(route==='/admin/users'){assert.equal(await page.locator('#open-create-account').isVisible(),true);assert.equal(await page.locator('#accounts-list').isVisible(),true);}
-      if(route==='/admin/teams'){assert.equal(await page.locator('#open-create-team').isVisible(),true);assert.equal(await page.locator('#account-teams-list').isVisible(),true);}
+      // The admin shell becomes visible before the asynchronous rows arrive.
+      if (route === '/admin/users') {
+        await page.locator('#open-create-account').waitFor();
+        await page.locator('#accounts-list').waitFor();
+      }
+      if (route === '/admin/teams') {
+        await page.locator('#open-create-team').waitFor();
+        await page.locator('#account-teams-list').waitFor();
+      }
       assert.equal(await page.locator('.admin-dialog:visible').count(),0);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route + ' overflows the viewport');
     }

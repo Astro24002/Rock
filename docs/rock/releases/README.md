@@ -65,3 +65,20 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 ## RC 验收
 
 用发布包和实际镜像在隔离 K3s 命名空间执行[内置库、迁移及外部库演练](../../../dev/k3s/README.md#mariadb-drill)。记录版本、清单摘要、测试结果及回退路径。如需修复递增 RC 编号并重新验收。**正式发布需单独确认**，RC 验收不触发自动晋级；当前正式标签会重新构建，不能据此认定其摘要与 RC 一致。
+
+### v0.3.2-rc.1
+
+2026-12-22 UTC，提交 `d64ddd3`：[只读检查](https://github.com/Astro24002/Rock/actions/runs/51022422392)与[标签发布](https://github.com/Astro24002/Rock/actions/runs/51023352813)通过。[GitHub Pre-release](https://github.com/Astro24002/Rock/releases/tag/v0.3.2-rc.1) 未改变 Latest。两个构建的附件均通过各自的 `SHA256SUMS`。下列摘要属于标签发布，不属于只读试跑。GHCR Chart 与 Release 附件逐字节相同，服务镜像配置和 5 层解压摘要与离线归档一致。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| `ghcr.io/astro24002/charts/rock:0.3.2-rc.1` OCI 清单 | `fc89b54f962dabb325424125d1e40ca1afe7d15069c9196c64fa43cb194c711f` |
+| `rock-0.3.2-rc.1.tgz` | `427aa52e9cf1b8c26c81526554c87976108f7d75f169267a94724763196af981` |
+| `ghcr.io/astro24002/rock-server:0.3.2-rc.1` 镜像清单 | `cee01dd85948634fdfaada7a6d04be36da0b3333b8b1497a27bdc8d42f96b243` |
+
+在开发机 K3s 使用发布的 OCI Chart，服务镜像按相同摘要转存，MariaDB 转存 linux/amd64 子清单。可选 exporter 与卷权限镜像仅核对版本和渲染结果，未启用。
+
+- `rock-rc` 新装：内置 MariaDB 查询返回 12.3.2，8Gi 新卷，schema 52、dirty=0。删除引导 Secret 后，浏览器验证管理员登录、团队选择、10 个桌面路由、刷新与退出会话失效。常驻 `rock` 保持 v0.3.1 revision 5 和外部数据库。
+- 隔离新装：32 个页面和 34 个静态资源、注册登录、重建数据库与服务 Pod、升级、回滚、操作幂等、卸载保留 PVC 通过。
+- 隔离迁移：以已发布 v0.3.1 服务及 13.1.2 数据库生成测试数据。原地降级和卸载后重挂旧卷均被拒绝。恢复到独立的 12.3.2 卷后，57 张表的表名和行数据核对一致；同一账号登录、同一操作重放通过。两版导出工具生成的 SQL 文本不同，验收比较数据库查询结果，不比较导出语句文本。回退策略见[迁移手册](../../../charts/rock/README.md#从-v031-内置库迁移)。
+- 隔离外部库与 Headlamp：使用临时命名空间只读身份，验证故障和恢复日志、退出关闭 WebSocket、拒绝直连、离线重试、移除及项目与应用记录保持。首次导航检查在团队列表异步加载时提前断言，改为等待列表可见后，以相同 RC 制品重跑完整演练，22 个桌面路由通过。常驻 RC 未启用 Headlamp。
