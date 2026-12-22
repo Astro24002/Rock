@@ -122,7 +122,10 @@ if builtin:
     assert job['containers'][0]['args'] == ['-default-admin'] and 'volumes' not in job
     custom = render(chart, 'serviceAccountName=existing,bootstrap.enabled=false')
     assert ('ServiceAccount', 'rock-server') not in custom
-    assert custom['Deployment', 'rock-server']['template']['spec']['serviceAccountName'] == 'existing'
+    custom_pod = custom['Deployment', 'rock-server']['template']['spec']
+    assert custom_pod['serviceAccountName'] == 'existing'
+    if not chart.endswith('.tgz') or candidate != '0.3.2-rc.3':
+        assert custom_pod['serviceAccount'] == custom_pod['serviceAccountName']
     assert [c['name'] for c in custom['Deployment', 'rock-server']['template']['spec']['initContainers']] == ['wait-database', 'migrate']
 assert set(fresh) == expected
 workload(fresh, 'rock-server', 80, 'rock-secret', server_image)
@@ -153,6 +156,8 @@ if external:
             assert pod['initContainers'][-1]['args'] == ['-default-admin']
             assert not any(c.get('volumeMounts') for c in pod['initContainers'])
             assert pod['serviceAccountName'] == 'rock-server' and not pod['automountServiceAccountToken']
+            if not chart.endswith('.tgz') or candidate != '0.3.2-rc.3':
+                assert pod['serviceAccount'] == pod['serviceAccountName']
             assert {'name': 'kubernetes-api', 'readOnly': True,
                     'mountPath': '/var/run/secrets/kubernetes.io/serviceaccount'} in pod['containers'][0]['volumeMounts']
             sources = next(v['projected']['sources'] for v in pod['volumes'] if v['name'] == 'kubernetes-api')

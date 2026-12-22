@@ -88,3 +88,14 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 2026-12-22 UTC，提交 `09a57d7`：[只读检查](https://github.com/Astro24002/Rock/actions/runs/51031824670)和[预发布](https://github.com/Astro24002/Rock/actions/runs/51033494589)通过。首次发布运行的 `TestDiscoveryConcurrentImport` 报 `binding conflict`，相同提交重跑通过；本机该测试连续 30 次及持久层全套 race 通过，偶发失败原因仍需排查。
 
 两次构建各自校验附件通过。GHCR Chart 与发布附件一致，OCI 清单 `sha256:bcb01d56eccba968deebffe3b61712ee3534dbdc063ad4279dd009fd4112e89c`，服务镜像清单 `sha256:8bb15f856d3371914a0b2189b5e0f8e354393f111d63c6b6817ecdfc630b98ce`。本机 K3s 使用只读检查构建验证 rc.1 → rc.2 → rc.1、内网 HTTP 浏览器注册与登录、错误地址及缺少 CSRF 头的拒绝、操作重放、PVC 和 schema 52 保持。临时命名空间已清理。
+
+### v0.3.2-rc.3
+
+2026-12-22 UTC，提交 `5eef572` 的 [Actions](https://github.com/Astro24002/Rock/actions/runs/51038622342) 三个任务均通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.3.2-rc.3) 未改变 Latest。附件通过 `SHA256SUMS`，GHCR Chart 与附件逐字节相同，镜像配置摘要与离线包一致。OCI Chart 清单 `sha256:0fce6568d016e3ac560fe53548b17cc2ec8b896cc1f127af53360af437b5848d`，服务镜像清单 `sha256:ab1db63721cb97328700c2e78d5b59700ec01349c5448db3b4fb9f8bf3a7df3d`。
+
+本机 K3s 使用发布的 OCI Chart 和保留摘要的服务镜像副本：
+
+- 内置 MariaDB 12.3.2：无管理员 Secret 新装、改密前无会话、拒绝原密码、新密码登录、默认 Headlamp 提示且无代理请求、32 页和 34 个静态资源、Pod 重建、同版升级和回滚、操作重放与 PVC 保留通过。
+- 外部库：缺少 Token 时代理 503，配置命名空间只读 Token 后完成故障和恢复日志检查、登出断开 WebSocket、22 个桌面路由、上游停机与移除。项目和应用记录保留。
+- rc.2 → rc.3：旧邮箱登录、内网 HTTP 和来源校验、PVC、schema 52、操作记录保持，未新增内置管理员。临时探针复用 Deployment 声明的 SA、投射卷及安全上下文，Kubernetes SelfSubjectReview 确认身份为本命名空间的 `rock-server`，SelfSubjectAccessReview 确认不能 `get pods/secrets`。
+- **发布包已知限制**：回滚到未指定 SA 的 rc.2 时，API 自动填充的 `serviceAccount` 别名导致已删除的 SA 仍被引用，按[恢复步骤](v0.3.2-rc.3.md#已知限制从-rc3-回滚到-rc2)清理后恢复。后续 `main` Chart 同时管理两个字段，用同一组发布镜像重新验证跨版本升级和自动回滚通过。未替换已发布的 Chart。

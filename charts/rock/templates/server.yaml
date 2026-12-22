@@ -55,7 +55,10 @@ spec:
         {{- include "rock.versionLabels" . | nindent 8 }}
     spec:
       {{- include "rock.pod" . | nindent 6 }}
-      serviceAccountName: {{ default (include "rock.serverName" .) .Values.serviceAccountName | quote }}
+      {{- $account := default (include "rock.serverName" .) .Values.serviceAccountName }}
+      # Track both names so Helm also clears the API-populated alias on rollback to pre-SA charts.
+      serviceAccountName: {{ $account | quote }}
+      serviceAccount: {{ $account | quote }}
       automountServiceAccountToken: false
       {{- $bootstrap := and .Values.mariadb.enabled .Release.IsInstall .Values.bootstrap.enabled }}
       {{- if .Values.mariadb.enabled }}
