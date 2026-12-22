@@ -31,7 +31,7 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 
 ## 首次实测
 
-2026-12-22：[0.3.1 只读试跑](https://github.com/Astro24002/Rock/actions/runs/50981773300)通过，未推送标签；[0.3.0 补传](https://github.com/Astro24002/Rock/actions/runs/50982653722)通过。Helm 3.18.6 直接推送时在写入标签阶段收到 404，现用 ORAS 按 Helm 媒体类型直接写入版本标签，再以 Helm 拉回比对。原 Release 保持不变。正式创建 Release 的任务留待首次获准打标签执行。
+2026-12-22：[0.3.1 只读试跑](https://github.com/Astro24002/Rock/actions/runs/50981773300)通过，当时未推送标签；[0.3.0 补传](https://github.com/Astro24002/Rock/actions/runs/50982653722)通过。Helm 3.18.6 直接推送时在写入标签阶段收到 404，现用 ORAS 按 Helm 媒体类型直接写入版本标签，再以 Helm 拉回比对。原 Release 保持不变。
 
 已匿名拉取 [v0.3.0](v0.3.0.md#安装与校验) 的两个公开包。Chart 与 Release 附件逐字节一致，镜像配置和全部 5 层与原归档一致。各摘要用途如下：
 
@@ -42,3 +42,23 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 | `ghcr.io/astro24002/rock-server:0.3.0` 镜像清单 | `7a00b8093f3e75dc7a52457e54a56ba677fa1bc1f0e46c9825948eb1f31d1b48` | 加 `sha256:` 前缀后可用于该 GHCR 镜像的 `image.digest` |
 
 镜像转存到其他仓库后重新核对目标仓库清单摘要。`SHA256SUMS` 校验的是发布附件，不用于设置 `image.digest`。
+
+## v0.3.1 正式发布与复测
+
+2026-12-22 UTC，提交 `8a5be17`：[只读检查](https://github.com/Astro24002/Rock/actions/runs/50999078536)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51000578108)均通过。[GitHub Release](https://github.com/Astro24002/Rock/releases/tag/v0.3.1) 的两个附件通过 `SHA256SUMS` 校验。GHCR Chart 与 Release 包逐字节一致，镜像配置和 5 层解压后的摘要与离线归档一致。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| `ghcr.io/astro24002/charts/rock:0.3.1` OCI 清单 | `6c21cdc89196f954caeab07cc8282869c2c9b46c4703b84e1641a974be1b1799` |
+| `rock-0.3.1.tgz` 文件 | `123b4800456a9bb2bdb0b71d0144adf83d7de35eab8ac1c19a60497efa207d47` |
+| `ghcr.io/astro24002/rock-server:0.3.1` 镜像清单 | `5561c0f3eef3aa22e5d9005d52f811c891e0240f90266cb93d40bc7c85d9253a` |
+
+发布后手动使用正式 OCI Chart 和同摘要的本地镜像，在开发机 K3s 上完成以下检查：
+
+- 常驻 `rock` 从 v0.2.0 revision 4 升到 v0.3.1 revision 5。使用 `mariadb.enabled=false`，原 PVC、Secret 和运行开关不变，数据库结构 52，原登录账号和团队可用。升级前已在断网临时库验证备份恢复。端口转发在 Pod 替换后重连，浏览器复测 21 个页面、14 个读接口、团队隔离和退出失效通过。
+- [内置库演练](../../../dev/k3s/README.md#mariadb-drill)：新装、注册登录、删除初始化 Secret、重建数据库与服务 Pod、升级、回滚、卸载后保留 PVC 通过。操作重放未产生重复团队或事件。
+- [Headlamp 演练](../../../dev/k3s/README.md#headlamp-drill)：仅在临时命名空间使用限时只读身份，验证项目与应用记录、故障 Pod 日志、恢复、退出关闭日志连接、上游离线和移除。两个演练命名空间已清理。常驻实例未启用 Headlamp。
+
+另在发布前用相同提交的 Go 测试进程、临时 MariaDB、真实 Argo 和本地镜像仓库运行 `dev/k3s/drill-delivery.sh --web`。制品通过与拒绝、联合验证、并发变更拒绝及回滚通过。该项不是常驻 Helm 实例的业务验收。
+
+**下版计划，尚未实现：** 下次发版先发布 `vX.Y.Z-rc.1` 预发布包，K3s 复测通过后再晋级正式版，沿用已验证的镜像摘要。若需修复则递增 RC 编号重新验收。当前工作流仅支持正式版本号，请勿直接推送 RC 标签。
