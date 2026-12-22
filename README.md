@@ -4,7 +4,16 @@ Rock is an application delivery and operations platform. Its core workflow is CI
 
 Start with the [product and engineering index](docs/README.md) for the target architecture, [implementation plan](docs/rock/implementation.md) and the distinction between shipped foundations and planned capabilities. Run `python3 docs/rock/plan.py` from the repository root to validate the backlog and identify the next task.
 
-For Kubernetes deployment, see the [v0.3.0 release notes](docs/rock/releases/v0.3.0.md) and [Helm guide](charts/rock/README.md). `rock-server` serves Web and API without a separate NGINX Deployment. Optional Headlamp integration is disabled by default: it shares a Kubernetes identity across all signed-in users and is only for isolated, trusted trials. Production execution remains disabled.
+**Stable release: [v0.3.0](docs/rock/releases/v0.3.0.md).** The Helm Chart and Linux amd64 server image are public on GHCR. Preview the manifests without contacting a cluster:
+
+```bash
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.0 \
+  --namespace rock --set-string image.repository=ghcr.io/astro24002/rock-server
+```
+
+Follow the [Helm guide](charts/rock/README.md) to prepare MariaDB and Secrets before installation. The original v0.3.0 Chart requires the repository override above for GHCR. The [v0.3.1 release workflow](docs/rock/releases/README.md) has passed a verification run; v0.3.1 is not published.
+
+`rock-server` serves Web and API without a separate NGINX Deployment. Optional Headlamp integration is disabled by default: it shares a Kubernetes identity across all signed-in users and is only for isolated, trusted trials. Production execution remains disabled.
 
 The current backend provides:
 

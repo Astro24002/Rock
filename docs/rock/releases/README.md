@@ -32,3 +32,13 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 ## 首次实测
 
 2026-12-22：[0.3.1 只读试跑](https://github.com/Astro24002/Rock/actions/runs/50981773300)通过，未推送标签；[0.3.0 补传](https://github.com/Astro24002/Rock/actions/runs/50982653722)通过。Helm 3.18.6 直接推送时在写入标签阶段收到 404，现用 ORAS 按 Helm 媒体类型直接写入版本标签，再以 Helm 拉回比对。原 Release 保持不变。正式创建 Release 的任务留待首次获准打标签执行。
+
+已匿名拉取 [v0.3.0](v0.3.0.md#安装与校验) 的两个公开包。Chart 与 Release 附件逐字节一致，镜像配置和全部 5 层与原归档一致。各摘要用途如下：
+
+| 核验对象 | SHA-256 | 用途 |
+| --- | --- | --- |
+| `charts/rock:0.3.0` OCI 清单 | `c1eba913269e16e419eadf6482f72419971374ca454cd0ccc32c81256669a392` | 对照 `helm pull` 输出的 `Digest` |
+| `rock-0.3.0.tgz` 文件 | `765a3a52d655f990eb724f9be4c25370d9e2742de67b6eb700bd06c3f78a15f8` | 对照 `sha256sum rock-0.3.0.tgz` |
+| `ghcr.io/astro24002/rock-server:0.3.0` 镜像清单 | `7a00b8093f3e75dc7a52457e54a56ba677fa1bc1f0e46c9825948eb1f31d1b48` | 加 `sha256:` 前缀后可用于该 GHCR 镜像的 `image.digest` |
+
+镜像转存到其他仓库后重新核对目标仓库清单摘要。`SHA256SUMS` 校验的是发布附件，不用于设置 `image.digest`。

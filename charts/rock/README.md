@@ -14,7 +14,7 @@
 
 ## 准备镜像
 
-使用已发布版本时任选一种方式。GHCR 需要能读取 `charts/rock` 和 `rock-server` 两个包；私有时还需登录 Helm 并为集群配置 `imagePullSecrets`。从 v0.3.1 起 Chart 默认指向 GHCR，原版 0.3.0 需显式传入下方 `IMAGE`。
+当前正式版 [v0.3.0](../../docs/rock/releases/v0.3.0.md) 的 Chart 和 Linux amd64 镜像均可从 GHCR 匿名拉取。原版 Chart 默认使用短镜像名，安装和升级时需保留下方 `IMAGE` 并传入 `--set-string image.repository="$IMAGE"`。`main` 中的 v0.3.1 Chart 已默认指向 GHCR，但[试跑](../../docs/rock/releases/README.md#首次实测)不发布镜像，正式发布前测试开发版请自行构建。
 
 ```bash
 VERSION=0.3.0
@@ -34,7 +34,7 @@ docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.1" .
 docker push "$IMAGE:0.3.1"
 ```
 
-建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的 manifest 摘要。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
+建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
 
 ## 准备数据库和密钥
 
@@ -134,7 +134,7 @@ ingress:
 
 ## 可选 Headlamp
 
-**默认关闭。仅限隔离试用集群，禁止生产和多租户。** 所有登录者（包括只读成员）共享集群管理员权限，团队切换不改变身份。必须控制注册入口、确认所有登录者可信；仅隔离命名空间不够。先确认网络插件执行 NetworkPolicy、没有其他策略放宽入站、非受信任用户不能创建或改标同命名空间的 Pod，且 `default` 服务账号无额外授权。详见[接入边界](../../docs/rock/headlamp.md)。
+**默认关闭。仅限隔离试用集群，禁止生产和多租户。** 启用后 Rock 关闭自助注册，但所有现有登录者（包括只读成员）共享所配置的 Kubernetes 身份，团队切换不改变权限。若使用管理员凭证，所有登录者均获得集群管理员权限。必须确认所有登录者可信；仅隔离命名空间不够。先确认网络插件执行 NetworkPolicy、没有其他策略放宽入站、非受信任用户不能创建或改标同命名空间的 Pod，且 `default` 服务账号无额外授权。详见[接入边界](../../docs/rock/headlamp.md)。
 
 由凭证所有者在同命名空间预置专用 Secret，键名 `token`。只将以下配置合并到安装或升级 values，勿将 Token 写入 values、命令行或仓库。不要复用交付或观测凭证。
 
