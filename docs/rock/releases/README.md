@@ -108,3 +108,11 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 
 - 内置 MariaDB 12.3.2 新装：首次改密前无会话、改密后原密码失效，32 页、34 个静态资源、Pod 重建、同版升级和回滚、操作重放、卸载保留 PVC 通过。
 - rc.2 → rc.3 → rc.4：rc.3 复现 `Defaulted container`，rc.4 上 `kubectl logs`、`exec` 均无该提示，`logs -c migrate` 可用。直接从 rc.4 回滚至 rc.2 后专用 SA 自动删除，Pod 使用 `default`，无需手工修补。登录、schema 52、操作记录及 PVC 保持。
+
+### v0.4.0-rc.1
+
+2026-12-22 UTC，提交 `62d3935` 的 [Actions](https://github.com/Astro24002/Rock/actions/runs/51070468383) 在原标签上完整重跑，三个任务均通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.1) 保留 Latest 为 v0.3.1。下载附件通过 `SHA256SUMS`，GHCR Chart 与附件逐字节一致并通过 Helm 契约检查，服务镜像配置摘要与 Linux amd64 离线包一致。OCI Chart 清单 `sha256:eb3e922b4e45d8afc048c16a1b9252ce0d900c1f0db1a4a19e777e345a27c8ac`，服务镜像清单 `sha256:cc6d586e68188681fec262346c61f07275d29bac49e57daa3b80653a7be9abc3`。
+
+[R4-07 验收](../evidence/R4-07.md) 使用发布前的本地候选构建，在隔离 K3s 上验证新装、两条升级路径、原生只读工作区、权限隔离和交付回归。未用 Actions 产物升级常驻实例。Headlamp 兼容模式仍保留，切换步骤见[发布说明](v0.4.0-rc.1.md)。
+
+首次检查的 `TestDiscoveryConcurrentImport` 在 SQLite 内存测试库中遇到锁冲突，回滚后的旧主键干扰了幂等查询。后续 `main` 提交 `01f2e78` 修复查询，并仅在该 SQLite 测试中串行执行数据库事务。并发导入和回滚重放的竞态检查连续 100 轮通过，独立 MariaDB 11.4 多连接演练、备份和恢复通过。此修复不在 RC.1 中。Rock 服务不使用 SQLite。
