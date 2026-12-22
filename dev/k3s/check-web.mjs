@@ -55,6 +55,12 @@ for (const path of ['/unknown', '/v1/unknown', '/assets/missing.js', '/missing.j
 for (const path of ['/readyz','/healthz']) await (await request(path, 200)).text()
 await request('/v1/me', 401)
 const headers = {origin, 'X-Rock-CSRF':'1', 'content-type':'application/json'}
+if (process.env.ROCK_DRILL_PRIVATE_HTTP === '1') {
+  for (const rejected of [{...headers, origin:'http://10.0.0.1:31888'}, {...headers, origin:'http://10.0.0.2:31887'}, {origin}]) {
+    const r = await request('/v1/auth/login', 403, {method:'POST', headers:rejected, body:'{}'})
+    assert.equal((await r.json()).error.code, 'INVALID_ORIGIN')
+  }
+}
 const login = await request('/v1/auth/login', 200, {method:'POST', headers, body:JSON.stringify({email:'admin@example.com',password})})
 const session = login.headers.get('set-cookie') || ''
 assert.ok(session.startsWith('rock_session=') && session.includes('HttpOnly') && session.includes('SameSite=Strict'), 'session cookie policy')
@@ -104,7 +110,9 @@ console.log(`${mode}: ${routes.length} pages, ${resources.size} resources, heade
 if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
   const { createRequire } = await import('node:module')
   const { chromium } = createRequire(import.meta.url)(process.env.ROCK_PLAYWRIGHT_MODULE)
-  const args = ['--no-proxy-server']
+  const args = process.env.ROCK_DRILL_PRIVATE_HTTP === '1'
+    ? [`--proxy-server=http://127.0.0.1:${process.env.ROCK_DRILL_PORT || 18097}`]
+    : ['--no-proxy-server']
   if (tls) {
     assert.ok(process.env.ROCK_DRILL_SPKI)
     args.push(`--host-resolver-rules=MAP ${new URL(origin).hostname}:443 127.0.0.1:${process.env.ROCK_DRILL_PORT || 18097}`,

@@ -11,13 +11,20 @@ export interface Options {
   body?: object
 }
 
+function idempotencyKey() {
+  // Private HTTP origins lack randomUUID, but still support getRandomValues.
+  if (crypto.randomUUID) return crypto.randomUUID()
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export async function request<T>(path: string, {signal, team, method = 'GET', body}: Options = {}): Promise<T> {
   const headers = new Headers({Accept: 'application/json'})
   if (team) headers.set('X-Active-Team-Id', team)
   if (body) headers.set('Content-Type', 'application/json')
   if (method !== 'GET') {
     headers.set('X-Rock-CSRF', '1')
-    if (team) headers.set('Idempotency-Key', crypto.randomUUID())
+    if (team) headers.set('Idempotency-Key', idempotencyKey())
   }
   const url = team ? `/v1/teams/${encodeURIComponent(team)}${path}` : path
   const timeout = AbortSignal.timeout(30000)

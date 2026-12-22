@@ -47,7 +47,7 @@ function appendDeploymentIssue(container,deployment,events){
   const call=(method,path,body,key)=>request('应用管理',method,'/v1/teams/'+encodeURIComponent(team)+path,{teamID:team,auth:true,background:method==='GET',command:method!=='GET',body,key});
   const message=res=>res.payload?.error?.message||'请求失败，请刷新重试。';
   const projectFilter=()=>new URLSearchParams(location.search).get('project');
-  const blank=()=>({id:crypto.randomUUID(),key:'',project_id:projects.find(p=>p.id===projectFilter())?.id||projects[0]?.id||'',template:{version:1,port:8080},depends_on:[]});
+  const blank=()=>({id:idempotencyKey(),key:'',project_id:projects.find(p=>p.id===projectFilter())?.id||projects[0]?.id||'',template:{version:1,port:8080},depends_on:[]});
   const editable=()=>canWrite()&&(!head||(!head.archived&&Number(version.value)===head.version));
 
   async function load(cursor='') {

@@ -114,7 +114,7 @@ runtimeLogs: false
 ```
 
 - 更新 `values.schema.json`：禁止遗留 `nginx`、无效端口、错误布尔值和标签摘要冲突。保留已有的 `imagePullSecrets`、资源、账号、验证策略、遥测和运行开关，不随重置误关或误开。服务账号不自动扩大权限。
-- Ingress 只支持根路径 `/`、`Prefix` 和单一 HTTPS 主机，后端引用实际 Service 名和端口。启用时必填 host、现存 TLS Secret 名并校验 `publicOrigin` 同源；证书管理、访问策略和 Ingress Controller 归集群。外部已有网关时保留 `ingress.enabled=false`。直接暴露 HTTP 仅允许回环开发入口，不引入 NodePort 或默认公网地址。
+- Ingress 只支持根路径 `/`、`Prefix` 和单一 HTTPS 主机，后端引用实际 Service 名和端口。启用时必填 host、现存 TLS Secret 名并校验 `publicOrigin` 同源；证书管理、访问策略和 Ingress Controller 归集群。外部已有网关时保留 `ingress.enabled=false`。直接 HTTP 仅支持回环开发入口和显式配置的可信内网 RFC1918 IPv4 测试入口，不创建 NodePort。登录和会话写操作仍校验唯一匹配的 Origin 和 `X-Rock-CSRF: 1`，不从转发头推断可信地址。
 - `compatibility.legacyApi=true` 时保留原 `rock.apiName` 算法（含数字开头 release）、旧 Deployment 名、Service 名和 `component: api` selector，`service.port` 必须显式为 `8090`。新装使用同样的前缀规则和 `-server` 后缀，selector 为 `component: server`。版本标签永不进入 selector。不得在同一 release 的后续升级中切换两种模式。
 
 ### 从 v0.1.0 升级

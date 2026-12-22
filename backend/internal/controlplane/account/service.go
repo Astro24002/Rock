@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/mail"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,10 +36,23 @@ func ValidateOrigin(origin string) error {
 		return nil
 	}
 	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) {
+	if err != nil || u.Hostname() == "" || origin != u.Scheme+"://"+u.Host || strings.HasSuffix(u.Host, ":") {
 		return errors.New("invalid control-plane public origin")
 	}
-	return nil
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil || port[0] == '0' {
+			return errors.New("invalid control-plane public origin port")
+		}
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	host := u.Hostname()
+	ip, _ := netip.ParseAddr(host)
+	if u.Scheme == "http" && !strings.HasPrefix(u.Host, "[") && (host == "localhost" || host == "127.0.0.1" || (ip.Is4() && ip.IsPrivate())) {
+		return nil
+	}
+	return errors.New("control-plane public origin requires HTTPS except on localhost, 127.0.0.1 or a private IPv4 address")
 }
 
 type Credential struct {

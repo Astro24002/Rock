@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.3.2-rc.1 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.3.2-rc.2 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 项目验证和联合验证默认关闭。按[运行配置](../../docs/rock/artifact-plan.md#运行配置)准备现有 ConfigMap 的 `policies.json` 和 Argo 服务账号后，使用 `--set verificationPolicyConfigMap=rock-verify-v1` 启用。策略变更时使用新的 ConfigMap 名称。先完成迁移 45 及所有控制器升级，再按[联合验证](../../docs/rock/operations.md#测试部署联合验证)配置测试绑定的专用验证器。
 
@@ -14,10 +14,10 @@
 
 ## 准备镜像
 
-[v0.3.2-rc.1](../../docs/rock/releases/v0.3.2-rc.1.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本。
+[v0.3.2-rc.2](../../docs/rock/releases/v0.3.2-rc.2.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本。
 
 ```bash
-VERSION=0.3.2-rc.1
+VERSION=0.3.2-rc.2
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -30,8 +30,8 @@ CHART=./rock-$VERSION.tgz
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.2-rc.1" .
-docker push "$IMAGE:0.3.2-rc.1"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.2-rc.2" .
+docker push "$IMAGE:0.3.2-rc.2"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -58,6 +58,8 @@ fi
 ```
 
 ### 内置 MariaDB（默认）
+
+Rock 内置的是 Bitnami 子 Chart，不要求集群预先安装数据库 Operator。[MariaDB 官方企业版 Helm 仓库](https://operator.mariadb.com/index.yaml)提供的是 [Enterprise Operator 及其 CRD](https://mariadb.com/docs/tools/enterprise/mariadb-enterprise-operator/installation/helm)，不是独立数据库 Chart。[开源 mariadb-operator 的 mariadb-cluster](https://github.com/mariadb-operator/mariadb-operator/blob/main/docs/helm.md#mariadb-cluster-helm-chart) 也依赖 Operator 处理 `MariaDB` 自定义资源。已有 Operator 的团队可独立管理数据库，按下文外部数据库模式接入 Rock。
 
 Bitnami Chart `26.2.0` 声明下列版本，原始镜像引用为 `latest`。Rock 按 [values.yaml](values.yaml) 的多架构摘要固定版本，不使用浮动标签。镜像仓库前缀为 `registry-1.docker.io/bitnami/`。
 
@@ -204,7 +206,17 @@ helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string 
 
 默认仅暴露 ClusterIP。新装用 `kubectl -n rock port-forward svc/rock-server 8090:80`，旧版升级用 `kubectl -n rock port-forward svc/rock-api 8090:8090`，打开 `http://127.0.0.1:8090/login`。本地端口以实际 `publicOrigin` 为准。就绪检查路径为 `/readyz`。
 
-使用 HTTPS 时，在安装或升级命令中追加 `-f rock-values.yaml`。下例复用同一命名空间中的 TLS Secret。`publicOrigin` 应与浏览器访问的协议、主机和端口一致，不带路径或末尾斜杠。
+`publicOrigin` 必须与浏览器地址栏的协议、主机和端口一致，省略默认端口，不带路径、查询参数或片段。首页可打开但登录报 `INVALID_ORIGIN` 时，核对 Deployment 的 `ROCK_CONTROL_PLANE_PUBLIC_ORIGIN`、浏览器的 `location.origin` 以及网关是否转发 `Origin` 和 `X-Rock-CSRF`。不要把集群内部 Service 地址当作浏览器入口。
+
+**内网测试（自 rc.2 起，需同时更新 Chart 和 rock-server）**：如果已有内网 NodePort 或其他转发入口，可以在 values 文件里显式指定一个 RFC1918 IPv4 地址，例如：
+
+```yaml
+publicOrigin: http://10.0.0.1:31887
+```
+
+Chart 会去掉一个末尾斜杠，不会创建 NodePort。只有配置的来源能通过校验，同网段其他 IP 或不同端口也会被拒绝。HTTP 不加密密码和会话，仅限隔离可信的测试网络。不要与不可信服务共用同一 IP（Cookie 不按端口隔离）。生产、共享集群管理和 Workspace 接入请使用 HTTPS。
+
+使用 HTTPS 时，在安装或升级命令中追加 `-f rock-values.yaml`。下例复用同一命名空间中的 TLS Secret。
 
 ```yaml
 publicOrigin: https://rock.example.com
@@ -240,8 +252,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.3.2-rc.1.tgz" -n rock --set bootstrap.enabled=true
-python3 dev/k3s/check-chart.py "$OUT/rock-0.3.2-rc.1.tgz"
+helm template rock "$OUT/rock-0.3.2-rc.2.tgz" -n rock --set bootstrap.enabled=true
+python3 dev/k3s/check-chart.py "$OUT/rock-0.3.2-rc.2.tgz"
 ```
 
 [Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

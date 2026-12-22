@@ -49,7 +49,7 @@ helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.1 --namesp
 
 v0.3.1 Chart 新装默认部署 MariaDB；使用自有数据库或**从 v0.3.0 及更早版本升级**时，须设置 `mariadb.enabled=false`。按 [正式版安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)准备 Secret 和存储。仅空库首次安装时启用 bootstrap。
 
-[v0.3.2-rc.1 预发布版](docs/rock/releases/v0.3.2-rc.1.md) 内置 MariaDB 12.3.2。从 v0.3.1 内置的 13.1.2 迁移时，必须将逻辑备份恢复到**新卷**，禁止原地降级。
+[v0.3.2-rc.2 预发布版](docs/rock/releases/v0.3.2-rc.2.md) 支持为可信测试网络显式配置内网 IPv4 HTTP `publicOrigin`，需同时更新 Chart 和服务镜像。生产环境请使用 HTTPS。内置 MariaDB 仍为 12.3.2。从 v0.3.1 内置的 13.1.2 迁移时，必须将逻辑备份恢复到**新卷**，禁止原地降级。
 
 > [!WARNING]
 > Headlamp 默认关闭。启用后，Rock 会关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，不区分团队和角色。若配置集群管理员令牌，所有登录用户都将获得集群管理员权限。仅限所有用户均可信的专用隔离集群试用。

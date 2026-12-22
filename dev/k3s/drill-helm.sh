@@ -40,6 +40,11 @@ fi
 certDir=
 unset ROCK_DRILL_OPERATION ROCK_DRILL_SPKI
 export ROCK_DRILL_ORIGIN=http://127.0.0.1:${ROCK_DRILL_PORT:-18097}
+if [[ ${ROCK_DRILL_PRIVATE_HTTP:-0} == 1 ]]; then
+  [[ $tls == 0 && $headlamp == 0 && -z $upgrade ]]
+  # Synthetic browser address; check-web routes all traffic to the local port-forward.
+  export ROCK_DRILL_ORIGIN=http://10.0.0.1:31887
+fi
 legacy=false
 secret=rock-secret
 if "$helm" show chart "$chart" | grep -q '^version: 0.1.0$'; then

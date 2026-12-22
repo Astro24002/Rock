@@ -162,6 +162,15 @@ if external:
         render(chart, 'databaseRestore=true', reject=True)
         render(chart, 'databaseRestore=true,bootstrap.enabled=false,mariadb.enabled=false', reject=True)
         render(chart, 'mariadb.image.digest=', reject=True)
+if not chart.endswith('.tgz') or candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1'):
+    for origin in ('http://10.0.0.1:31887', 'http://172.16.0.1', 'http://172.31.255.254', 'http://192.168.1.1:65535'):
+        lan = render(chart, f'publicOrigin={origin}/')
+        server, = lan['Deployment', 'rock-server']['template']['spec']['containers']
+        assert {'name': 'ROCK_CONTROL_PLANE_PUBLIC_ORIGIN', 'value': origin} in server['env']
+        assert lan['Service', 'rock-server'].get('type', 'ClusterIP') == 'ClusterIP'
+for invalid in ('rock.example.com', '203.0.113.2', '172.15.0.1', '172.32.0.1', '10.0.0.256', '10.0.0.1.example.com',
+                '10.0.0.1:0', '10.0.0.1:65536', '10.0.0.1/login', '10.0.0.1?query', '10.0.0.1#fragment'):
+    render(chart, f'publicOrigin=http://{invalid}', reject=True)
 digest = 'sha256:' + 'a' * 64
 tls_options = ('ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert',
                'publicOrigin=https://rock.example.com,service.port=8888',
