@@ -51,6 +51,8 @@ spec:
     matchLabels: {{- include "rock.serverLabels" . | nindent 6 }}
   template:
     metadata:
+      annotations:
+        kubectl.kubernetes.io/default-container: {{ include "rock.component" . | quote }}
       labels: {{- include "rock.serverLabels" . | nindent 8 }}
         {{- include "rock.versionLabels" . | nindent 8 }}
     spec:

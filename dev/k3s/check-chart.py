@@ -62,7 +62,10 @@ def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE)
     disabled = render(chart, *options, ENABLE, 'headlamp.enabled=false', name=release)
     if builtin:
         for objects, flag in [(base, 'true'), (enabled, 'true'), (disabled, 'false')]:
-            container, = objects['Deployment', server]['template']['spec']['containers']
+            template = objects['Deployment', server]['template']
+            container, = template['spec']['containers']
+            if not chart.endswith('.tgz') or candidate != '0.3.2-rc.3':
+                assert template['metadata']['annotations']['kubectl.kubernetes.io/default-container'] == container['name']
             container['env'].remove({'name': 'ROCK_HEADLAMP_ENABLED', 'value': flag})
     assert 'headlamp' not in str(base).lower()
     assert disabled == base
