@@ -119,3 +119,10 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 后续在独立的 `rock-staging` 中通过 Argo `rock-staging-lwp8l` 使用已发布的 RC.1 OCI Chart 与服务镜像新装。GitHub 附件、镜像配置、健康与就绪探针、页面和匿名访问检查通过。该安装为下一次 RC 升级基线。
 
 首次检查的 `TestDiscoveryConcurrentImport` 在 SQLite 内存测试库中遇到锁冲突，回滚后的旧主键干扰了幂等查询。后续 `main` 提交 `01f2e78` 修复查询，并仅在该 SQLite 测试中串行执行数据库事务。并发导入和回滚重放的竞态检查连续 100 轮通过，独立 MariaDB 11.4 多连接演练、备份和恢复通过。此修复不在 RC.1 中。Rock 服务不使用 SQLite。
+
+### v0.4.0-rc.2
+
+2026-12-22 UTC，`a59383b` 的[只读验证](https://github.com/Astro24002/Rock/actions/runs/51081574471)与[标签发布](https://github.com/Astro24002/Rock/actions/runs/51083343352)通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.2) 未改变 Latest（v0.3.1）。OCI Chart 清单 `sha256:b8931b63877d0ae82bbf78aa2abe4913411ee9172feb4b8c8a87655dfe7edd11`，服务镜像清单 `sha256:683221f745e7f54011d51654b03a842f7ee706b5dc264bf35416634c755c2cdf`。
+
+- 发布前：开发环境 `rock-test-5xcb4` 升级通过。另在两个隔离命名空间用浏览器分别验证原生 SA 读资源、故障恢复、四角色、撤权和审计，以及 Headlamp 临时只读凭证、故障定位、登出、停机和移除。临时命名空间已清理。离线验证镜像检查 DEBUG 探针、INFO 启停、WARN 阈值和 ERROR 启动失败。
+- 发布后：本机 Argo `rock-staging-k7r9p` 核对发布附件、GHCR 镜像配置和 OCI Chart，以公开包从 RC.1 升至 RC.2（revision 2）。服务及数据库均就绪，schema 53 干净，PVC、密钥、授权 ConfigMap 和用户及团队数量保持。健康、就绪、4 个页面、34 个静态资源和匿名 401 检查通过。另核对两个资源入口返回 HTTP 200，主容器输出带时间的 INFO 和 WARN 日志。常驻实例未挂载 Headlamp 共享凭证。
