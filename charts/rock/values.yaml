@@ -1,5 +1,6 @@
 # Exact browser origin. HTTPS for ingress; HTTP only on localhost, 127.0.0.1 or a trusted RFC1918 IPv4 address.
 publicOrigin: http://127.0.0.1:8090
+logLevel: info # rock-server stdout: debug, info, warn, error
 
 image:
   repository: ghcr.io/astro24002/rock-server
@@ -54,13 +55,13 @@ mariadb:
                 app.kubernetes.io/instance: "{{ .Release.Name }}"
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
-# Existing ConfigMap with namespaces.json for native resources (post-rc.4 builds only).
+# Optional grants for the native resource view. Empty means no Namespace access.
 resourcePolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.
 directDeployments: false
 runtimeObserver: false
 runtimeLogs: false
-# The entry is visible by default. Shared access requires both trust and a token Secret.
+# Show compatibility navigation. Shared access requires trust and a token Secret.
 headlamp:
   enabled: true
   trustedUsersOnly: false

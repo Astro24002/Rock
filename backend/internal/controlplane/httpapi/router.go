@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -149,11 +150,11 @@ type Dependencies struct {
 func NewRouter(dependencies Dependencies) *gin.Engine {
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
-	router.Use(requestIDMiddleware(), recoveryMiddleware(), limitRequestBody)
+	router.Use(requestIDMiddleware(), accessLogMiddleware(slog.Default()), recoveryMiddleware(), limitRequestBody)
 	h := handlers{
 		nativeResources:    dependencies.Resources != nil,
-		headlampVisible:    dependencies.Resources == nil && !dependencies.HeadlampDisabled,
-		headlampEnabled:    dependencies.Resources == nil && !dependencies.HeadlampDisabled && dependencies.HeadlampURL != "",
+		headlampVisible:    !dependencies.HeadlampDisabled,
+		headlampEnabled:    !dependencies.HeadlampDisabled && dependencies.HeadlampURL != "",
 		runtimeLogsEnabled: dependencies.RuntimeLogs,
 		telemetry:          dependencies.Telemetry,
 		discoveryStore:     dependencies.DiscoveryStore,

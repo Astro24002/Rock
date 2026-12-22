@@ -1,0 +1,10 @@
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata: {name: rock-rc-check}
+spec:
+  schedules: ["*/10 * * * *"]
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 6
+  failedJobsHistoryLimit: 6
+  workflowSpec:
+    workflowTemplateRef: {name: rock-staging}

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -44,16 +44,24 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
+	var level slog.LevelVar
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: &level})).With("service", "rock-server"))
+	if err := run(&level); err != nil {
+		slog.Error("server failed", "error", err)
+		os.Exit(1)
 	}
+	slog.Info("server stopped")
 }
 
-func run() error {
+func run(level *slog.LevelVar) error {
 	cfg, err := config.LoadRuntime()
 	if err != nil {
 		return fmt.Errorf("load control-plane configuration: %w", err)
 	}
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		return err
+	}
+	slog.Info("server starting", "mode", cfg.Mode, "log_level", level.Level().String())
 	if cfg.Mode == "debug" {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -72,6 +80,8 @@ func run() error {
 		return errors.New("get control-plane database connection")
 	}
 	defer sqlDB.Close()
+	slog.Info("database connected")
+	slog.Debug("database pool configured", "max_open", cfg.Database.MaxOpenConns, "max_idle", cfg.Database.MaxIdleConns)
 
 	clock := systemClock{}
 	repository := persistence.NewRepository(db)
@@ -148,11 +158,17 @@ func run() error {
 		}()
 		defer func() { stop(); <-done }()
 	}
+	listener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	slog.Info("HTTP server listening", "address", listener.Addr().String())
 	serveErrors := make(chan error, 1)
-	go func() { serveErrors <- srv.ListenAndServe() }()
+	go func() { serveErrors <- srv.Serve(listener) }()
 
 	select {
 	case <-ctx.Done():
+		slog.Info("server stopping")
 	case err := <-serveErrors:
 		if !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("serve control-plane API: %w", err)
@@ -186,12 +202,8 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	}
 	projectStore := persistence.NewProjectCIStore(repository, vault)
 	argo := projectci.NewArgoClient(nil)
-	var reader httpapi.ResourceReader
-	if file := os.Getenv("ROCK_RESOURCE_POLICY_FILE"); file != "" {
-		reader = resources.New(file)
-	}
 	return httpapi.NewRouter(httpapi.Dependencies{
-		Resources:           reader,
+		Resources:           resources.New(os.Getenv("ROCK_RESOURCE_POLICY_FILE")),
 		ResourceStore:       projectStore,
 		HeadlampDisabled:    os.Getenv("ROCK_HEADLAMP_ENABLED") == "false",
 		HeadlampURL:         os.Getenv("ROCK_HEADLAMP_URL"),
@@ -261,7 +273,7 @@ func openDatabase(cfg config.Database) (*gorm.DB, error) {
 		sqlDB.Close()
 		return nil, errors.New("connect to control-plane database")
 	}
-	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, DSN: cfg.DSN}), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, DSN: cfg.DSN}), &gorm.Config{Logger: databaseLogger{logger.Discard}})
 	if err != nil {
 		sqlDB.Close()
 		return nil, errors.New("open control-plane database")
@@ -271,4 +283,16 @@ func openDatabase(cfg config.Database) (*gorm.DB, error) {
 	sqlDB.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	sqlDB.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
 	return db, nil
+}
+
+// GORM's default trace includes SQL with interpolated user and credential values.
+type databaseLogger struct{ logger.Interface }
+
+func (databaseLogger) Trace(ctx context.Context, start time.Time, _ func() (string, int64), err error) {
+	duration := time.Since(start)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		slog.ErrorContext(ctx, "database query failed", "error_type", fmt.Sprintf("%T", err), "duration_ms", duration.Milliseconds())
+	} else if duration >= 200*time.Millisecond {
+		slog.WarnContext(ctx, "slow database query", "duration_ms", duration.Milliseconds())
+	}
 }

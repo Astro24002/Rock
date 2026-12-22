@@ -151,7 +151,7 @@ async function diagnose(page, get, ns, pod, deployment, replica) {
 export async function checkResources(page, me, origin, team, ns) {
   assert.match(ns, /^rock-helm-drill-[a-z0-9]{5}$/)
   assert.equal(me.native_resources, true)
-  assert.ok(!me.headlamp)
+  if (me.headlamp) assert.equal(me.headlamp_unconfigured, true)
   const base = `${origin}/v1/teams/${team}/resources/namespaces`
   const headers = {'X-Active-Team-Id': team}
   async function get(suffix, status = 200) {
@@ -175,6 +175,7 @@ export async function checkResources(page, me, origin, team, ns) {
   await get(`/${ns}/serviceaccounts`, 400)
   await page.goto(`${origin}/runtime/resources?team=${team}`)
   await page.getByRole('link', {name:'资源管理'}).waitFor()
+  assert.equal(await page.locator('.side-link[href="/runtime/headlamp"]').isVisible(), !!me.headlamp)
   const kinds = [...workloads, ...fixtures]
   if (process.env.ROCK_DRILL_REVOKED === '1') {
     for (const {kind} of kinds) {

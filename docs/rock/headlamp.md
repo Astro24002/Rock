@@ -12,9 +12,9 @@
 
 ## v0.3.2-rc.3：入口与授权分离
 
-「运行环境 → Headlamp」默认显示，路径仍为 `/runtime/resources`。无 Secret 引用时仅展示提示，不加载 iframe，不部署上游，不注册代理。仅为可信用户显式配置 `headlamp.trustedUsersOnly=true` 和 `headlamp.existingSecret` 后才部署上游并关闭注册；Token 文件缺失时代理返回 503，不回退到其他身份。设置 `headlamp.enabled=false` 可隐藏入口并移除代理。
+自 v0.4.0-rc.2 起，原生「运行环境 → 资源管理」固定为 `/runtime/resources`，默认另行显示「Headlamp」兼容入口 `/runtime/headlamp`。无 Secret 引用时仅展示提示，不加载 iframe，不部署上游，不注册代理。仅为可信用户显式配置 `headlamp.trustedUsersOnly=true` 和 `headlamp.existingSecret` 后才部署上游并关闭注册；Token 文件缺失时代理返回 503，不回退到其他身份。设置 `headlamp.enabled=false` 可隐藏入口并移除代理。
 
-Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间。默认不附加 RBAC 角色，不向 Headlamp 或浏览器传递这组凭证。后续原生功能仍需在请求 Kubernetes 前按 Rock 权限检查目标资源。
+Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间。原生功能校验团队和 Namespace 授权后使用此身份访问 Kubernetes。默认不附加 RBAC 角色，不向 Headlamp 或浏览器传递这组凭证。
 
 ## v0.3.0：嵌入可用
 
@@ -38,7 +38,7 @@ Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间�
 
 - Rock Web 只请求 Rock API；Go 后端使用受限的本集群服务账号访问 Kubernetes，已有绑定和运行快照仅用于关联。按[四角色](product.md#团队权限)和 Namespace 归属授权。只读成员不可读实例日志，平台身份不自动取得团队权限。拒绝时不能降级到共享凭证。
 - 可以移植上游代码。按文件记录上游地址、Commit、路径、许可、版权及修改，保留必要声明并补回归测试。不得以 Headlamp API、服务、共享凭证或运行时作为原生模块依赖。
-- 暂缓删除 Headlamp 兼容功能。切换原生模式的实例不再加载嵌入页，停用代理、临时 Chart 资源及凭证引用；撤销专用 Token。回退不得静默重新打开管理员入口。
+- 暂缓删除 Headlamp。原生页面不加载嵌入页。兼容代理不受原生策略约束，非可信环境须停用代理并撤销专用 Token；回退不得静默重新打开管理员入口。
 - **不在 v0.4.0 范围内**：完整资源类型覆盖、Secret 明文、资源编辑、终端、多集群、监控体系扩建、平台管理工作台和 Docker Compose。
 
 ### 迁移期原生只读接口

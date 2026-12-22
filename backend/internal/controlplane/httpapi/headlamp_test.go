@@ -91,7 +91,10 @@ func TestHeadlampProxy(t *testing.T) {
 	require.NotContains(t, request("GET", "/v1/me", nil).Body.String(), `"headlamp"`)
 	require.Equal(t, 404, request("GET", "/headlamp/", nil).Code)
 	d.HeadlampDisabled = false
+	d.Resources = &resourceStub{t: t}
 	router = httpapi.NewRouter(d)
+	requireJSONData(t, request("GET", "/v1/me", nil), "native_resources", true)
+	requireJSONData(t, request("GET", "/v1/me", nil), "headlamp", true)
 	requireJSONData(t, request("GET", "/v1/auth/registration", nil), "enabled", false)
 	require.Equal(t, 403, request("POST", "/v1/auth/register", nil).Code)
 	missing := request("GET", "/headlamp/", nil)

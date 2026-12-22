@@ -18,7 +18,7 @@ v0.2.0 按 [rock-server 设计](server-web.md)逐路由迁移。保持现有桌�
 
 ## 页面与组件
 
-- [资源管理](../../frontend/src/features/Resources.vue) 位于「运行环境」下，路径 `/runtime/resources`。R4 迁移期间以 `/v1/me` 的 `native_resources` 为准，新旧导航与搜索统一显示「资源管理」。原生模式不挂载 iframe；未启用时保留 [R3 兼容入口](headlamp.md)，不在原生查询失败时切换身份。
+- [资源管理](../../frontend/src/features/Resources.vue) 位于「运行环境」下，路径 `/runtime/resources`。RC.2 起始终显示，未授权时提供团队 ID 和配置提示。两套导航与搜索根据 `/v1/me` 的 `headlamp` 另行展示 [Headlamp 兼容入口](headlamp.md) `/runtime/headlamp`。原生页面不挂载 iframe，不在查询失败时切换身份。
 - 当前团队由全局选择器确定，工作区只列已授权 Namespace。顶部为 Namespace、上次成功读取时间与刷新；下方按资源组切换种类。工作负载支持名称、镜像、容器、原因搜索和状态筛选，展开行展示 UID、归属和容器明细。切换团队清空旧状态，刷新重新查询授权；无授权、无资源、筛选无匹配和查询失败分别展示。无授权时不允许手填 Namespace。
 - 网络、配置、存储复用同一列表与展开行，按名称搜索。Service 查看端口映射、地址；Ingress 查看主机、路径和后端；PVC 区分申请量和实际容量。ConfigMap、Secret 不显示数据键值、标签或注解。Secret 未开放或 RBAC 拒绝时仅影响当前类型，可以直接切换到其他资源。
 - 展开行默认「概览」，按类型提供事件、日志、指标、YAML、拓扑。只读成员不显示日志；切换容器或刷新清除旧结果。运行详情按团队、Namespace 和 Pod UID 打开资源行，重建后提示实例变化，不按同名资源替代。拓扑中的已关联应用可返回运行与发布记录。

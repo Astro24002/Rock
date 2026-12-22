@@ -4,7 +4,6 @@ import { useRoute } from 'vue-router'
 import { ChevronRight, RefreshCw, Users } from '@lucide/vue'
 import { message } from '../api/client'
 import { roleText, useSession } from '../app/session'
-import Headlamp from './Headlamp.vue'
 import { groups } from './resources/catalog'
 
 interface Snapshot { items: unknown[]; observed_at: string }
@@ -16,7 +15,6 @@ const linked = query.team === session.team?.team_id && typeof query.pod_uid === 
   ? {uid:query.pod_uid, namespace:query.namespace} : undefined
 const focus = ref('')
 const missing = ref(false)
-const native = computed(() => session.user?.native_resources === true)
 const namespaces = ref<string[]>([])
 const namespace = ref('')
 const kind = shallowRef(groups[0].kinds[0])
@@ -27,7 +25,7 @@ const error = ref('')
 let revision = 0
 
 async function load(refreshGrants = false, locate = false) {
-  if (!native.value || !session.team) return
+  if (!session.team) return
   // Session abort covers team changes; the revision also excludes slower requests within a team.
   const request = ++revision
   const signal = session.signal
@@ -78,8 +76,7 @@ onBeforeUnmount(() => { revision++ })
 </script>
 
 <template>
-  <Headlamp v-if="!native" />
-  <section v-else data-page="/runtime/resources" class="resource-workspace wide-page">
+  <section data-page="/runtime/resources" class="resource-workspace wide-page">
     <header class="resource-heading">
       <h1>资源管理</h1>
       <template v-if="session.team">
@@ -114,7 +111,11 @@ onBeforeUnmount(() => { revision++ })
         <span>{{ error }}</span><button class="button primary" @click="load(true)">重试</button>
       </div>
       <p v-else-if="loading" class="resource-state" role="status">正在读取 {{ loading === 'namespaces' ? 'Namespace' : kind.label }}…</p>
-      <p v-else-if="!namespace" class="resource-state" role="status">当前团队暂无已授权的 Namespace。</p>
+      <div v-else-if="!namespace" class="resource-state resource-grants" role="status">
+        <strong>当前团队暂无已授权的 Namespace。</strong>
+        <span>请联系集群管理员，在 Rock 的 resourcePolicyConfigMap 中绑定团队与 Namespace，并配置只读 RBAC。</span>
+        <span>团队 ID：<code>{{ session.team.team_id }}</code></span>
+      </div>
       <p v-if="missing" role="status">未找到对应 UID 的 Pod，实例可能已重建。</p>
       <component :is="group.view" v-if="namespace && !error" v-show="snapshot" :key="`${namespace}/${kind.path}`"
         :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot?.items || []" />

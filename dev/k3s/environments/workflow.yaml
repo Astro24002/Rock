@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata: {name: rock-staging}
+spec:
+  entrypoint: acceptance
+  serviceAccountName: rock-staging
+  activeDeadlineSeconds: 900
+  ttlStrategy: {secondsAfterCompletion: 604800}
+  synchronization:
+    mutexes: [{name: rock-staging}]
+  templates:
+    - name: acceptance
+      container:
+        image: runner
+        command: [python, /app/deploy.py]
+        env:
+          - {name: TARGET, value: rock-staging}
+        securityContext:
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        resources:
+          requests: {cpu: 50m, memory: 96Mi}
+          limits: {memory: 512Mi}

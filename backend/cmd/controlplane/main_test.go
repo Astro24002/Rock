@@ -44,6 +44,26 @@ func TestBuildRouterWiresCreateTeamCommand(t *testing.T) {
 	accounts := account.Service{Store: repository, Clock: testkit.FixedClock{Time: now}}
 	_, raw, err := accounts.Login(context.Background(), manifest.User.Email, "test-password")
 	require.NoError(t, err)
+	for _, tc := range []struct{ flag, policy string }{
+		{"", ""}, {"false", ""}, {"true", ""}, {"true", "/unreadable"},
+	} {
+		t.Run("navigation/"+tc.flag+tc.policy, func(t *testing.T) {
+			t.Setenv("ROCK_HEADLAMP_ENABLED", tc.flag)
+			t.Setenv("ROCK_RESOURCE_POLICY_FILE", tc.policy)
+			t.Setenv("ROCK_HEADLAMP_URL", "")
+			router := buildRouter(repository, nil, testkit.FixedClock{Time: now})
+			req := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+			req.AddCookie(&http.Cookie{Name: "rock_session", Value: raw})
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+			require.Equal(t, http.StatusOK, w.Code)
+			var body struct{ Data map[string]any }
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			require.Equal(t, true, body.Data["native_resources"])
+			require.Equal(t, tc.flag != "false", body.Data["headlamp"] == true)
+			require.Equal(t, tc.flag != "false", body.Data["headlamp_unconfigured"] == true)
+		})
+	}
 	router := buildRouter(repository, nil, testkit.FixedClock{Time: now})
 	request := httptest.NewRequest(http.MethodPost, "/v1/teams", strings.NewReader(`{"slug":"runtime-team","name":"Runtime Team"}`))
 	request.AddCookie(&http.Cookie{Name: "rock_session", Value: raw})

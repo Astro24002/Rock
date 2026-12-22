@@ -1,6 +1,7 @@
 # Sourced only by the isolated loopback K3s Helm drill.
 [[ $resources == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && -z $bundled ]]
-native=("${values[@]}" "${candidate[@]}" --set headlamp.enabled=false,resourcePolicyConfigMap=rock-resource-policy)
+native=("${values[@]}" "${candidate[@]}" --set resourcePolicyConfigMap=rock-resource-policy)
+if [[ -n $upgrade ]]; then native+=(--set headlamp.enabled=false); fi
 if [[ -z $upgrade ]]; then
   [[ $ROCK_DRILL_LOGIN == admin ]]
   # Bootstrap generates a random team ID. Install native from revision one with no grants.

@@ -51,6 +51,10 @@ type grant struct {
 
 // Reopen projected files on each request so rotations and revocations are observed.
 func (r *Reader) grants(team uuid.UUID) (map[string]grant, error) {
+	// An unconfigured installation has no grants. A configured but unreadable file is an error.
+	if r.policy == "" {
+		return map[string]grant{}, nil
+	}
 	raw, err := os.ReadFile(r.policy)
 	if err != nil || len(raw) > 1<<20 {
 		return nil, ErrUnavailable

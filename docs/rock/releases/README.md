@@ -16,6 +16,7 @@
 2. 在仓库根目录执行 `gh workflow run release.yml --ref main -f mode=verify`。检查 Actions 日志、下载附件并运行 `sha256sum -c SHA256SUMS`。试跑不能替代升级演练和发布授权。
 3. 先在已审核的 `main` 提交上创建 `vX.Y.Z-rc.1` 标签并只推送该标签。版本和说明文件名都要包含 `-rc.1`，且提交必须属于 `origin/main` 的历史。不要移动或重复使用发布标签。按 [SemVer 2.0 §9、§11](https://semver.org/spec/v2.0.0.html) 使用独立数字标识符，确保 `rc.2 < rc.10`。`rc1` 也合法，但作为单个非数字标识符按字典序比较，不是 Rock 的发布格式。
 4. 确认 GitHub Release、三个附件和两个 GHCR 包均可访问。新包需单独检查可见性。没有 `latest` 镜像依赖；核对明确的版本。
+5. 每次 RC 发布后检查[本机 K3s Argo 预发布验收](../../../dev/k3s/README.md#persistent-test-and-staging)，核对 `rock-staging` 实际版本、镜像摘要和冒烟结果。`rock-test` 使用源码构建，不能替代此检查。
 
 ```bash
 # 下列只读命令以已发布的 0.3.0 为例
@@ -114,5 +115,7 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 2026-12-22 UTC，提交 `62d3935` 的 [Actions](https://github.com/Astro24002/Rock/actions/runs/51070468383) 在原标签上完整重跑，三个任务均通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.1) 保留 Latest 为 v0.3.1。下载附件通过 `SHA256SUMS`，GHCR Chart 与附件逐字节一致并通过 Helm 契约检查，服务镜像配置摘要与 Linux amd64 离线包一致。OCI Chart 清单 `sha256:eb3e922b4e45d8afc048c16a1b9252ce0d900c1f0db1a4a19e777e345a27c8ac`，服务镜像清单 `sha256:cc6d586e68188681fec262346c61f07275d29bac49e57daa3b80653a7be9abc3`。
 
 [R4-07 验收](../evidence/R4-07.md) 使用发布前的本地候选构建，在隔离 K3s 上验证新装、两条升级路径、原生只读工作区、权限隔离和交付回归。未用 Actions 产物升级常驻实例。Headlamp 兼容模式仍保留，切换步骤见[发布说明](v0.4.0-rc.1.md)。
+
+后续在独立的 `rock-staging` 中通过 Argo `rock-staging-lwp8l` 使用已发布的 RC.1 OCI Chart 与服务镜像新装。GitHub 附件、镜像配置、健康与就绪探针、页面和匿名访问检查通过。该安装为下一次 RC 升级基线。
 
 首次检查的 `TestDiscoveryConcurrentImport` 在 SQLite 内存测试库中遇到锁冲突，回滚后的旧主键干扰了幂等查询。后续 `main` 提交 `01f2e78` 修复查询，并仅在该 SQLite 测试中串行执行数据库事务。并发导入和回滚重放的竞态检查连续 100 轮通过，独立 MariaDB 11.4 多连接演练、备份和恢复通过。此修复不在 RC.1 中。Rock 服务不使用 SQLite。

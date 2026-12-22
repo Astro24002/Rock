@@ -163,11 +163,20 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     await page.waitForURL(`${origin}/workbench`)
     await page.locator('#account-display-name').waitFor()
     if (username === 'admin' && !nativeNS) {
-      assert.ok(me.headlamp && me.headlamp_unconfigured)
       let calls = 0
       page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/headlamp/')) calls++ })
-      await page.getByRole('link', {name:'Headlamp'}).click()
-      await page.getByText(/未配置集群 Token/).waitFor()
+      if (me.native_resources) {
+        await page.getByRole('link', {name:'资源管理'}).click()
+        const chooser = page.locator('.wb-chooser .wb-choice').first()
+        await chooser.or(page.locator('.resource-grants')).first().waitFor()
+        if (await chooser.isVisible()) await chooser.click()
+        await page.getByText(/当前团队暂无已授权的 Namespace/).waitFor()
+      }
+      if (me.headlamp) {
+        assert.ok(me.headlamp && me.headlamp_unconfigured)
+        await page.getByRole('link', {name:'Headlamp'}).click()
+        await page.getByText(/未配置集群 Token/).waitFor()
+      }
       assert.equal(await page.locator('iframe').count(), 0)
       assert.equal(calls, 0)
       await request('/headlamp/', 404, {headers:{cookie}})

@@ -22,5 +22,6 @@ func writeSuccess(c *gin.Context, status int, data any) {
 }
 
 func writeError(c *gin.Context, status int, code, message string) {
+	c.Set(contextErrorCode, code)
 	c.JSON(status, errorEnvelope{Error: errorDetail{Code: code, Message: message}, RequestID: requestIDFrom(c)})
 }

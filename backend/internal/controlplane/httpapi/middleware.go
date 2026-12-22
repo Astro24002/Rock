@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -24,6 +26,7 @@ const (
 	headerIdempotencyKey = "Idempotency-Key"
 
 	contextRequestID      = "controlplane.request_id"
+	contextErrorCode      = "controlplane.error_code"
 	contextTraceID        = "controlplane.trace_id"
 	contextSession        = "controlplane.session"
 	contextScope          = "controlplane.scope"
@@ -80,6 +83,39 @@ func requestIDMiddleware() gin.HandlerFunc {
 	}
 }
 
+func accessLogMiddleware(log *slog.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		start := time.Now()
+		c.Next()
+		// Only log the registered pattern. Even an unmatched path may contain secrets.
+		route, status, code := c.FullPath(), c.Writer.Status(), c.GetString(contextErrorCode)
+		level := slog.LevelInfo
+		switch {
+		case code == "PANIC" || status >= 500:
+			level = slog.LevelError
+		case status >= 400:
+			level = slog.LevelWarn
+		case route == "/healthz" || route == "/readyz" || strings.HasPrefix(route, "/headlamp/"),
+			strings.HasSuffix(route, ".js"), strings.HasSuffix(route, ".css"), strings.HasSuffix(route, ".woff2"):
+			level = slog.LevelDebug
+		}
+		ctx := c.Request.Context()
+		if !log.Enabled(ctx, level) {
+			return
+		}
+		if route == "" {
+			route = "unmatched"
+		}
+		attrs := []slog.Attr{slog.String("method", c.Request.Method), slog.String("route", route), slog.Int("status", status),
+			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
+			slog.String("request_id", requestIDFrom(c)), slog.String("trace_id", traceIDFrom(c))}
+		if code != "" {
+			attrs = append(attrs, slog.String("error_code", code))
+		}
+		log.LogAttrs(ctx, level, "HTTP request", attrs...)
+	}
+}
+
 func recoveryMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
@@ -87,6 +123,7 @@ func recoveryMiddleware() gin.HandlerFunc {
 				if !c.Writer.Written() {
 					writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 				}
+				c.Set(contextErrorCode, "PANIC")
 				c.Abort()
 			}
 		}()

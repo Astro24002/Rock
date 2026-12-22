@@ -23,8 +23,6 @@ export const roleText = (team: Team) => roles(team).map(role => labels[role]).jo
 
 export const useSession = defineStore('session', () => {
   const user = ref<User>()
-  const resourceTitle = computed(() => user.value?.native_resources === true ? '资源管理' :
-    user.value?.headlamp === true ? 'Headlamp' : '')
   const teams = ref<Team[]>([])
   const team = ref<Team>()
   const error = ref('')
@@ -94,6 +92,6 @@ export const useSession = defineStore('session', () => {
     const result = await api<Project[]>('/projects')
     if (!active.aborted) projects.value = result || []
   }
-  return {user, resourceTitle, teams, team, error, denied, admin, publisher, projects, generation, signal,
+  return {user, teams, team, error, denied, admin, publisher, projects, generation, signal,
     initialize, select, login, api, loadProjects, reset}
 })

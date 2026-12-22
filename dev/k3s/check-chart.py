@@ -126,9 +126,20 @@ def check_resource_policy(chart):
             'name': 'rock-resources', 'items': [{'key': 'namespaces.json', 'path': 'namespaces.json'}]}})
         # No new RBAC, Headlamp resources, init container or hook changes.
         assert native == base
-    for headlamp in (ENABLE, 'headlamp.enabled=true,headlamp.existingSecret=trial-credential'):
-        error = render(chart, policy, headlamp, reject=True)
-        assert 'resourcePolicyConfigMap' in error and 'headlamp.enabled=false' in error, error
+    render(chart, policy, 'headlamp.enabled=true,headlamp.existingSecret=trial-credential', reject=True)
+    if candidate == '0.4.0-rc.1':
+        render(chart, policy, ENABLE, reject=True)
+    else:
+        assert defaults['logLevel'] == 'info'
+        for level in ('info', 'debug', 'warn', 'error'):
+            both = render(chart, policy, ENABLE, *([] if level == 'info' else [f'logLevel={level}']))
+            pod = both['Deployment', 'rock-server']['template']['spec']
+            assert pod['serviceAccountName'] == 'rock-server'
+            env = {v['name']: v.get('value') for v in pod['containers'][0]['env']}
+            assert env['ROCK_RESOURCE_POLICY_FILE'] == '/resource-policy/namespaces.json'
+            assert env['ROCK_HEADLAMP_TOKEN_FILE'] == '/headlamp/token'
+            assert env['ROCK_CONTROL_PLANE_LOG_LEVEL'] == level
+        render(chart, 'logLevel=trace', reject=True)
     for bad in ('true', 'bad/name', 'a' * 254):
         render(chart, f'resourcePolicyConfigMap={bad}', reject=True)
 

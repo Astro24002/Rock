@@ -2,6 +2,34 @@
 
 Rock uses the developer machine's local K3s for real Kubernetes integration tests. The normal application database and production settings are not changed by this setup. Always specify the kubeconfig; never use an unrelated remote context.
 
+## Persistent test and staging
+
+Local Linux/amd64 only. Requires the development Argo Workflows v4.1.8 CRDs and pinned `.local/k3s/argo/namespace-install.yaml`, Docker, the loopback registry on port 15002, kubectl, jq, OpenSSL, and Linux binaries `helm` (3.18.6) and `crane` in `.local/k3s/tools`. Use a private machine with enforced NetworkPolicy, a default StorageClass and trusted administrators. Do not grant users or business CI permission to submit or edit workflows in `rock-local-cd`: its separate namespaced controller runs Helm with write access to the two test installations.
+
+```bash
+export KUBECONFIG=$HOME/.kube/config
+bash dev/k3s/environments/bootstrap.sh
+bash dev/k3s/environments/run.sh setup
+bash dev/k3s/environments/run.sh test
+bash dev/k3s/environments/run.sh staging
+bash dev/k3s/environments/grant.sh rock-test
+bash dev/k3s/environments/grant.sh rock-staging
+kubectl -n rock-local-cd get wf,cronwf
+```
+
+`test` snapshots the working tree image and packaged chart. `staging` uses only published RCs, starting at the newest and then advancing in numerical order. CronWorkflow `rock-rc-check` checks GitHub Releases every ten minutes. It compares the OCI Chart and GitHub archive checksums to `SHA256SUMS`, matches the server image configuration to the verified offline archive, pins the registry digest, then runs Helm and checks readiness, pages, static assets and anonymous access. No new RC means smoke checks only. Inspect `kubectl -n rock-local-cd logs <workflow-pod> -c main` after failures; rerun `staging` to check immediately. Rerun `setup` when changing the runner. Keep the local registry available after restarts.
+
+These dedicated environments use `--reset-values` with separate bundled databases, PVCs and keys. Bootstrap does not rotate secrets. Run grants only after the first successful installation. Each default team can read workloads in its own namespace via its own Rock ServiceAccount, without Secrets, Pod logs or Headlamp credentials. Keep access on loopback and change the initial password on first login. Use separate terminals and restart port forwards after Pod replacement:
+
+```bash
+kubectl -n rock-test port-forward --address 127.0.0.1 svc/rock-server 18094:80
+kubectl -n rock-staging port-forward --address 127.0.0.1 svc/rock-server 18095:80
+```
+
+Use `http://127.0.0.1:18094` for test and `http://localhost:18095` for staging. These are intentionally different cookie hosts. Never expose the ports to the LAN. The disposable drills below are separate from these installations.
+
+## Development identities
+
 ```bash
 bash dev/k3s/connect.sh "$HOME/.kube/config"
 ```
@@ -78,7 +106,7 @@ Use the local K3s, Chromium and loopback registry as above. Mirror the v0.3.0 se
 ```bash
 export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...
 export ROCK_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright
-candidate=rock-0.4.0-rc.1.tgz
+candidate=rock-0.4.0-rc.2.tgz
 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_030_DIGEST=sha256:... ROCK_HEADLAMP_DIGEST=sha256:... bash dev/k3s/drill-helm.sh rock-0.3.0.tgz "$candidate"
 ROCK_RC2_DIGEST=sha256:... ROCK_DRILL_REQUIRE_METRICS=1 bash dev/k3s/drill-helm.sh rock-0.3.2-rc.2.tgz "$candidate"

@@ -55,7 +55,8 @@ test('resource navigation, retry, safe restoration and registration', async t =>
   allowRegistration = false
 
   signedIn = true
-  const resources = '/runtime/resources'
+  me.native_resources = true
+  const resources = '/runtime/headlamp'
   const link = page.locator(`.side-link[href="${resources}"]`)
   for (const enabled of [false, true]) {
     if (enabled) me.headlamp = true
@@ -65,9 +66,12 @@ test('resource navigation, retry, safe restoration and registration', async t =>
       if (!enabled && path === resources) assert.equal(page.url(), base + '/workbench')
       assert.equal(await link.isVisible(), enabled)
       await page.click('#global-search')
-      await page.fill('#search-input', '资源管理')
+      await page.fill('#search-input', 'Headlamp')
       assert.equal(await page.locator(`#search-results a[href$="${resources}"]`).count(), Number(enabled))
       await page.click('#search-dialog button')
+      await page.getByRole('link', {name:'资源管理'}).click()
+      await page.locator('[data-page="/runtime/resources"]').waitFor()
+      assert.equal(await link.isVisible(), enabled)
     }
   }
   assert.deepEqual(requests, [])
@@ -80,7 +84,7 @@ test('resource navigation, retry, safe restoration and registration', async t =>
   const fixture = page.frameLocator('iframe').getByText('Fixture')
   await fixture.waitFor()
   await page.getByText('集群：rock').waitFor()
-  await page.getByText(/共享管理员/).waitFor()
+  await page.getByText(/所有登录用户共享/).waitFor()
   for (const team of teams) {
     await page.click('#team-switch-trigger')
     await page.click(`[data-team-option="${team.team_id}"]`)

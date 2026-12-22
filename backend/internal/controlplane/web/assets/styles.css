@@ -129,8 +129,10 @@ a.team-overview-item:hover strong{color:var(--blue)}
   color:#e1eceb;min-height:clamp(28px,5dvh - 9px,38px);font-size:14px;
 }
 .side-nav svg{color:#a9c2c1}
+.side-link small{font-size:11px;white-space:nowrap;opacity:.8;margin-left:auto}
 @media(min-width:761px){
   .side-nav:has([href="/runtime/resources"]:not([hidden])) .side-link{min-height:clamp(26px,5dvh - 11px,38px)}
+  .side-nav:has([href="/runtime/headlamp"]:not([hidden])) .side-link{min-height:clamp(25px,4dvh - 4px,38px)}
 }
 .nav-group{margin-top:clamp(8px,4dvh - 23px,18px)}
 .nav-group-title{padding-left:14px;margin-bottom:3px;font-size:12px;line-height:16px;font-weight:400;color:#90adac}
@@ -184,6 +186,8 @@ main:has(.resources){display:flex;flex-direction:column;padding-bottom:14px}
 .resource-filters input::placeholder{color:var(--muted)}
 .resource-filters select{width:132px}
 .resource-state{display:flex;align-items:center;justify-content:center;gap:12px;min-height:150px;color:var(--muted);border-top:1px solid var(--nav-rule)}
+.resource-grants{flex-direction:column;align-items:start;padding:24px;overflow-wrap:anywhere}
+.resource-grants strong{color:var(--text,inherit)}
 .resource-state[role=alert]{color:var(--red)}
 .workloads table{border-collapse:collapse;table-layout:fixed;width:100%;text-align:left;font-variant-numeric:tabular-nums}
 .workloads td,.workloads th{padding:12px 10px;border-bottom:1px solid var(--nav-rule)}

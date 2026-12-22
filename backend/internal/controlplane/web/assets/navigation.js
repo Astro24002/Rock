@@ -56,7 +56,7 @@
   });
 
   function permitted(path) {
-    if (path === '/runtime/resources') return state.user?.native_resources === true || state.user?.headlamp === true;
+    if (path === '/runtime/headlamp') return state.user?.headlamp === true;
     if (path.startsWith('/team/')) {
       return state.user && RockRoles.has(selectedMembership(), 'admin');
     }
@@ -66,9 +66,7 @@
 
   function syncAccess() {
     identityReady = true;
-    const resources = sidebar.querySelector('[href="/runtime/resources"]');
-    resources.hidden = !permitted('/runtime/resources');
-    resources.replaceChildren(resources.querySelector('svg'), state.user?.native_resources === true ? '资源管理' : 'Headlamp');
+    sidebar.querySelector('[href="/runtime/headlamp"]').hidden = !permitted('/runtime/headlamp');
     search.close();
     if (state.user && !permitted(currentPath)) navigate('/workbench', {replace: true});
     else requestAnimationFrame(revealActiveLink);
@@ -165,7 +163,7 @@
   }
 
   function navigate(path, {replace = false, focus = true, search = ''} = {}) {
-    if (path === '/login' || path === '/workbench' || path === '/team/environments' || path === '/runtime/resources') {
+    if (path === '/login' || path === '/workbench' || path === '/team/environments' || path === '/runtime/resources' || path === '/runtime/headlamp') {
       if (search.startsWith('?')) path += search;
       if (replace) location.replace(path);
       else location.assign(path);

@@ -30,7 +30,7 @@ async function run(browser) {
     await page.fill('#login-password',fs.readFileSync(0,'utf8'))
     await page.click('#login-submit')
     await page.waitForURL(origin+'/workbench')
-    await page.locator('.side-link[href="/runtime/resources"]').click()
+    await page.getByRole('link', {name:/Headlamp/}).click()
     if (state === 'offline') {
       await page.getByRole('button',{name:'重试'}).waitFor()
       assert.equal((await api.get('/headlamp/')).status(),503)

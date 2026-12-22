@@ -23,7 +23,7 @@ const account = ref<HTMLDetailsElement>()
 const search = ref<HTMLDialogElement>()
 const query = ref('')
 const busy = ref(false)
-const allowed = computed(() => pages.map(p => p.feature === 'headlamp' ? {...p, label:session.resourceTitle} : p)
+const allowed = computed(() => pages.filter(p => p.feature !== 'headlamp' || session.user?.headlamp)
   .filter(p => p.label && (!p.access || (p.access === 'platform' ? session.user?.platform_admin : session.admin))))
 const groups = computed(() => {
   const links = allowed.value.filter(p => p.icon && p.group)
@@ -131,7 +131,7 @@ watch(() => route.path, () => {
           <h2 class="nav-group-title">{{ group.name }}</h2>
           <div :id="group.name === '研发中心' ? 'nav-dev' : undefined">
             <template v-for="link in group.links" :key="link.path">
-              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}</RouterLink>
+              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}<small v-if="link.feature === 'headlamp'">兼容</small></RouterLink>
               <a v-else class="side-link" :href="link.path"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}<span v-if="link.path === '/system/status'" id="api-summary-dot" class="state-dot" :class="status" :title="status === 'success' ? '服务就绪' : status === 'error' ? '服务未就绪' : '检查中'"></span></a>
             </template>
           </div>

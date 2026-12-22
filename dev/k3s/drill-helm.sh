@@ -35,7 +35,7 @@ if [[ $resources == 1 ]]; then
   [[ -n ${ROCK_PLAYWRIGHT_MODULE:-} && $# -le 2 ]]
   target=$("$helm" show chart "${upgrade:-$chart}")
   grep -Fxq 'name: rock' <<<"$target"
-  grep -Fxq 'version: 0.4.0-rc.1' <<<"$target"
+  grep -Eq '^version: 0\.4\.0-rc\.[12]$' <<<"$target"
   grep -Eq '^  rock\.dev/database-schema: "?53"?$' <<<"$target"
   if [[ -n $oldServer ]]; then
     [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -47,7 +47,7 @@ fi
 if [[ $headlamp == 1 ]]; then
   [[ $tls == 0 && $fault == 0 && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]
   [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
-  "$helm" show chart "${upgrade:-$chart}" | grep -Eq '^version: 0\.3\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+  "$helm" show chart "${upgrade:-$chart}" | grep -Eq '^version: 0\.[34]\.[0-9]+(-rc\.[1-9][0-9]*)?$'
   if [[ -n $upgrade ]]; then
     "$helm" show chart "$chart" | grep -q '^version: 0.2.0$'
     [[ ${ROCK_R2_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -293,6 +293,7 @@ if [[ $headlamp == 1 || $resources == 1 ]]; then
   source dev/k3s/drill-fixture.sh
 fi
 if [[ $headlamp == 1 ]]; then
+  use_chart_schema "${upgrade:-$chart}"
   source dev/k3s/drill-headlamp.sh
   exit 0
 fi

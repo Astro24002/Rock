@@ -97,6 +97,15 @@ func TestTeamScopeAndKindAllowlist(t *testing.T) {
 	}
 }
 
+func TestUnconfiguredReaderHasNoGrants(t *testing.T) {
+	r := New("")
+	names, err := r.Namespaces(testTeam)
+	require.NoError(t, err)
+	require.Equal(t, []string{}, names)
+	_, err = r.List(t.Context(), testTeam, "default", "pods")
+	require.ErrorIs(t, err, ErrDenied)
+}
+
 func TestInvalidPolicyFailsClosed(t *testing.T) {
 	r := noRequests(t)
 	other := strings.Replace(grantJSON, teamID, otherID, 1)

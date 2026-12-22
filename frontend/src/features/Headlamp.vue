@@ -67,9 +67,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section data-page="/runtime/resources" class="resources">
+  <section data-page="/runtime/headlamp" class="resources">
     <header>
-      <h1>Headlamp</h1>
+      <h1>Headlamp（兼容模式）</h1>
       <template v-if="!session.user?.headlamp_unconfigured">
         <strong>集群：rock</strong>
         <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="status === 'loading'" @click="connect"><RefreshCw :size="16" /></button>

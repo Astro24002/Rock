@@ -11,11 +11,11 @@
 | 先 R3 | v0.3.0 | Rock 登录后直接使用 Headlamp，在隔离 K3s 上定位异常 Pod、查看事件和日志、确认恢复。 |
 | 后 R4 | v0.4.0 | 从同一入口使用 Rock 原生核心功能，按团队和角色完成同一排障。移除 Headlamp 及临时管理员凭证后独立验收。 |
 
-[R3-05 隔离验收](evidence/R3-05.md)已通过。R4 只重构 Kubernetes 资源管理器。R4-07 的原生验收环境须清除试验凭证和代理，但暂不删除 Headlamp 兼容功能。验收通过后仅发布 [v0.4.0-rc.1](releases/v0.4.0-rc.1.md)，不自动发布正式版。平台工作台、基础设施分配页面、环境重构及其他产品线冻结。
+[R3-05 隔离验收](evidence/R3-05.md)已通过。R4 只重构 Kubernetes 资源管理器。R4-07 的原生验收环境须清除试验凭证和代理，但暂不删除 Headlamp 兼容功能。[RC.1](releases/v0.4.0-rc.1.md) 后，[RC.2](releases/v0.4.0-rc.2.md) 将原生与兼容入口分开并补齐服务分级日志。平台工作台、基础设施分配页面、环境重构及其他产品线冻结。
 
 2026-12-22：[R4-01 授权](evidence/R4-01.md)、[R4-02 工作区](evidence/R4-02.md)、[R4-03 工作负载](evidence/R4-03.md)、[R4-04 网络、配置与存储](evidence/R4-04.md)、[R4-05 排障](evidence/R4-05.md)、[R4-06 拓扑](evidence/R4-06.md)。未绑定的资源可独立查看，读取不会触发接管。[任务表](backlog.json)记录整体验收状态。
 
-**发布维护（不改变产品排期）：** [R4-07 整体验收](evidence/R4-07.md)已通过。GitHub Actions 发布 Rock 自身，不更换业务 CI 执行后端，也不升级集群。正式版需单独确认。
+**发布维护（不改变产品排期）：** [R4-07 整体验收](evidence/R4-07.md)已通过。GitHub Actions 发布 Rock 自身，不更换业务 CI 执行后端，也不连接集群。发布 RC 后由[本机 K3s Argo](../../dev/k3s/README.md#persistent-test-and-staging)拉取已发布的 Chart 和镜像，在 `rock-staging` 复测。正式版需单独确认。
 
 ## 冻结交接：首版收尾与试用
 

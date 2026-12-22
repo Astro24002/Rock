@@ -3,13 +3,12 @@
   "type": "object",
   "required": ["image", "publicOrigin", "existingSecret", "mariadb", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
   "not": {"required": ["nginx"]},
-  "$comment": "With a resource policy, server.yaml rejects any active Headlamp Secret with a disable instruction.",
   "if": {"properties": {
-    "resourcePolicyConfigMap": {"const": ""},
     "headlamp": {"properties": {"enabled": {"const": true}, "existingSecret": {"minLength": 1}}}
   }},
   "then": {"properties": {"headlamp": {"properties": {"trustedUsersOnly": {"const": true}}}}},
   "properties": {
+    "logLevel": {"type": "string", "enum": ["debug", "info", "warn", "error"]},
     "databaseRestore": {"type": "boolean"},
     "mariadb": {
       "type": "object", "required": ["enabled"],
