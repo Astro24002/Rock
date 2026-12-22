@@ -27,13 +27,24 @@ if docker pull "$image" 2>"$tmp/error"; then
 else
   missing
   docker tag "rock-server:$version" "$image"
-  docker push "$image"
+  if ! docker push "$image"; then
+    # A new GHCR repository can briefly report an unknown blob during upload.
+    sleep 5
+    docker push "$image"
+  fi
   docker pull "$image"
   [[ $(image_id "$image") == "$expected" ]]
 fi
 if ! helm pull "$chart" --version "$version" --destination "$tmp" 2>"$tmp/error"; then
   missing
-  helm push "$archive" "oci://$registry/charts"
+  # Publish directly to the tag. Helm 3.18's digest-then-tag operation returned
+  # a 404 on GHCR. Keep Helm's config and chart media types and the original tgz.
+  helm show chart "$archive" | /usr/bin/python3 -c 'import json,sys,yaml; json.dump(yaml.safe_load(sys.stdin),sys.stdout)' > "$tmp/chart.json"
+  oras push "$registry/charts/rock:$version" \
+    --config "$tmp/chart.json:application/vnd.cncf.helm.config.v1+json" \
+    --annotation "org.opencontainers.image.source=https://github.com/Astro24002/Rock" \
+    --annotation "org.opencontainers.image.version=$version" \
+    "$archive:application/vnd.cncf.helm.chart.content.v1.tar+gzip"
   helm pull "$chart" --version "$version" --destination "$tmp"
 fi
 cmp "$archive" "$tmp/$archive"
