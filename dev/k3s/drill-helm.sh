@@ -12,7 +12,7 @@ headlamp=${ROCK_DRILL_HEADLAMP:-0}
 if [[ $headlamp == 1 ]]; then
   [[ $tls == 0 && $fault == 0 && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]
   [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
-  "$helm" show chart "${upgrade:-$chart}" | grep -q '^version: 0.3.0$'
+  "$helm" show chart "${upgrade:-$chart}" | grep -Eq '^version: 0\.3\.[0-9]+$'
   if [[ -n $upgrade ]]; then
     "$helm" show chart "$chart" | grep -q '^version: 0.2.0$'
     [[ ${ROCK_R2_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]

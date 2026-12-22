@@ -2,7 +2,7 @@
 publicOrigin: http://127.0.0.1:8090
 
 image:
-  repository: rock-server
+  repository: ghcr.io/astro24002/rock-server
   tag: "" # defaults to Chart.appVersion
   digest: "" # sha256:... from the target registry, instead of tag
   pullPolicy: IfNotPresent

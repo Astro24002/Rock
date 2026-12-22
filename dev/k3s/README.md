@@ -109,9 +109,10 @@ docker push "$repo/rock-server:r3"
 export ROCK_HEADLAMP_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/headlamp:r3-047")
 export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:r3")
 helm package charts/rock --destination charts
-python3 dev/k3s/check-chart.py charts/rock-0.3.0.tgz charts/rock-0.2.0.tgz charts/rock-0.1.0.tgz
-ROCK_DRILL_HEADLAMP=1 ROCK_DRILL_NAV=1 bash dev/k3s/drill-helm.sh charts/rock-0.3.0.tgz
-ROCK_DRILL_HEADLAMP=1 bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz charts/rock-0.3.0.tgz
+candidate=charts/rock-0.3.1.tgz
+python3 dev/k3s/check-chart.py "$candidate" charts/rock-0.2.0.tgz charts/rock-0.1.0.tgz
+ROCK_DRILL_HEADLAMP=1 ROCK_DRILL_NAV=1 bash dev/k3s/drill-helm.sh "$candidate"
+ROCK_DRILL_HEADLAMP=1 bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz "$candidate"
 bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
 ```
 

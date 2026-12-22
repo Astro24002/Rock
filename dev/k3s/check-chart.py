@@ -1,5 +1,6 @@
 """Render the candidate and optional v0.1.0/v0.2.0 baselines without cluster access."""
 import os
+import re
 import subprocess
 import sys
 
@@ -99,8 +100,9 @@ def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE)
 chart = sys.argv[1]
 candidate = version(chart)
 # Keep the documented v0.2.0 packaged release drill reproducible.
-assert candidate == '0.3.0' or (candidate == '0.2.0' and chart.endswith('.tgz'))
-server_image = 'rock-server:' + candidate
+assert re.fullmatch(r'0\.3\.\d+', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
+repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
+server_image = repository + ':' + candidate
 fresh = render(chart)
 assert set(fresh) == {('Deployment', 'rock-server'), ('Service', 'rock-server'),
                       ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
@@ -116,7 +118,7 @@ assert ingress['tls'][0]['secretName'] == 'cert'
 assert ingress['rules'][0]['http']['paths'][0]['backend']['service'] == {
     'name': 'rock-42-server', 'port': {'number': 8888}}
 legacy = 'compatibility.legacyApi=true,service.port=8090'
-if candidate == '0.3.0':
+if candidate != '0.2.0':
     check_headlamp(chart, 'rock', 'rock-server', 'rock-headlamp')
     check_headlamp(chart, 'rock', 'rock-api', 'rock-headlamp', legacy, 'serviceAccountName=custom')
     check_headlamp(chart, '42', 'rock-42-server', 'rock-42-headlamp', *tls_options,
@@ -137,12 +139,12 @@ for bad in ('nginx.enabled=false', 'service.port=0', 'service.port=65536',
     render(chart, bad, reject=True)
 for baseline in sys.argv[2:]:
     previous = version(baseline)
-    if previous == '0.2.0':
-        assert candidate == '0.3.0'
+    if previous in ('0.2.0', '0.3.0'):
+        assert candidate not in ('0.2.0', previous)
         for name, port, options in [('rock-server', 80, []), ('rock-api', 8090, [legacy])]:
             before = render(baseline, *options, 'existingSecret=custom-config')
             after = render(chart, *options, 'existingSecret=custom-config', ENABLE)
-            assert workload(before, name, port, 'custom-config', 'rock-server:0.2.0') == workload(
+            assert workload(before, name, port, 'custom-config', 'rock-server:' + previous) == workload(
                 after, name, port, 'custom-config', server_image)
         continue
     assert previous == '0.1.0', previous

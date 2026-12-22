@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.3.0**，旧版见 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.3.1 开发版**，旧版见 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 项目验证和联合验证默认关闭。按[运行配置](../../docs/rock/artifact-plan.md#运行配置)准备现有 ConfigMap 的 `policies.json` 和 Argo 服务账号后，使用 `--set verificationPolicyConfigMap=rock-verify-v1` 启用。策略变更时使用新的 ConfigMap 名称。先完成迁移 45 及所有控制器升级，再按[联合验证](../../docs/rock/operations.md#测试部署联合验证)配置测试绑定的专用验证器。
 
@@ -14,15 +14,24 @@
 
 ## 准备镜像
 
-使用 [v0.3.0 发布附件](https://github.com/Astro24002/Rock/releases/tag/v0.3.0) 时，校验 `sha256sum -c SHA256SUMS`，执行 `docker load -i rock-server-0.3.0-linux-amd64.tar.gz`。设置 `CHART=./rock-0.3.0.tgz` 和 `IMAGE=rock-server`；如需推送到集群可达的仓库，先将 `IMAGE` 改为目标仓库，再执行 `docker tag rock-server:0.3.0 "$IMAGE:0.3.0"` 和 `docker push "$IMAGE:0.3.0"`。
+使用已发布版本时任选一种方式。GHCR 需要能读取 `charts/rock` 和 `rock-server` 两个包；私有时还需登录 Helm 并为集群配置 `imagePullSecrets`。从 v0.3.1 起 Chart 默认指向 GHCR，原版 0.3.0 需显式传入下方 `IMAGE`。
+
+```bash
+VERSION=0.3.0
+IMAGE=ghcr.io/astro24002/rock-server
+helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
+CHART=./rock-$VERSION.tgz
+```
+
+使用 [GitHub Release 附件](https://github.com/Astro24002/Rock/releases) 时，选定 `VERSION`，校验 `sha256sum -c SHA256SUMS`，执行 `docker load -i "rock-server-$VERSION-linux-amd64.tar.gz"`。设置 `CHART=./rock-$VERSION.tgz` 和 `IMAGE=rock-server`；如需推送到集群可达的仓库，先将 `IMAGE` 改为目标仓库，再执行 `docker tag "rock-server:$VERSION" "$IMAGE:$VERSION"` 和 `docker push "$IMAGE:$VERSION"`。
 
 也可在源码根目录自行构建。将 `IMAGE` 换成自己的仓库，前端由独立构建阶段生成，运行时不需要 Node。
 
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.0" .
-docker push "$IMAGE:0.3.0"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.1" .
+docker push "$IMAGE:0.3.1"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的 manifest 摘要。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -146,8 +155,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.3.0.tgz" -n rock --set bootstrap.enabled=true
-python3 dev/k3s/check-chart.py "$OUT/rock-0.3.0.tgz"
+helm template rock "$OUT/rock-0.3.1.tgz" -n rock --set bootstrap.enabled=true
+python3 dev/k3s/check-chart.py "$OUT/rock-0.3.1.tgz"
 ```
 
 无需拉取子 Chart。验证步骤见 [K3s 演练](../../dev/k3s/README.md#packaged-helm-release-drill)。
