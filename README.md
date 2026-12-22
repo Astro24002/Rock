@@ -1,75 +1,67 @@
-# Rock Control Plane
+# Rock
 
-Rock is an application delivery and operations platform. Its core workflow is CI/CD, application delivery and runtime visibility. Branch-based cloud Workspaces are optional.
+**English** | [简体中文](README.zh-CN.md)
 
-Start with the [product and engineering index](docs/README.md) for the target architecture, [implementation plan](docs/rock/implementation.md) and the distinction between shipped foundations and planned capabilities. Run `python3 docs/rock/plan.py` from the repository root to validate the backlog and identify the next task.
+Rock is a web console for teams to build, deliver, and operate applications. Follow a Git commit through CI and verification to the exact image running in Kubernetes, or start with an unhealthy instance and trace it back to the release that changed it.
 
-**Stable release: [v0.3.0](docs/rock/releases/v0.3.0.md).** The Helm Chart and Linux amd64 server image are public on GHCR. Preview the manifests without contacting a cluster:
+[Release v0.3.0](https://github.com/Astro24002/Rock/releases/tag/v0.3.0) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
+
+## From commit to running application
+
+Rock uses your existing Git repositories, Argo Workflows installation, and container registry. Each repository is a project. An application can combine components built from several projects.
+
+| Stage | What you can do in Rock |
+| --- | --- |
+| Build | Select a branch and commit, run a team workflow, inspect logs, and retry failed runs. |
+| Verify | Trace an image digest to its source and build. A successful check without an image does not produce a deployable artifact. |
+| Release | Compare component versions, review the target environment, and deploy the verified images without rebuilding them. |
+| Operate | Compare expected and running images, check readiness and logs, and confirm recovery after a rollback. |
+
+For example, to update only the API in a two-component application, select its new image digest and keep the existing web image. The release records both versions so you can check what changed and what stayed the same.
+
+**Deployment scope:** Rock supports isolated, non-production trials. Direct deployments, verification, runtime observations, and log access require explicit configuration. Production execution is disabled.
+
+## Try it locally
+
+Install Git, Make, Go 1.25+, and Docker with Compose. The local setup builds the web console in Docker, starts MariaDB, runs migrations, and creates the first administrator and team. You do not need Kubernetes or Argo to explore the console.
+
+```bash
+git clone https://github.com/Astro24002/Rock.git
+cd Rock
+make controlplane-dev-up
+```
+
+1. Open [Rock on localhost](http://127.0.0.1:8090/login) in a desktop browser. Use the email in `.local/controlplane-dev/bootstrap.json` and the initial password in `.local/controlplane-dev/login-password.txt`.
+2. Select the initial team, open **工程项目** (Projects), and add a Git repository. Check its branches and recent commits. The console is currently in Chinese.
+3. To run CI, configure Argo in platform settings, add a [team workflow](dev/argo/README.md), and select it in the project's CI settings.
+
+Use `make controlplane-dev-status` or `make controlplane-dev-logs` to troubleshoot startup. `make controlplane-dev-down` stops the local stack and preserves the database and credentials. See [local development](dev/controlplane/README.md) for alternate ports and account settings.
+
+## Deploy with Helm
+
+One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. The [v0.3.0 Chart and Linux amd64 image](docs/rock/releases/v0.3.0.md) are public on GHCR.
+
+Preview the manifests without modifying a cluster. The original v0.3.0 Chart uses a short image name, so keep the repository override when installing from GHCR.
 
 ```bash
 helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.0 \
   --namespace rock --set-string image.repository=ghcr.io/astro24002/rock-server
 ```
 
-Follow the [Helm guide](charts/rock/README.md) to prepare MariaDB and Secrets before installation. The original v0.3.0 Chart requires the repository override above for GHCR. The [v0.3.1 release workflow](docs/rock/releases/README.md) has passed a verification run; v0.3.1 is not published.
+Follow the [Helm guide](charts/rock/README.md) to prepare an external MariaDB database and Kubernetes Secrets, then choose a fresh install or an upgrade. Bootstrap only an empty database.
 
-`rock-server` serves Web and API without a separate NGINX Deployment. Optional Headlamp integration is disabled by default: it shares a Kubernetes identity across all signed-in users and is only for isolated, trusted trials. Production execution remains disabled.
+> [!WARNING]
+> The optional Headlamp integration is off by default. Enabling it disables self-registration, but **all signed-in users share one Kubernetes identity**, regardless of team or role. An administrator token gives every signed-in user cluster administrator privileges. Use only in a dedicated, isolated cluster with trusted users.
 
-The current backend provides:
+## Optional development sandboxes
 
-- UUID-based user identity
-- Teams and time-bounded memberships
-- Independent platform roles
-- Email/password registration and login, persistent browser sessions, password changes and user/team administration
-- Explicit team request scope
-- Read-only identity and team-context APIs
-- One-time empty-schema bootstrap
-- Team membership commands with transactional Operations and Outbox records
-- Team-scoped Project registry for multiple Git repositories, with idempotent creation
-- Project CI via Argo Workflows, team workflow definitions, artifact registry browsing, and delivery environment and target configuration
-- Project-scoped Workspace authority records with generated names, pinned Commit/image references, and independent notes
-- Platform and team development-environment catalogues with immutable image versions and pinned Workspace references
-- Versioned project defaults for development environments, with Workspace inheritance and explicit overrides
-- An optional Docker Workspace worker with leased events, persistent code volumes, readiness checks and explicit failure retry
-- An authenticated Web IDE gateway with isolated Workspace origins, single-use tickets and HTTP/WebSocket proxying
-- Personal SSH public keys and a restricted Workspace jump gateway
-- Continuous Workspace health observations with expiry and connection revocation
-- Isolated environment image contract checks with execution history and disposable resources
-- Environment image builds from pinned base versions and explicit scripts, with registry publication and immutable version saving
-- Encrypted Git HTTPS, registry and model credentials with metadata-only queries and transactional revocation
-- Explicit project Git credential grants and private HTTPS checkout in a trusted disposable helper
-- Version-bound Registry pull grants and explicit private publication credentials for reusable environment images
-- Verified personal Codex / Claude Code model bindings, third-party providers and explicit Workspace credential delivery
-- An embedded web console with separate project, Workspace, environment, personal settings and diagnostics routes for exercising the live control-plane API
+Keep using your local IDE, or open a branch in a persistent Workspace via Web IDE or SSH. You can pause and resume it without losing files. CI uses committed code, not uncommitted changes in a Workspace.
 
-The removed legacy application service, frontend, workflow service, artifact service, CI foundation, old migrations, and old database are intentionally not part of this repository state. The control plane does not import, start, or inspect them.
+The [local Workspace setup](dev/controlplane/README.md#data-boundary) uses a separate Docker worker and gateway. The Helm Chart does not install them. The worker needs access to the host Docker socket; enable it only on a trusted development host.
 
-## Repository Layout
+## Develop and verify
 
-```text
-frontend/                        Vue + TypeScript entries embedded into the Go server
-backend/
-  cmd/controlplane/              API runtime
-  cmd/controlplane-bootstrap/    one-time governance bootstrap
-  cmd/controlplane-worker/       leased Workspace runtime worker
-  cmd/controlplane-gateway/      authenticated Web IDE gateway
-  controlplane/migrations/       independent schema migrations
-  internal/controlplane/         domain, auth, scope, persistence, HTTP
-  controlplane/README.md         deployment and API workflow
-docs/rock/                       product, architecture, contracts, operations and prioritized backlog
-docs/superpowers/                subsystem designs and historical plans
-```
-
-## Requirements
-
-- Go 1.25+
-- Node 24 and npm for local frontend and Go builds (Docker builds include the toolchain)
-- MariaDB 11+ or compatible MySQL
-- `migrate` CLI for production schema migration
-
-## Verify
-
-The Make targets build the embedded Web assets. Run `make frontend-build` before invoking Go directly from a fresh checkout. `make frontend-dev` serves the identity pages, `/workbench` and `/team/environments` at `http://127.0.0.1:5173` and proxies remaining routes to a development server on port 8090. Start that server with `ROCK_CONTROL_PLANE_PUBLIC_ORIGIN=http://127.0.0.1:5173` for same-origin writes. The [route manifest](frontend/src/routes.json) assigns each path to exactly one page entry.
+Local builds outside Docker also require Node.js 24 and npm. The Make targets build the embedded web assets first. Run `make frontend-build` before invoking Go directly in a fresh checkout.
 
 ```bash
 make controlplane-test
@@ -78,26 +70,14 @@ make controlplane-build
 git diff --check
 ```
 
-## Run
+| Area | Resources |
+| --- | --- |
+| Web and API | [Vue and TypeScript](frontend/) · [Route manifest](frontend/src/routes.json) · [Go server and API guide](backend/controlplane/README.md) |
+| Delivery and operations | [Architecture](docs/rock/architecture.md) · [Artifact verification](docs/rock/artifact-plan.md) · [Operations](docs/rock/operations.md) · [K3s drills](dev/k3s/README.md) |
+| Project maintenance | [Implementation plan](docs/rock/implementation.md) · [Backlog validator](docs/rock/plan.py) · [GitHub Actions release workflow](docs/rock/releases/README.md) |
 
-For an isolated local development environment with a database and a development identity:
+The GitHub Actions workflow publishes Rock itself. Project CI inside Rock uses Argo Workflows. The v0.3.1 release workflow has passed a verification run; v0.3.1 has not been released.
 
-```bash
-make controlplane-dev-up
-```
+## License
 
-Open `http://127.0.0.1:8090/login`, or register at `/register`. Administrator credentials are stored in the ignored `.local/controlplane-dev/bootstrap.json` and `login-password.txt`. Users register with email/password and administrators assign their teams. See [local development setup](dev/controlplane/README.md) for account configuration, port selection, and persistent state.
-
-For deployment with an external database:
-
-Configure the `ROCK_CONTROL_PLANE_*` variables documented in [backend/controlplane/README.md](backend/controlplane/README.md), migrate the dedicated database, bootstrap the first governance user/team, then run:
-
-```bash
-make controlplane-run
-```
-
-The web console is served at `/`. Enable the Docker Worker, IDE gateway and local image registry with `make controlplane-dev-worker-up` to prepare a Git repository at the pinned Commit, create a persistent volume, check services and open the Web IDE from the Workspace list. Each Workspace uses an isolated browser origin; the gateway never receives the control-plane login cookie. Owners and administrators can pause, resume and recycle instances while retaining persistent files and notes. Public-key SSH connections use a restricted jump gateway and retain user private keys on the client. Development environments can build and publish new image versions from explicit scripts without exporting Workspace data. Administrators can grant their Git HTTPS credential to a project; a trusted helper prepares private code without exposing the credential to user images. Team environment versions can bind Registry credentials for private image pulls, checks and base-image builds. Builds can explicitly authorize private publication, and the resulting version retains its output credential for later pulls. The Engine receives authentication without exposing it to user containers. See the [private Git design](docs/superpowers/specs/2026-10-30-private-git-workspace-design.md), [private Registry design](docs/superpowers/specs/2026-10-30-private-registry-design.md) and [credential storage design](docs/superpowers/specs/2026-10-30-credential-storage-design.md).
-
-The [Workspace design](docs/superpowers/specs/2026-10-10-ai-workspace-ide-model-provider-design.md) covers the optional development experience. The delivery path connects [tracked artifacts and verification](docs/rock/artifact-plan.md) to application releases, non-production deployments, runtime inspection and rollback.
-
-Implemented governance foundation: [Phase 0 identity and team scope design](docs/superpowers/specs/2026-08-17-control-plane-phase0-identity-team-scope-design.md).
+[MIT](LICENSE)
