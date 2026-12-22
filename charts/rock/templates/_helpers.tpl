@@ -2,11 +2,25 @@
 {{- ternary "api" "server" .Values.compatibility.legacyApi -}}
 {{- end -}}
 
-{{- define "rock.serverName" -}}
-{{- $prefix := ternary "rock-" "" (regexMatch "^[0-9]" .Release.Name) -}}
-{{- $name := printf "%s%s-%s" $prefix .Release.Name (include "rock.component" .) -}}
+{{- define "rock.serviceName" -}}
+{{- $release := index . 0 -}}
+{{- $prefix := ternary "rock-" "" (regexMatch "^[0-9]" $release) -}}
+{{- $name := printf "%s%s-%s" $prefix $release (index . 1) -}}
 {{- if gt (len $name) 63 }}{{ fail "release name too long for Rock Service" }}{{ end -}}
 {{- $name -}}
+{{- end -}}
+
+{{- define "rock.serverName" -}}
+{{- include "rock.serviceName" (list .Release.Name (include "rock.component" .)) -}}
+{{- end -}}
+
+{{- define "rock.headlampName" -}}
+{{- include "rock.serviceName" (list .Release.Name "headlamp") -}}
+{{- end -}}
+
+{{- define "rock.headlampLabels" -}}
+{{ include "rock.labels" . }}
+app.kubernetes.io/component: headlamp
 {{- end -}}
 
 {{- define "rock.labels" -}}
@@ -44,12 +58,16 @@ image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }
 image: {{ printf "%s:%s" .Values.image.repository (default .Chart.AppVersion .Values.image.tag) | quote }}
 {{- end }}
 imagePullPolicy: {{ .Values.image.pullPolicy }}
+{{ include "rock.containerSecurity" . }}
+resources: {{ toYaml .Values.resources | nindent 2 }}
+{{- end -}}
+
+{{- define "rock.containerSecurity" -}}
 securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:
     drop: ["ALL"]
-resources: {{ toYaml .Values.resources | nindent 2 }}
 {{- end -}}
 
 {{- define "rock.database" -}}

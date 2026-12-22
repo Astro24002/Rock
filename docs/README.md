@@ -13,7 +13,8 @@
 | 查看部署、观测、权限与异常处理 | [运行与治理](rock/operations.md) | 含上线门槛、故障演练 |
 | 排期、验收、交接 AI | [实施计划](rock/implementation.md) | 阶段完成以验收证据为准 |
 | 获取当前可执行任务 | [机器可读任务表](rock/backlog.json) · [校验工具](rock/plan.py) | 唯一任务依赖、排序和状态来源 |
-| 开始第一个迭代 | [D1 制品登记详细施工单](rock/artifact-plan.md) | 具体到文件、测试与回退 |
+| 当前版本主线 | [v0.3.0 嵌入 Headlamp → v0.4.0 原生核心](rock/headlamp.md) · [发布说明](rock/releases/v0.3.0.md) | [R3 隔离验收通过](rock/evidence/R3-05.md)，R4 未开工，其他方向冻结 |
+| 回查制品登记 | [D1 制品登记详细施工单](rock/artifact-plan.md) | 具体到文件、测试与回退 |
 | 本地运行、已有 API、部署控制面 | [本地开发](../dev/controlplane/README.md) · [后端手册](../backend/controlplane/README.md) · [Helm](../charts/rock/README.md) | 部署 Rock 与用 Rock 部署业务是两件事 |
 
 ## AI 开工入口

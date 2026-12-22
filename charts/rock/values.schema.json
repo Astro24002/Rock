@@ -1,9 +1,30 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["image", "publicOrigin", "existingSecret", "migrations", "bootstrap", "service", "compatibility", "ingress"],
+  "required": ["image", "publicOrigin", "existingSecret", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
   "not": {"required": ["nginx"]},
   "properties": {
+    "headlamp": {
+      "type": "object", "additionalProperties": false,
+      "required": ["enabled", "trustedUsersOnly", "existingSecret", "image"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "trustedUsersOnly": {"type": "boolean"},
+        "existingSecret": {
+          "type": "string", "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"
+        },
+        "image": {
+          "type": "object", "additionalProperties": false, "required": ["repository", "digest"],
+          "properties": {
+            "repository": {"type": "string", "pattern": "^([a-z0-9.-]+(:[0-9]+)?/)?[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$"},
+            "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+          }
+        }
+      },
+      "if": {"properties": {"enabled": {"const": true}}},
+      "then": {"properties": {"trustedUsersOnly": {"const": true}, "existingSecret": {"minLength": 1}}}
+    },
     "service": {
       "type":"object", "required":["port"], "additionalProperties":false,
       "properties":{"port":{"type":"integer","minimum":1,"maximum":65535}}

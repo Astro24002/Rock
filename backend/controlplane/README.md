@@ -135,6 +135,8 @@ make controlplane-run
 
 同一进程在 `http://127.0.0.1:8090/login` 提供独立登录页，在 `/register` 提供邮箱注册页。登录后可以查询当前用户、有效团队、团队上下文、团队项目和项目 Workspace，并提交团队/成员关系、项目与 Workspace 命令。会话秘密只存于 HttpOnly Cookie，写命令每次生成新的 `Idempotency-Key`。
 
+**可选隔离试用**：配置 `ROCK_HEADLAMP_URL` 后，`GET /v1/me` 返回 `data.headlamp: true`，`GET /v1/auth/registration` 返回 `data.enabled: false`，不允许自助注册。`/headlamp/` 仅接受 Rock 登录会话，按 `ROCK_HEADLAMP_TOKEN_FILE` 指定的文件使用共享身份，不能按团队隔离。未启用时该路径为 404，自助注册恢复。详见 [Helm 配置和撤销](../../charts/rock/README.md#可选-headlamp)。
+
 健康检查：
 
 ```bash

@@ -8,6 +8,16 @@ config=${KUBECONFIG:-$HOME/.kube/config}
 registry=localhost:15002/rock-dev
 tls=${ROCK_DRILL_TLS:-0}
 fault=${ROCK_DRILL_FAULT:-0}
+headlamp=${ROCK_DRILL_HEADLAMP:-0}
+if [[ $headlamp == 1 ]]; then
+  [[ $tls == 0 && $fault == 0 && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]
+  [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+  "$helm" show chart "${upgrade:-$chart}" | grep -q '^version: 0.3.0$'
+  if [[ -n $upgrade ]]; then
+    "$helm" show chart "$chart" | grep -q '^version: 0.2.0$'
+    [[ ${ROCK_R2_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
+  fi
+fi
 certDir=
 unset ROCK_DRILL_OPERATION ROCK_DRILL_SPKI
 export ROCK_DRILL_ORIGIN=http://127.0.0.1:${ROCK_DRILL_PORT:-18097}
@@ -59,7 +69,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata: {name: same-namespace-only}
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions: [{key: app.kubernetes.io/component, operator: NotIn, values: [headlamp]}]
   policyTypes: [Ingress]
   ingress:
     - from: [{podSelector: {}}]
@@ -174,6 +185,10 @@ check() {
   [[ $(sql "SELECT COUNT(*) FROM outbox_messages WHERE operation_id='$operation'") == 1 ]]
   echo "Replay: operation $operation, one team and one outbox event"
 }
+if [[ $headlamp == 1 ]]; then
+  source dev/k3s/drill-headlamp.sh
+  exit 0
+fi
 h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled=true
 k delete secret rock-bootstrap
 if $legacy; then

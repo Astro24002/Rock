@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.2.0 开发版**，不是已发布的 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.3.0**，旧版见 [v0.1.0 安装手册](https://github.com/Astro24002/Rock/blob/v0.1.0/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 项目验证和联合验证默认关闭。按[运行配置](../../docs/rock/artifact-plan.md#运行配置)准备现有 ConfigMap 的 `policies.json` 和 Argo 服务账号后，使用 `--set verificationPolicyConfigMap=rock-verify-v1` 启用。策略变更时使用新的 ConfigMap 名称。先完成迁移 45 及所有控制器升级，再按[联合验证](../../docs/rock/operations.md#测试部署联合验证)配置测试绑定的专用验证器。
 
@@ -14,13 +14,15 @@
 
 ## 准备镜像
 
-在源码根目录构建开发版镜像。将 `IMAGE` 换成自己的仓库，前端由独立构建阶段生成，运行时不需要 Node。
+使用 [v0.3.0 发布附件](https://github.com/Astro24002/Rock/releases/tag/v0.3.0) 时，校验 `sha256sum -c SHA256SUMS`，执行 `docker load -i rock-server-0.3.0-linux-amd64.tar.gz`。设置 `CHART=./rock-0.3.0.tgz` 和 `IMAGE=rock-server`；如需推送到集群可达的仓库，先将 `IMAGE` 改为目标仓库，再执行 `docker tag rock-server:0.3.0 "$IMAGE:0.3.0"` 和 `docker push "$IMAGE:0.3.0"`。
+
+也可在源码根目录自行构建。将 `IMAGE` 换成自己的仓库，前端由独立构建阶段生成，运行时不需要 Node。
 
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.2.0" .
-docker push "$IMAGE:0.2.0"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.3.0" .
+docker push "$IMAGE:0.3.0"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的 manifest 摘要。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -85,7 +87,7 @@ kubectl -n rock delete secret rock-bootstrap
 
 **不要直接覆盖旧版本的 values。** 先备份数据库、密钥、旧包、镜像和生效配置，确认能恢复。按[迁移清单](../../docs/rock/server-web.md#从-v010-升级)人工核对 `helm get values rock -n rock --all`，将自定义配置整理到受保护的 `migrated.yaml`，不要复制整个旧子 Chart 的默认值。使用已初始化数据库首次安装时跳过 bootstrap，按新装资源命名安装。
 
-从 v0.1.0 升级需移除 `nginx`，保留原 `publicOrigin`、账号、运行开关、策略和外部 Secret。以下是**需要合并**的兼容项，后续升级也须保留：
+从 v0.2.0 升级保留原 Service、`compatibility.legacyApi`、数据库、密钥及业务设置，更新 Rock 镜像版本或摘要；不指定 `headlamp` 时保持关闭。从 v0.1.0 升级需移除 `nginx`，保留原 `publicOrigin`、账号、运行开关、策略和外部 Secret。以下是**需要合并**的兼容项，后续升级也须保留：
 
 ```yaml
 compatibility: {legacyApi: true}
@@ -119,14 +121,33 @@ ingress:
   tlsSecretName: rock-example-tls
 ```
 
-私有控制面镜像可设置 `imagePullSecrets: [{name: rock-pull}]`。默认不挂载 Kubernetes API 令牌。需要平台映射 Secret 时，通过 `serviceAccountName` 指定已按目标命名空间授权的账号，Chart 不创建 RBAC 授权。
+私有镜像可设置 `imagePullSecrets: [{name: rock-pull}]`。Rock 服务默认不挂载 Kubernetes API 令牌。需要平台映射 Secret 时，通过 `serviceAccountName` 指定已按目标命名空间授权的账号，Chart 不创建 RBAC 授权。
+
+## 可选 Headlamp
+
+**默认关闭。仅限隔离试用集群，禁止生产和多租户。** 所有登录者（包括只读成员）共享集群管理员权限，团队切换不改变身份。必须控制注册入口、确认所有登录者可信；仅隔离命名空间不够。先确认网络插件执行 NetworkPolicy、没有其他策略放宽入站、非受信任用户不能创建或改标同命名空间的 Pod，且 `default` 服务账号无额外授权。详见[接入边界](../../docs/rock/headlamp.md)。
+
+由凭证所有者在同命名空间预置专用 Secret，键名 `token`。只将以下配置合并到安装或升级 values，勿将 Token 写入 values、命令行或仓库。不要复用交付或观测凭证。
+
+```yaml
+headlamp:
+  enabled: true
+  trustedUsersOnly: true
+  existingSecret: rock-headlamp-credential
+```
+
+默认按摘要拉取 `ghcr.io/headlamp-k8s/headlamp:v0.47.0`，见 [values.yaml](values.yaml)。镜像同步到私有仓库时使用 `headlamp.image.repository`（不含标签）和已核验的 `headlamp.image.digest`。Headlamp 用 `default` 服务账号加载集群配置，不挂载管理员 Secret。`rock-headlamp:4466` 仅为 ClusterIP，入站策略仅允许同发布的 Rock 服务 Pod。不得为其另设 Ingress 或直接转发端口。
+
+仅 Rock 服务只读挂载 `/headlamp/token`。必须指定 Secret 名称，但对象或键缺失不阻塞 Rock 启动，代理应返回 503。停用时按上文 `--reset-values` 升级，移除整个 `headlamp` 配置，复核临时 Deployment、Service、NetworkPolicy 和挂载消失。Chart 不删除外部 Secret；凭证所有者须撤销专用 Token、确认失效并清理 Secret。不要直接回滚到已启用的 revision。
 
 ## 检查和重新打包
 
 ```bash
 helm lint charts/rock --strict
-helm package charts/rock --destination charts
-helm template rock charts/rock-0.2.0.tgz -n rock --set bootstrap.enabled=true
+OUT=$(mktemp -d)
+helm package charts/rock --destination "$OUT"
+helm template rock "$OUT/rock-0.3.0.tgz" -n rock --set bootstrap.enabled=true
+python3 dev/k3s/check-chart.py "$OUT/rock-0.3.0.tgz"
 ```
 
 无需拉取子 Chart。验证步骤见 [K3s 演练](../../dev/k3s/README.md#packaged-helm-release-drill)。

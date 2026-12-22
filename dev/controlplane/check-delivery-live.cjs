@@ -44,11 +44,13 @@ async function release(page) {
   await versions(page);
   await page.selectOption('#release-version', '1');
   await page.click('#release-deploy');
-  await page.locator('#plan-release option[value="2"]').waitFor({ state: 'attached' });
+  await page.locator('#plan-release:enabled option[value="2"]').waitFor({ state: 'attached' });
   assert.equal(await page.inputValue('#plan-release'), '1', 'historical release must not switch to latest');
   await page.click('#binding-close');
   await versions(page);
   await page.click('#release-deploy');
+  // The dialog reuses the previous options while the new binding is loading.
+  await page.locator('#plan-release:visible:enabled').waitFor();
   await page.locator('#plan-release option[value="2"]').waitFor({ state: 'attached' });
   assert.equal(await page.inputValue('#binding-version'), binding);
   assert.equal(await page.inputValue('#plan-release'), '2');

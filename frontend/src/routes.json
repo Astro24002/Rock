@@ -11,6 +11,7 @@
   {"path":"/applications","entry":"legacy","group":"应用中心","label":"应用管理","icon":"LayoutGrid","query":["team","project","releases"]},
   {"path":"/releases","entry":"legacy","group":"应用中心","label":"发布管理","icon":"Rocket","query":["team","deployment"]},
   {"path":"/runtime","entry":"legacy","group":"运行环境","label":"环境总览","icon":"Layers","query":["team","binding","review"]},
+  {"path":"/runtime/resources","entry":"console","group":"运行环境","feature":"headlamp","label":"资源管理","title":"资源管理","icon":"Cloud"},
   {"path":"/observability","entry":"legacy","group":"可观测性","label":"应用观测","icon":"Activity","query":["team","binding"]},
   {"path":"/system/status","entry":"legacy","group":"可观测性","label":"服务状态","icon":"Monitor"},
   {"path":"/team/overview","entry":"legacy","group":"团队管理","access":"admin","label":"团队概览","icon":"Building2"},

@@ -1,13 +1,24 @@
-"""Render candidate and optional v0.1.0 package without cluster access."""
+"""Render the candidate and optional v0.1.0/v0.2.0 baselines without cluster access."""
 import os
 import subprocess
 import sys
 
 import yaml
 
+HELM = os.getenv('HELM', 'helm')
+HEADLAMP_IMAGE = ('ghcr.io/headlamp-k8s/headlamp@sha256:'
+                  '184b32c5df4ee137cd250dc9a8a70749bc4849b772f2842a56f44480500c43da')
+ENABLE = 'headlamp.enabled=true,headlamp.trustedUsersOnly=true,headlamp.existingSecret=trial-credential'
+
+
+def version(chart):
+    info = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
+    assert info['version'] == info['appVersion']
+    return info['version']
+
 
 def render(chart, *values, name='rock', reject=False):
-    cmd = [os.getenv('HELM', 'helm'), 'template', name, chart, '--set', 'bootstrap.enabled=true']
+    cmd = [HELM, 'template', name, chart, '--namespace', 'trial', '--set', 'bootstrap.enabled=true']
     for value in values:
         cmd.extend(['--set', value])
     result = subprocess.run(cmd, text=True, capture_output=True)
@@ -15,8 +26,16 @@ def render(chart, *values, name='rock', reject=False):
         assert result.returncode != 0, values
         return
     assert not result.returncode, result.stderr
-    return {(doc['kind'], doc['metadata']['name']): doc.get('spec', {})
-            for doc in yaml.safe_load_all(result.stdout) if doc}
+    objects = {}
+    for doc in yaml.safe_load_all(result.stdout):
+        if not doc:
+            continue
+        key = doc['kind'], doc['metadata']['name']
+        assert key not in objects, key
+        if key[1].endswith('-headlamp'):
+            assert doc['metadata']['namespace'] == 'trial'
+        objects[key] = doc.get('spec', {})
+    return objects
 
 
 def workload(objects, name, port, secret, image):
@@ -34,31 +53,103 @@ def workload(objects, name, port, secret, image):
     return service['selector']
 
 
+def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE):
+    base = render(chart, *options, name=release)
+    assert 'headlamp' not in str(base).lower()
+    enabled = render(chart, *options, ENABLE, name=release)
+    assert render(chart, *options, ENABLE, 'headlamp.enabled=false', name=release) == base
+
+    # Removing the three resources and server-only wiring must restore the original specs.
+    deployment = enabled.pop(('Deployment', lamp))
+    service = enabled.pop(('Service', lamp))
+    policy = enabled.pop(('NetworkPolicy', lamp))
+    labels = deployment['selector']['matchLabels']
+    assert labels == {'app.kubernetes.io/name': 'rock', 'app.kubernetes.io/instance': release,
+                      'app.kubernetes.io/component': 'headlamp'}
+    assert labels.items() <= deployment['template']['metadata']['labels'].items()
+    assert service == {'type': 'ClusterIP', 'selector': labels,
+                       'ports': [{'name': 'http', 'port': 4466, 'targetPort': 'http'}]}
+    proxy = base['Service', server]['selector']
+    assert policy == {
+        'podSelector': {'matchLabels': labels}, 'policyTypes': ['Ingress'],
+        'ingress': [{'from': [{'podSelector': {'matchLabels': proxy}}],
+                     'ports': [{'protocol': 'TCP', 'port': 4466}]}]
+    }
+    pod = deployment['template']['spec']
+    assert pod['serviceAccountName'] == 'default' and pod['automountServiceAccountToken'] is True
+    assert 'trial-credential' not in str(pod)
+    assert not pod.get('hostNetwork') and not pod.get('initContainers')
+    container, = pod['containers']
+    assert container['image'] == image and 'command' not in container
+    assert container['args'] == ['-in-cluster', '-in-cluster-context-name', 'rock',
+                                 '-base-url', '/headlamp', '-proxy-auth']
+    assert container['ports'] == [{'name': 'http', 'containerPort': 4466}]
+
+    pod = enabled['Deployment', server]['template']['spec']
+    container, = pod['containers']
+    container['env'].remove({'name': 'ROCK_HEADLAMP_URL', 'value': f'http://{lamp}:4466'})
+    container['env'].remove({'name': 'ROCK_HEADLAMP_TOKEN_FILE', 'value': '/headlamp/token'})
+    container['volumeMounts'].remove({'name': 'headlamp', 'mountPath': '/headlamp', 'readOnly': True})
+    pod['volumes'].remove({'name': 'headlamp', 'secret': {
+        'secretName': 'trial-credential', 'optional': True, 'defaultMode': 0o440,
+        'items': [{'key': 'token', 'path': 'token'}]}})
+    assert enabled == base
+
+
 chart = sys.argv[1]
+candidate = version(chart)
+# Keep the documented v0.2.0 packaged release drill reproducible.
+assert candidate == '0.3.0' or (candidate == '0.2.0' and chart.endswith('.tgz'))
+server_image = 'rock-server:' + candidate
 fresh = render(chart)
 assert set(fresh) == {('Deployment', 'rock-server'), ('Service', 'rock-server'),
                       ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
-workload(fresh, 'rock-server', 80, 'rock-secret', 'rock-server:0.2.0')
+workload(fresh, 'rock-server', 80, 'rock-secret', server_image)
 digest = 'sha256:' + 'a' * 64
-tls = render(chart, 'ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert',
-             'publicOrigin=https://rock.example.com,service.port=8888',
-             f'image.repository=localhost:15002/test,image.digest={digest}', name='42')
+tls_options = ('ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert',
+               'publicOrigin=https://rock.example.com,service.port=8888',
+               f'image.repository=localhost:15002/test,image.digest={digest}')
+tls = render(chart, *tls_options, name='42')
 workload(tls, 'rock-42-server', 8888, 'rock-secret', 'localhost:15002/test@' + digest)
 ingress = tls['Ingress', 'rock-42-server']
 assert ingress['tls'][0]['secretName'] == 'cert'
 assert ingress['rules'][0]['http']['paths'][0]['backend']['service'] == {
     'name': 'rock-42-server', 'port': {'number': 8888}}
+legacy = 'compatibility.legacyApi=true,service.port=8090'
+if candidate == '0.3.0':
+    check_headlamp(chart, 'rock', 'rock-server', 'rock-headlamp')
+    check_headlamp(chart, 'rock', 'rock-api', 'rock-headlamp', legacy, 'serviceAccountName=custom')
+    check_headlamp(chart, '42', 'rock-42-server', 'rock-42-headlamp', *tls_options,
+                   f'headlamp.image.repository=localhost:15002/mirror,headlamp.image.digest={digest}',
+                   image='localhost:15002/mirror@' + digest)
+    for bad in ('headlamp.enabled=true,headlamp.existingSecret=trial-credential',
+                'headlamp.enabled=true,headlamp.trustedUsersOnly=true',
+                ENABLE + ',headlamp.trustedUsersOnly=yes', ENABLE + ',headlamp.existingSecret=bad/name',
+                ENABLE + ',headlamp.token=forbidden', ENABLE + ',headlamp.image.tag=latest',
+                ENABLE + ',headlamp.image.repository=test:latest', ENABLE + ',headlamp.image.digest=',
+                ENABLE + ',headlamp.image.digest=sha256:bad'):
+        render(chart, bad, reject=True)
 for bad in ('nginx.enabled=false', 'service.port=0', 'service.port=65536',
             'compatibility.legacyApi=true', 'ingress.enabled=true',
             'ingress.enabled=true,ingress.host=other.example.com,ingress.tlsSecretName=cert',
             'ingress.enabled=true,ingress.host=rock.example.com,publicOrigin=https://rock.example.com',
             'image.digest=bad', 'image.tag=test,image.digest=' + digest):
     render(chart, bad, reject=True)
-if len(sys.argv) > 2:
+for baseline in sys.argv[2:]:
+    previous = version(baseline)
+    if previous == '0.2.0':
+        assert candidate == '0.3.0'
+        for name, port, options in [('rock-server', 80, []), ('rock-api', 8090, [legacy])]:
+            before = render(baseline, *options, 'existingSecret=custom-config')
+            after = render(chart, *options, 'existingSecret=custom-config', ENABLE)
+            assert workload(before, name, port, 'custom-config', 'rock-server:0.2.0') == workload(
+                after, name, port, 'custom-config', server_image)
+        continue
+    assert previous == '0.1.0', previous
     for secret in ('rock-config', 'custom-config'):
-        before = render(sys.argv[2], *([] if secret == 'rock-config' else [f'existingSecret={secret}']))
-        after = render(chart, 'compatibility.legacyApi=true,service.port=8090', f'existingSecret={secret}')
+        before = render(baseline, *([] if secret == 'rock-config' else [f'existingSecret={secret}']))
+        after = render(chart, legacy, f'existingSecret={secret}')
         assert ('Service', 'rock-nginx') in before and ('Service', 'rock-nginx') not in after
         assert workload(before, 'rock-api', 8090, secret, 'rock-controlplane:0.1.0') == workload(
-            after, 'rock-api', 8090, secret, 'rock-server:0.2.0')
+            after, 'rock-api', 8090, secret, server_image)
 print('Chart contracts OK')

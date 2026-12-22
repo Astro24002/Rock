@@ -6,7 +6,7 @@ const labels = {admin:'团队管理员', developer:'开发人员', release_manag
 type Role = keyof typeof labels
 export interface Membership { role?: Role; roles?: Role[] }
 interface Team extends Membership { team_id: string; name: string }
-interface User { id: string; display_name: string; email: string; platform_admin: boolean }
+interface User { id: string; display_name: string; email: string; platform_admin: boolean; headlamp?: boolean }
 export interface Project {
   id: string; name: string; slug: string; project_number: string; repository_url: string
   activity?: Record<string, {at: string; value: string} | null>

@@ -1,16 +1,17 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteComponent } from 'vue-router'
 import Shell from './app/Shell.vue'
 import { useSession } from './app/session'
 import Workbench from './features/Workbench.vue'
 import Environments from './features/Environments.vue'
+import Resources from './features/Resources.vue'
 import pages from './routes.json'
 
 const app = createApp(Shell).use(createPinia())
 const session = useSession()
-const views: Record<string, typeof Workbench | typeof Environments> = {
-  '/workbench': Workbench, '/team/environments': Environments,
+const views: Record<string, RouteComponent> = {
+  '/workbench': Workbench, '/team/environments': Environments, '/runtime/resources': Resources,
 }
 const router = createRouter({
   history: createWebHistory(),
@@ -21,6 +22,9 @@ const router = createRouter({
 })
 router.beforeEach(async to => {
   await session.initialize(to.query.team)
+  if (to.meta.feature === 'headlamp' && session.user?.headlamp !== true) {
+    return {path:'/workbench', replace:true}
+  }
   if (session.user && to.meta.access === 'admin' && !session.admin) {
     if (!session.denied) session.error = session.team ? '仅团队管理员可管理环境。' : '请先选择具有管理权限的团队。'
     return {path:'/workbench', query:to.query.team === undefined ? {} : {team:to.query.team}, replace:true}

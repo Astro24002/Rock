@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Activity, ArrowLeft, Box, Building2, ChevronDown, ChevronRight, CodeXml, Database,
+  Activity, ArrowLeft, Box, Building2, ChevronDown, ChevronRight, Cloud, CodeXml, Database,
   FolderGit2, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Menu, Monitor, Package,
   Rocket, Search, Server, Settings2, ShieldCheck, Terminal, UserRound, Users, Workflow, X,
 } from '@lucide/vue'
@@ -11,7 +11,7 @@ import pages from '../routes.json'
 import { useSession } from './session'
 import TeamPicker from './TeamPicker.vue'
 
-const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Database, FolderGit2,
+const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Cloud, Database, FolderGit2,
   KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Terminal, Users, Workflow}
 const session = useSession()
 const route = useRoute()
@@ -23,7 +23,7 @@ const account = ref<HTMLDetailsElement>()
 const search = ref<HTMLDialogElement>()
 const query = ref('')
 const busy = ref(false)
-const allowed = computed(() => pages.filter(p => p.label && (!p.access ||
+const allowed = computed(() => pages.filter(p => p.label && (!p.feature || session.user?.headlamp === true) && (!p.access ||
   (p.access === 'platform' ? session.user?.platform_admin : session.admin))))
 const groups = computed(() => {
   const links = allowed.value.filter(p => p.icon && p.group)

@@ -91,6 +91,8 @@ type DevelopmentEnvironmentCommands interface {
 }
 
 type Dependencies struct {
+	HeadlampURL                    string
+	HeadlampTokenFile              string
 	RuntimeLogs                    bool
 	Telemetry                      TelemetryQueries
 	DiscoveryStore                 DiscoveryStore
@@ -146,6 +148,7 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	router.HandleMethodNotAllowed = true
 	router.Use(requestIDMiddleware(), recoveryMiddleware(), limitRequestBody)
 	h := handlers{
+		headlampEnabled:    dependencies.HeadlampURL != "",
 		runtimeLogsEnabled: dependencies.RuntimeLogs,
 		telemetry:          dependencies.Telemetry,
 		discoveryStore:     dependencies.DiscoveryStore,
@@ -178,7 +181,19 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	}
 	controlweb.Register(router, formSource)
 	router.POST("/v1/auth/login", loginRateLimit(), h.login)
-	router.POST("/v1/auth/register", loginRateLimit(), h.register)
+	router.GET("/v1/auth/registration", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		writeSuccess(c, 200, gin.H{"enabled": !h.headlampEnabled})
+	})
+	if h.headlampEnabled {
+		// All signed-in users share the trial cluster identity. Never allow self-enrollment.
+		router.POST("/v1/auth/register", func(c *gin.Context) {
+			writeError(c, 403, "REGISTRATION_DISABLED", "registration is disabled")
+		})
+		registerHeadlamp(router, dependencies)
+	} else {
+		router.POST("/v1/auth/register", loginRateLimit(), h.register)
+	}
 	router.GET("/v1/auth/session", h.browserSession)
 	router.POST("/v1/auth/logout", h.logout)
 

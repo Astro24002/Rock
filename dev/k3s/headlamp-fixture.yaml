@@ -1,0 +1,42 @@
+# Namespaced, disposable drill only. No cluster-wide binding or Secret access.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: drill-reader}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: drill-reader}
+rules:
+  - apiGroups: ['', apps, events.k8s.io]
+    resources: [pods, pods/log, replicasets, deployments, events, services]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: drill-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: drill-reader}
+subjects: [{kind: ServiceAccount, name: drill-reader}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rock-fault}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: rock-fault}}
+  template:
+    metadata: {labels: {app: rock-fault}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: demo
+          image: localhost:15002/rock-dev/hl-fixture@sha256:f97baa533a26513c453a362be331a43eb60214302f449c16571b23cea141dce4
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          env: [{name: STATE, value: failed}]
+          command: [sh, -c]
+          args:
+            - |
+              if [ "$STATE" = failed ]; then echo rock-drill-failed; exit 1; fi
+              while true; do echo rock-drill-recovered; sleep 2; done

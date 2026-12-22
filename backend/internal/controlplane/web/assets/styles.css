@@ -129,6 +129,9 @@ a.team-overview-item:hover strong{color:var(--blue)}
   color:#e1eceb;min-height:clamp(28px,5dvh - 9px,38px);font-size:14px;
 }
 .side-nav svg{color:#a9c2c1}
+@media(min-width:761px){
+  .side-nav:has([href="/runtime/resources"]:not([hidden])) .side-link{min-height:clamp(26px,5dvh - 11px,38px)}
+}
 .nav-group{margin-top:clamp(8px,4dvh - 23px,18px)}
 .nav-group-title{padding-left:14px;margin-bottom:3px;font-size:12px;line-height:16px;font-weight:400;color:#90adac}
 .side-link:hover{background:#29464a;color:#fff}
@@ -145,6 +148,16 @@ a.team-overview-item:hover strong{color:var(--blue)}
   min-width:0;display:flex;flex-direction:column
 }
 .main-column:has(.wide-page:not([hidden])){--content-width:1520px}
+.main-column:has(.resources){--content-gutter:var(--gutter)}
+main:has(.resources){display:flex;flex-direction:column;padding-bottom:14px}
+.resources{display:flex;flex:1;flex-direction:column;gap:12px}
+.resources header,.resources p,.resources [role],.resources header button{display:flex;align-items:center;gap:12px}
+.resources header strong{font-size:13px;color:var(--muted)}
+.resources header button{margin-left:auto;padding:8px}
+.resources p{padding:9px 12px;background:var(--amber-soft);color:var(--amber);font-size:13px}
+.resources p svg{flex:none}
+.resources iframe,.resources [role]{flex:1;width:100%;min-height:360px;border:1px solid var(--line)}
+.resources [role]{justify-content:center;color:var(--muted)}
 main{width:100%;min-width:0;padding:23px var(--content-gutter,24px) 32px;flex:1}
 .breadcrumb{display:flex;align-items:center;gap:10px;color:#60717a;font-size:13px;margin-bottom:17px}
 .breadcrumb svg{color:#829199}

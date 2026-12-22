@@ -42,7 +42,7 @@ For a dedicated Worker process use the same runtime configuration and `--workspa
 
 ## Packaged Helm release drill
 
-Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums.
+Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums. The following historical commands require the v0.2.0 source checkout. For the current candidate use the [Headlamp drill](#headlamp-drill) instead.
 
 ```bash
 repo=localhost:15002/rock-dev
@@ -88,6 +88,34 @@ bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
 The fresh install uses a temporary `.test` host, a one-day certificate and a loopback-only Traefik middleware. Curl verifies the certificate, hostname and direct ingress rejection. Chromium pins the temporary public key and reaches the TLS endpoint via a local port-forward. The upgrade run forwards directly to the candidate Service. It deliberately references a missing ConfigMap with migrations off, checks the mount failure and Helm atomic recovery to revision 2, then restores revision 1 explicitly.
 
 Every revision replays one team creation and checks the operation ID, team and outbox row, plus the original Secret identity and version. Candidate checks compare the HTML and linked JS/CSS to the local Go embed inputs. The delivery drill runs separately on a Go test server with those inputs, not against the Helm database. Do not run additional controllers on either database.
+
+### Headlamp drill
+
+Use a disposable local K3s with working NetworkPolicy, direct host access to ClusterIPs, a registry populated with `helm-mariadb:11.4` as above, and Playwright with Chromium. Retain the original [v0.2.0 package and server manifest](../../docs/rock/evidence/R2-05.md) for the upgrade. Do not substitute a cluster administrator token. The fixture creates its own namespace-scoped reader and short-lived token.
+
+```bash
+repo=localhost:15002/rock-dev
+export ROCK_PLAYWRIGHT_MODULE=$(node -p 'require.resolve("playwright")')
+export ROCK_R2_DIGEST=sha256:0ea99fdfcd8291b4d3f54ac6386eaaeb2e0556d032e63cb643677b198759cfdb
+upstream=ghcr.io/headlamp-k8s/headlamp@sha256:184b32c5df4ee137cd250dc9a8a70749bc4849b772f2842a56f44480500c43da
+docker pull "$upstream"
+docker tag "$upstream" "$repo/headlamp:r3-047"
+docker push "$repo/headlamp:r3-047"
+docker pull busybox:1.38.0
+docker tag busybox:1.38.0 "$repo/hl-fixture:1.38.0"
+docker push "$repo/hl-fixture:1.38.0"
+docker build --provenance=false -f backend/Dockerfile.controlplane -t "$repo/rock-server:r3" .
+docker push "$repo/rock-server:r3"
+export ROCK_HEADLAMP_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/headlamp:r3-047")
+export ROCK_SERVER_DIGEST=$(.local/k3s/tools/crane digest --insecure "$repo/rock-server:r3")
+helm package charts/rock --destination charts
+python3 dev/k3s/check-chart.py charts/rock-0.3.0.tgz charts/rock-0.2.0.tgz charts/rock-0.1.0.tgz
+ROCK_DRILL_HEADLAMP=1 ROCK_DRILL_NAV=1 bash dev/k3s/drill-helm.sh charts/rock-0.3.0.tgz
+ROCK_DRILL_HEADLAMP=1 bash dev/k3s/drill-helm.sh charts/rock-0.2.0.tgz charts/rock-0.3.0.tgz
+bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
+```
+
+Check the local BusyBox manifest against `headlamp-fixture.yaml` before running. Optionally set `ROCK_DRILL_SCREENSHOTS` to a private directory. Use distinct `ROCK_DRILL_PORT` values for concurrent drills. The test opens a loopback-only connection to Rock, never to Headlamp. It checks the namespaced Deployment, Pod events, log stream, recovery, logout, direct-access denial, loss of upstream, removal and application version continuity. Only the first install omits the token initially to verify fail-closed behavior. The final delivery command uses its own database and namespace with Headlamp off.
 
 ## Delivery
 

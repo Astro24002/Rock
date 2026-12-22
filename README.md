@@ -4,7 +4,7 @@ Rock is an application delivery and operations platform. Its core workflow is CI
 
 Start with the [product and engineering index](docs/README.md) for the target architecture, [implementation plan](docs/rock/implementation.md) and the distinction between shipped foundations and planned capabilities. Run `python3 docs/rock/plan.py` from the repository root to validate the backlog and identify the next task.
 
-For Kubernetes deployment, see the [development chart](charts/rock/README.md) or the [v0.1.0 release notes and installation guide](docs/rock/releases/v0.1.0.md). The development chart serves Web and API directly from `rock-server` without a separate NGINX Deployment. Production execution remains disabled.
+For Kubernetes deployment, see the [v0.3.0 release notes](docs/rock/releases/v0.3.0.md) and [Helm guide](charts/rock/README.md). `rock-server` serves Web and API without a separate NGINX Deployment. Optional Headlamp integration is disabled by default: it shares a Kubernetes identity across all signed-in users and is only for isolated, trusted trials. Production execution remains disabled.
 
 The current backend provides:
 

@@ -6,6 +6,7 @@ const mode = registering ? 'register' : 'login'
 const action = registering ? '注册' : '登录'
 document.title = `${action} · Rock`
 const busy = ref(false)
+const registration = ref(false)
 const message = ref('')
 const failed = ref(false)
 const feedback = ref<HTMLElement>()
@@ -27,6 +28,18 @@ async function restore() {
   } catch { /* The sign-in form remains available. */ }
 }
 
+async function checkRegistration() {
+  try {
+    const response = await fetch('/v1/auth/registration', {cache:'no-store', signal:AbortSignal.timeout(5000)})
+    if (response.ok && (await response.json())?.data?.enabled === false) {
+      registration.value = false
+      if (registering) location.replace('/login')
+      return
+    }
+  } catch { /* Older servers may not expose this setting. */ }
+  registration.value = true
+}
+
 function clearPasswords() {
   if (password.value) password.value.value = ''
   if (confirmation.value) confirmation.value.value = ''
@@ -42,7 +55,8 @@ onMounted(() => {
     if (notice === 'registered') notify('注册成功，请使用邮箱和密码登录。')
   } catch { /* Storage is optional. */ }
   window.addEventListener('pagehide', () => { generation++; clearPasswords() })
-  window.addEventListener('pageshow', event => { if (event.persisted) restore() })
+  window.addEventListener('pageshow', event => { if (event.persisted) { restore(); checkRegistration() } })
+  checkRegistration()
   restore()
 })
 
@@ -50,6 +64,7 @@ const errors: Record<string, string> = {
   INVALID_CREDENTIALS: '邮箱或密码不正确。',
   LOGIN_RATE_LIMITED: '尝试过多，请稍后再试。',
   ACCOUNT_EXISTS: '此邮箱已注册，请直接登录。',
+  REGISTRATION_DISABLED: '自助注册已关闭。',
   INVALID_COMMAND: '请检查输入；密码需为 6 至 72 字节。',
   INVALID_ORIGIN: '请求来源与平台地址不一致，请使用平台配置的访问地址。',
   LOGIN_UNAVAILABLE: '登录服务暂时不可用，请稍后再试。',
@@ -93,7 +108,7 @@ async function submit(event: Event) {
   <div class="login-content">
     <div class="brand login-brand"><span class="brand-mark" aria-hidden="true">R</span><strong>Rock</strong></div>
     <h1>{{ action }} Rock</h1>
-    <form :id="`${mode}-form`" class="login-form" method="post" :action="`/v1/auth/${mode}`" @submit.prevent="submit">
+    <form v-if="!registering || registration" :id="`${mode}-form`" class="login-form" method="post" :action="`/v1/auth/${mode}`" @submit.prevent="submit">
       <div v-if="registering" class="field">
         <label for="register-name">显示名称</label>
         <input id="register-name" name="display_name" required maxlength="200" autocomplete="nickname">
@@ -115,6 +130,6 @@ async function submit(event: Event) {
       <div id="login-feedback" ref="feedback" class="inline-feedback" :class="failed ? 'error' : 'success'" role="status" tabindex="-1" :hidden="!message">{{ message }}</div>
       <button id="login-submit" class="button primary" type="submit" :disabled="busy" :aria-busy="busy">{{ busy ? `正在${action}…` : action }}</button>
     </form>
-    <a class="auth-switch-link" :href="registering ? '/login' : '/register'">{{ registering ? '已有账号，去登录' : '注册账号' }}</a>
+    <a v-if="registering || registration" class="auth-switch-link" :href="registering ? '/login' : '/register'">{{ registering ? '已有账号，去登录' : '注册账号' }}</a>
   </div>
 </template>

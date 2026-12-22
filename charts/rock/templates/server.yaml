@@ -56,6 +56,12 @@ spec:
               value: {{ .Values.runtimeObserver | quote }}
             - name: ROCK_RUNTIME_LOGS
               value: {{ .Values.runtimeLogs | quote }}
+            {{- if .Values.headlamp.enabled }}
+            - name: ROCK_HEADLAMP_URL
+              value: {{ printf "http://%s:4466" (include "rock.headlampName" .) | quote }}
+            - name: ROCK_HEADLAMP_TOKEN_FILE
+              value: /headlamp/token
+            {{- end }}
             - name: ROCK_PROMETHEUS_URL
               value: {{ .Values.telemetry.prometheusURL | quote }}
             - name: ROCK_LOKI_URL
@@ -77,6 +83,11 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
           volumeMounts:
+            {{- if .Values.headlamp.enabled }}
+            - name: headlamp
+              mountPath: /headlamp
+              readOnly: true
+            {{- end }}
             {{- if .Values.verificationPolicyConfigMap }}
             - name: verification
               mountPath: /verification
@@ -88,6 +99,16 @@ spec:
             - name: tmp
               mountPath: /tmp
       volumes:
+        {{- if .Values.headlamp.enabled }}
+        - name: headlamp
+          secret:
+            secretName: {{ required "headlamp.existingSecret is required" .Values.headlamp.existingSecret | quote }}
+            optional: true
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+        {{- end }}
         {{- with .Values.verificationPolicyConfigMap }}
         - name: verification
           configMap:

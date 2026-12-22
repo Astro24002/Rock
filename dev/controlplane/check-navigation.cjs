@@ -2,7 +2,7 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const {chromium} = require(process.env.ROCK_PLAYWRIGHT_MODULE || 'playwright');
-const local = path.resolve(__dirname, '../../.local/controlplane-dev');
+const local = process.env.ROCK_NAV_FIXTURE || path.resolve(__dirname, '../../.local/controlplane-dev');
 const base = process.env.ROCK_CONSOLE_URL || 'http://127.0.0.1:8090';
 const password = fs.readFileSync(local + '/login-password.txt', 'utf8').trim();
 const {team,user} = JSON.parse(fs.readFileSync(local + '/bootstrap.json', 'utf8'));
@@ -50,14 +50,19 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     assert.equal(await page.locator('.sidebar,.topbar,#token-input').count(), 0);
     await page.locator('#login-email').fill(user.email);
     await page.locator('#login-password').fill(password);
+    const identity = page.waitForResponse(base + '/v1/me');
     await page.locator('#login-submit').click();
     await assertPage('/workbench');
+    const headlamp = (await (await identity).json()).data.headlamp === true;
+    if (headlamp) routes.splice(routes.indexOf('/runtime') + 1, 0, '/runtime/resources');
     const chooser=page.locator('.wb-chooser');
     await chooser.waitFor();
     assert.equal((await chooser.boundingBox()).width,(await page.locator('#wb-body').boundingBox()).width);
-    assert.deepEqual(await page.locator('.side-nav > .side-link, .side-nav > .nav-group:not(#team-admin-navigation) .side-link').allTextContents(),['工作台','工程项目','开发空间','开发镜像','制品仓库','应用管理','发布管理','环境总览','应用观测','服务状态']);
+    const labels = ['工作台','工程项目','开发空间','开发镜像','制品仓库','应用管理','发布管理','环境总览',...(headlamp ? ['资源管理'] : []),'应用观测','服务状态'];
+    assert.deepEqual(await page.locator('.side-nav > .side-link, .side-nav > .nav-group:not(#team-admin-navigation) .side-link').allTextContents(), labels);
     await page.click('.side-link[href="/projects"]');
     await assertPage('/projects');
+    assert.equal(await page.locator('.side-link[href="/runtime/resources"]').isVisible(), headlamp);
     await page.locator('#account-menu-toggle').click();await page.locator('#admin-entry').waitFor();assert.equal(await page.locator('#identity-link').isVisible(),true);assert.equal(await page.locator('#logout-button').isVisible(),true);await page.screenshot({path:local+'/account-menu-desktop.png'});await page.keyboard.press('Escape');assert.equal(await page.locator('#account-menu').evaluate(node=>node.open),false);assert.equal(await page.evaluate(()=>document.activeElement.id),'account-menu-toggle');await page.locator('#account-menu-toggle').click();await page.locator('#main').click({position:{x:520,y:5}});assert.equal(await page.locator('#account-menu').evaluate(node=>node.open),false);
     assert.equal(await page.locator('#token-input,#token-form').count(), 0);
     await page.locator(`#team-select option[value="${team.id}"]`).waitFor({state: 'attached'});
@@ -178,7 +183,7 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     for(const [width,height] of [[1440,900],[1366,768],[1280,720]]){
       await page.setViewportSize({width,height});
       await page.evaluate(()=>document.fonts.ready);
-      assert.equal(await page.locator('.side-link:visible').count(),18);
+      assert.equal(await page.locator('.side-link:visible').count(),labels.length + 8);
       assert.ok(await groups.evaluateAll(nodes=>nodes.every(node=>node.offsetHeight<=20)));
       assert.ok(await page.locator('#sidebar').evaluate(side=>side.scrollHeight<=side.clientHeight),`sidebar overflows at ${width}x${height}`);
       if(height===768)await page.screenshot({path:local+'/navigation-expanded.png'});
@@ -191,7 +196,7 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     assert.equal(await page.locator('#search-results a[href$="/releases"] small').textContent(),'应用中心');
     await page.locator('#search-input').press('Enter');
     await assertPage('/releases');
-    assert.equal(await page.locator('.side-link:visible').count(),18);
+    assert.equal(await page.locator('.side-link:visible').count(),labels.length + 8);
     await page.locator('#account-menu-toggle').click();await page.locator('#logout-button').click();
     await page.waitForURL(base+'/login');
     await page.locator('#login-form').waitFor();

@@ -24,6 +24,7 @@ import (
 )
 
 type handlers struct {
+	headlampEnabled                bool
 	discoveryStore                 DiscoveryStore
 	telemetry                      TelemetryQueries
 	runtimeLogsEnabled             bool
@@ -72,6 +73,7 @@ type handlers struct {
 }
 
 type userDTO struct {
+	Headlamp         bool   `json:"headlamp,omitempty"`
 	PlatformAdmin    bool   `json:"platform_admin"`
 	ID               string `json:"id"`
 	Email            string `json:"email"`
@@ -119,6 +121,7 @@ func (h handlers) me(c *gin.Context) {
 		return
 	}
 	writeSuccess(c, http.StatusOK, userDTO{
+		Headlamp:      h.headlampEnabled,
 		PlatformAdmin: admin,
 		ID:            user.ID.String(), Email: user.Email, DisplayName: user.DisplayName, ResourceUsername: user.ResourceUsername, Status: string(user.Status),
 	})

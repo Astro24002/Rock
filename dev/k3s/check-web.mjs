@@ -69,6 +69,34 @@ const replay = await request('/v1/teams', 200, {method:'POST',
 const operation = (await replay.json()).data.operation_id
 assert.match(operation, /^[0-9a-f-]{36}$/)
 if (process.env.ROCK_DRILL_OPERATION) assert.equal(operation, process.env.ROCK_DRILL_OPERATION)
+if (process.env.ROCK_DRILL_HEADLAMP === '1') {
+  const teamID = '22222222-2222-4222-8222-222222222222'
+  const team = `/v1/teams/${teamID}`
+  const scoped = {...headers,cookie,'X-Active-Team-Id':teamID}
+  async function read(path) {
+    return (await (await request(team + path, 200, {headers:scoped})).json()).data
+  }
+  async function create(path, data) {
+    return (await request(team + path, 200, {method:'POST',
+      headers:{...scoped,'Idempotency-Key':'helm-drill-' + path.slice(1)},
+      body:JSON.stringify(data)})).json()
+  }
+  if (!process.env.ROCK_DRILL_OPERATION) {
+    await create('/projects', {name:'Drill',repository_url:'https://example.invalid/drill/app.git',default_branch:'main'})
+    const [project] = await read('/projects')
+    await create('/applications', {name:'Drill',slug:'drill',components:[{
+      id:'33333333-3333-4333-8333-333333333333',key:'demo',project_id:project.id,template:{version:1,port:8080}
+    }]})
+  }
+  const [project] = await read('/projects')
+  const [app] = (await read('/applications')).items
+  const saved = await read(`/applications/${app.id}?version=1`)
+  assert.equal(saved.components[0].project_id,project.id)
+  assert.equal(saved.components[0].template.port,8080)
+  assert.equal(saved.slug,'drill')
+  assert.equal(app.version,1)
+  console.log(`Delivery: project ${project.id}, application ${app.id} version 1`)
+}
 // A nonexistent route cannot cause a write, even on versions without a global limit.
 await request('/v1/unknown', mode === 'legacy-direct' ? 404 : 413, {method:'POST',body:'x'.repeat(4*1024*1024+1)})
 console.log(`${mode}: ${routes.length} pages, ${resources.size} resources, headers, 404s, health, session, team and body limit OK`)
