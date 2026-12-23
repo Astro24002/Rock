@@ -32,7 +32,7 @@
 .wb-item>div{min-width:0;flex:1}
 .wb-item .wb-icon,.wb-choice .wb-icon,.wb-shortcut .wb-icon,.wb-setup .wb-icon{color:#5a747d}
 .wb-item .wb-url,.wb-item code{max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-page code{font:12px/1.6 ui-monospace,monospace;color:#41555d;background:#f0f4f5;padding:3px 6px;border-radius:4px}
+.wb-page code{font:12px/1.6 var(--font-code);color:#41555d;background:#f0f4f5;padding:3px 6px;border-radius:4px}
 .wb-shortcut,.wb-choice{width:100%;background:none;border:0;color:inherit;padding:11px 5px;text-align:left}
 .wb-shortcut .wb-icon:last-child,.wb-choice .wb-icon:last-child,.wb-row a,.wb-setup a{margin-left:auto}
 .wb-choice{border-bottom:1px solid var(--rule);font-size:14px;padding-block:16px}
@@ -65,7 +65,7 @@
 #wb-record p{margin:0}
 #wb-record>button{justify-self:start}
 #wb-record tr>:first-child{width:20%}
-#wb-record td:not(:first-child){font:12px/1.55 ui-monospace,monospace}
+#wb-record td:not(:first-child){font:12px/1.55 var(--font-code)}
 .wb-diff{background:#fff8eb}
 .deployment-issue{display:grid;gap:4px;padding:10px 12px;border-left:3px solid #ba512f;background:#fff5ef;color:#89391e;line-height:1.6;overflow-wrap:anywhere}
 .deployment-issue span{font-size:13px;color:#674b40}

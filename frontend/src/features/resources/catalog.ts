@@ -1,4 +1,5 @@
 import type { Component } from 'vue'
+import type { Controller } from './resourceTrail'
 import { FileSliders, Globe, HardDrive, KeyRound, Network, ScrollText } from '@lucide/vue'
 import { workloadKinds } from './workload'
 import Workloads from './Workloads.vue'
@@ -19,7 +20,9 @@ export interface ResourceKind {
 }
 
 export interface ResourceViewProps<T> {
+  scope?: Controller
   focus?: string
+  observed?: string
   kind: ResourceKind
   namespace: string
   items: T[]

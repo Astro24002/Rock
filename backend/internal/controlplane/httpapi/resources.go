@@ -19,8 +19,9 @@ type ResourceReader interface {
 	List(context.Context, uuid.UUID, string, string) ([]resources.Workload, error)
 	ListInfrastructure(context.Context, uuid.UUID, string, string) ([]resources.Infrastructure, error)
 	ListEvents(context.Context, uuid.UUID, string) ([]resources.Event, error)
-	Diagnose(context.Context, uuid.UUID, string, string, string, uuid.UUID, string, string) (resources.Diagnostic, error)
+	Diagnose(context.Context, uuid.UUID, string, string, string, uuid.UUID, string, resources.LogOptions) (resources.Diagnostic, error)
 	Topology(context.Context, uuid.UUID, string, string, string, uuid.UUID) (resources.Topology, error)
+	Panorama(context.Context, uuid.UUID, string, bool) (resources.Panorama, error)
 }
 
 type ResourceStore interface {
@@ -75,7 +76,7 @@ var (
 func resourceHandler(d Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		if c.Request.URL.RawQuery != "" {
+		if c.Request.URL.RawQuery != "" && c.Param("action") != "logs" {
 			writeError(c, 400, "INVALID_RESOURCE_QUERY", "不支持的资源查询参数")
 			return
 		}
@@ -95,6 +96,10 @@ func resourceHandler(d Dependencies) gin.HandlerFunc {
 				writeError(c, 503, "RESOURCE_AUDIT_UNAVAILABLE", "日志审计不可用，未返回日志")
 			case errors.Is(err, resources.ErrLogRBAC):
 				writeError(c, 403, "RESOURCE_READER_DENIED", "Kubernetes 拒绝读取 Pod 日志，请联系集群管理员检查 Rock 服务账号在当前命名空间的 get pods/log 权限。")
+			case errors.Is(err, resources.ErrPreviousLog):
+				writeError(c, 404, "PREVIOUS_LOG_UNAVAILABLE", "上一次实例的日志不可用，容器可能尚未重启或日志已被清理。")
+			case errors.Is(err, resources.ErrLogPending):
+				writeError(c, 503, "CONTAINER_LOG_PENDING", "当前容器日志尚不可用，请检查容器启动状态和事件。")
 			case errors.Is(err, resources.ErrMetricsUnavailable):
 				writeError(c, 503, "RESOURCE_METRICS_UNAVAILABLE", "暂时无法获取该实例的指标")
 			case errors.Is(err, resources.ErrKind):
@@ -139,6 +144,10 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 		if kind != "pods" || !resourceLabel.MatchString(container) {
 			return nil, resources.ErrKind
 		}
+		opts, parseErr := resources.ParseLogOptions(container, c.Request.URL.RawQuery)
+		if parseErr != nil {
+			return nil, parseErr
+		}
 		if d.ResourceStore == nil {
 			return nil, errResourceAudit
 		}
@@ -155,7 +164,7 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 				data, err = nil, errResourceAudit
 			}
 		}()
-		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, container)
+		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, opts)
 		if err == nil {
 			err = recheckResourceScope(c, d, s)
 		}
@@ -163,8 +172,8 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 		return data, err
 	}
 	switch action {
-	case "events", "metrics":
-		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, "")
+	case "details", "events", "metrics":
+		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, resources.LogOptions{})
 	case "topology":
 		if d.ResourceStore == nil {
 			return nil, resources.ErrUnavailable
@@ -178,6 +187,8 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 	case "", "yaml":
 		if kind == "" {
 			data, err = d.Resources.Namespaces(team)
+		} else if kind == "panorama" && action == "" {
+			data, err = d.Resources.Panorama(ctx, team, ns, canRead("secrets"))
 		} else {
 			var items any
 			switch {

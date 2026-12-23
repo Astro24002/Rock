@@ -37,7 +37,7 @@
 .tm-calls th:first-child{width:165px}
 .tm-calls th:nth-child(4){width:110px}
 .tm-calls th:last-child{width:32%}
-.tm-calls code{font:12px/1.5 ui-monospace,Consolas,monospace}
+.tm-calls code{font:12px/1.5 var(--font-code)}
 .tm-node{border:0;background:transparent;padding:2px 0;text-align:left;color:var(--blue);font-weight:600;max-width:100%;overflow-wrap:anywhere}
 .tm-node:hover{text-decoration:underline}
 .tm-note,.tm-warn{padding:10px 0;color:var(--muted)}
@@ -61,7 +61,7 @@ small:is(.tm-release,.tm-alert){border-left:2px solid var(--marker);padding-left
 .tm-logs{scroll-margin-top:calc(var(--bar) + 10px)}
 .tm-lines{max-height:360px;overflow:auto;padding:8px 14px;background:var(--canvas)}
 .tm-lines>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;padding:4px 0}
-.tm-lines code{font:12px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.tm-lines code{font:12px/1.6 var(--font-code);white-space:pre-wrap}
 @media(max-width:1100px){
   .tm-controls select{flex:1 1 235px}
   .tm-metric{grid-template-columns:70px 105px minmax(0,1fr) 82px;gap:10px}

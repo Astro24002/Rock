@@ -96,7 +96,7 @@ function removeVolume(name:string) {
             <Field :root="c[key].httpGet" path="path" label="HTTP 路径" />
             <Field :root="c[key].httpGet" path="port" label="端口" type="port" required />
           </template>
-          <Field v-if="c[key]" :root="c[key]" path="periodSeconds" label="间隔（秒）" type="number" :min="1" hint="10" />
+          <Field v-if="c[key]" :root="c[key]" path="periodSeconds" label="间隔（s）" type="number" :min="1" hint="10" />
         </div>
       </details>
     </div>

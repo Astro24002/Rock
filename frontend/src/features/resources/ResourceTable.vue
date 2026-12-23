@@ -1,85 +1,92 @@
 <script setup lang="ts" generic="T extends ResourceMetadata">
-import { computed, nextTick, ref, watch } from 'vue'
-import { ChevronRight, Plus, Search } from '@lucide/vue'
-import { useSession } from '../../app/session'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { ChevronLeft, ChevronRight, ScrollText, Search } from '@lucide/vue'
 import type { ResourceMetadata, ResourceViewProps } from './catalog'
+import { age, useWorkspace } from './workspace'
 import ResourceDetail from './ResourceDetail.vue'
 
 const props = defineProps<ResourceViewProps<T> & {
   columns: string[]
   placeholder?: string
-  matches?: (item: T, query: string) => boolean
-  statusOf?: (item: T) => string
+  matches?: (item:T, query:string) => boolean
+  statusOf?: (item:T) => string
 }>()
-const query = ref('')
-const session = useSession()
-const status = ref('')
-const expanded = ref('')
-const root = ref<HTMLElement>()
-watch(() => props.focus, async uid => {
-  if (!uid) return
-  expanded.value = uid
-  await nextTick()
-  root.value?.querySelector('.workload-row.expanded')?.scrollIntoView({block:'center'})
-}, {immediate:true})
-const statuses = computed(() => {
-  const values = new Set(props.statusOf ? props.items.map(props.statusOf) : [])
-  if (status.value) values.add(status.value)
-  return [...values].sort()
+const { lists, navigate } = useWorkspace()
+const key = `${props.namespace}/${props.kind.path}/${props.scope?.uid || ''}`
+const state = reactive(lists.get(key) || {query:'', status:'', page:1, scroll:0})
+const selected = computed(() => props.items.find(item => item.uid === props.focus))
+const pageSize = 20
+const counts = computed(() => {
+  const totals = new Map([['', props.items.length]])
+  if (props.statusOf) for (const item of props.items) {
+    const label = props.statusOf(item)
+    totals.set(label, (totals.get(label) || 0) + 1)
+  }
+  if (!totals.has(state.status)) totals.set(state.status, 0)
+  return totals
 })
 const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return props.items.filter(item => (!status.value || props.statusOf?.(item) === status.value) &&
+  const q = state.query.trim().toLowerCase()
+  return props.items.filter(item => (!state.status || props.statusOf?.(item) === state.status) &&
     (!q || (props.matches ? props.matches(item, q) : item.name.toLowerCase().includes(q))))
 })
-watch(filtered, rows => {
-  if (expanded.value && !rows.some(row => row.uid === expanded.value)) expanded.value = ''
+const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length/pageSize)))
+const rows = computed(() => filtered.value.slice((state.page-1)*pageSize, state.page*pageSize))
+watch(() => [state.query, state.status], () => { state.page = 1 })
+watch(pages, n => { state.page = Math.min(state.page, n) }, {immediate:true})
+onBeforeUnmount(() => {
+  if (!selected.value) lists.set(key, {...state, scroll:window.scrollY})
+})
+onMounted(() => {
+  window.scrollTo({top:selected.value ? 0 : state.scroll, behavior:'instant'})
 })
 </script>
 
 <template>
-  <section ref="root" class="workloads" :aria-label="kind.label">
-    <header class="resource-filters">
-      <h2>{{ kind.label }} <span class="count-badge">{{ filtered.length }}<template v-if="filtered.length !== items.length"> / {{ items.length }}</template></span></h2>
-      <RouterLink v-if="session.canCreateResources && !['pods','replicasets'].includes(kind.path)" class="button resource-add"
-        :to="{query:{team:session.team?.team_id, namespace, kind:kind.path, create:'1', example:'1'}}">
-        <Plus :size="15" />新增 {{ kind.label }}
-      </RouterLink>
-      <label><Search :size="15" aria-hidden="true" />
-        <input v-model="query" type="search" aria-label="搜索资源" :placeholder="placeholder || '搜索资源名称'" autocomplete="off">
-      </label>
-      <select v-if="statusOf" v-model="status" aria-label="状态筛选">
-        <option value="">全部状态</option>
-        <option v-for="s in statuses" :key="s">{{ s }}</option>
-      </select>
-    </header>
-    <p v-if="!items.length" class="resource-state" role="status">{{ namespace }} 中暂无 {{ kind.label }}。</p>
-    <div v-else-if="!filtered.length" class="resource-state" role="status">
-      没有符合筛选条件的 {{ kind.label }}。<button class="button" @click="query = ''; status = ''">清除筛选</button>
-    </div>
-    <table v-else :aria-label="kind.label + ' 列表'">
-      <thead><tr>
-        <th>名称</th><th v-for="column in columns" :key="column">{{ column }}</th><th>创建时间</th>
-      </tr></thead>
-      <tbody v-for="item in filtered" :key="item.uid">
-        <tr class="workload-row" :class="{expanded:expanded === item.uid}">
-          <td>
-            <button :aria-expanded="expanded === item.uid" @click="expanded = expanded === item.uid ? '' : item.uid">
-              <ChevronRight :size="15" aria-hidden="true" />{{ item.name }}
-            </button>
-            <span v-if="item.terminating" class="badge warning">Terminating</span>
-          </td>
-          <slot name="cells" :item="item" />
-          <td data-label="创建时间"><time :datetime="item.created" :title="item.created">{{ new Date(item.created).toLocaleString('zh-CN') }}</time></td>
-        </tr>
-        <tr v-if="expanded === item.uid">
-          <td :colspan="columns.length + 2" class="workload-detail">
-            <ResourceDetail :kind="kind" :namespace="namespace" :item="item">
-              <slot name="detail" :item="item" />
-            </ResourceDetail>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+  <section class="workloads" :aria-label="kind.label">
+    <ResourceDetail v-if="selected" :key="selected.uid" :kind="kind" :namespace="namespace" :item="selected">
+      <slot name="detail" :item="selected" />
+    </ResourceDetail>
+    <template v-else>
+      <header class="resource-filters">
+        <div v-if="statusOf" class="resource-statuses" role="group" aria-label="状态筛选">
+          <button v-for="[label,n] in counts" :key="label" :aria-pressed="state.status === label" @click="state.status = label">
+            {{ label || '全部' }} <span>{{ n }}</span>
+          </button>
+        </div>
+        <label><Search :size="15" aria-hidden="true" />
+          <input v-model="state.query" type="search" aria-label="搜索资源" :placeholder="placeholder || '搜索资源名称'" autocomplete="off">
+        </label>
+      </header>
+      <p v-if="!items.length" class="resource-state" role="status">{{ scope?.name || namespace }} 中暂无 {{ kind.label }}。</p>
+      <div v-else-if="!filtered.length" class="resource-state" role="status">
+        没有符合筛选条件的 {{ kind.label }}。<button class="button" @click="state.query = ''; state.status = ''">清除筛选</button>
+      </div>
+      <table v-else :aria-label="kind.label + ' 列表'" :class="'list-' + kind.path">
+        <thead><tr>
+          <th>名称</th><th v-for="column in columns" :key="column">{{ column }}</th><th>存活时间</th><th v-if="kind.path === 'pods'">日志</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="item in rows" :key="item.uid" class="workload-row">
+            <td>
+              <button @click="navigate(kind.path, namespace, item.uid)">{{ item.name }}</button>
+              <span v-if="item.terminating" class="badge warning">Terminating</span>
+            </td>
+            <slot name="cells" :item="item" />
+            <td data-label="存活时间"><time :datetime="item.created" :title="new Date(item.created).toLocaleString('zh-CN')">{{ age(item.created, observed) }}</time></td>
+            <td v-if="kind.path === 'pods'" data-label="日志">
+              <button class="log-link" :aria-label="`查看 ${item.name} 日志`" title="查看日志" @click="navigate(kind.path, namespace, item.uid, true)"><ScrollText :size="15" /></button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <footer class="resource-pager">
+        <span>共 {{ filtered.length }} 项</span>
+        <time v-if="observed" :datetime="observed" :title="observed">更新于 {{ new Date(observed).toLocaleTimeString('zh-CN') }}</time>
+        <button :disabled="state.page <= 1" title="上一页" aria-label="上一页" @click="state.page--"><ChevronLeft :size="16" /></button>
+        <b>{{ state.page }}<template v-if="pages > 1"> / {{ pages }}</template></b>
+        <button :disabled="state.page >= pages" title="下一页" aria-label="下一页" @click="state.page++"><ChevronRight :size="16" /></button>
+      </footer>
+    </template>
   </section>
 </template>

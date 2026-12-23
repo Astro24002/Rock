@@ -65,6 +65,13 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   const state = old ? 'recovered' : 'failed'
   const marker = `rock-drill-${state}`
   const path = `/${ns}/pods/${pod.name}/${pod.uid}`
+  if (await page.locator('.breadcrumb a').count()) {
+    const {details} = (await get(`${path}/details`)).data
+    assert.ok(details.containers.some(c => c.name === 'demo' && c.pull_policy))
+    assert.ok(details.conditions.some(c => c.type === 'Ready'))
+    const controller = (await get(`/${ns}/deployments/rock-fault/${deployment.uid}/details`)).data.details
+    assert.ok(controller.strategy && controller.generation > 0)
+  }
   assert.equal(pod.uid, process.env.ROCK_DRILL_POD_UID)
   assert.equal(pod.ready, old ? 1 : 0)
   assert.equal(deployment.ready, pod.ready)
@@ -106,8 +113,44 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   const button = name => page.getByRole('button', {name, exact:true})
   await button(workspace ? 'Deployments' : 'Deployment').click()
   await button('rock-fault').click()
+  await detail.waitFor()
+  const standalone = await detail.locator('h1').count()
   if (workspace) {
-    await button('查看关联应用').click()
+    if (standalone) {
+      await detail.getByRole('table', {name:'关联 Pods'}).getByRole('button',{name:pod.name, exact:true}).click()
+      await detail.getByText(pod.uid, {exact:true}).waitFor()
+      await detail.getByRole('table',{name:'状态条件'}).getByText('PodScheduled',{exact:true}).waitFor()
+      await detail.getByText('CPU 请求',{exact:true}).waitFor()
+      const trail = page.getByRole('navigation', {name:'当前位置'})
+      if (await trail.locator('a').count()) {
+        await trail.getByRole('link', {name:'Deployments'}).waitFor()
+        assert.deepEqual(await trail.locator('a,span').allTextContents(), ['资源管理','Deployments',deployment.name,'Pods',pod.name])
+        await trail.getByRole('button',{name:/切换 Pod/}).click()
+        await trail.getByRole('button',{name:pod.name, exact:true, pressed:true}).waitFor()
+        assert.equal(await trail.locator('.resource-switch-options button').count(),1)
+        await page.keyboard.press('Escape')
+        await trail.getByRole('link', {name:'Pods'}).click()
+        const scopedPod = page.locator('.list-pods').getByRole('button',{name:pod.name, exact:true})
+        await scopedPod.waitFor()
+        assert.equal(new URL(page.url()).searchParams.get('owner_uid'),deployment.uid)
+        await page.reload()
+        await scopedPod.waitFor()
+        assert.equal(await page.locator('.list-pods tbody tr').count(),1)
+        await trail.getByRole('button',{name:/切换 Deployment/}).click()
+        await trail.getByRole('button',{name:'external-demo',exact:true}).click()
+        await page.getByText('external-demo 中暂无 Pod。',{exact:true}).waitFor()
+        assert.equal(await page.locator('.list-pods').count(),0)
+        await page.goBack()
+        await scopedPod.waitFor()
+        await page.goBack()
+        await detail.getByText(pod.uid, {exact:true}).waitFor()
+        console.log(`Breadcrumbs: ${deployment.name} scoped Pods, reload, empty external-demo and history OK`)
+      }
+      await detail.getByLabel('查看 demo 日志').click()
+      await detail.locator('pre').filter({hasText:marker}).waitFor()
+      await page.goBack()
+      await detail.locator('h1').filter({hasText:'rock-fault'}).waitFor()
+    } else await button('查看关联应用').click()
     await detail.locator('.resource-delivery').getByText(/暂无可确认/).waitFor()
   }
   await tab('拓扑')
@@ -135,6 +178,17 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   await tab('日志')
   await detail.locator('pre').filter({hasText:marker}).waitFor()
   assert.equal(await detail.getByLabel('日志容器').inputValue(), 'demo')
+  if (await detail.getByLabel('跟随日志').count()) {
+    assert.ok(await detail.getByLabel('跟随日志').isChecked())
+    await detail.getByLabel('放大日志').click()
+    const dialog = page.getByRole('dialog',{name:'Pod 日志'})
+    await dialog.getByLabel('日志内容').filter({hasText:marker}).waitFor()
+    const poll = await page.waitForResponse(r => new URL(r.url()).pathname.endsWith(path+'/logs/demo'),{timeout:12000})
+    assert.equal(poll.status(),200)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'hidden'})
+    await detail.getByLabel('跟随日志').uncheck()
+  }
   if (old) assert.ok(!(await detail.innerText()).includes('rock-drill-failed'))
   if (process.env.ROCK_DRILL_SCREENSHOTS) {
     await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${ns}-native-${state}.png`, fullPage:true})
@@ -158,8 +212,34 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
       await detail.locator('.resource-metrics').getByText(value, {exact:true}).first().waitFor()
     }
   }
-  await tab('概览')
+  await tab(standalone ? '详情' : '概览')
   await detail.getByText(pod.uid, {exact:true}).waitFor()
+  if (standalone && !old) {
+    await button('返回 Pods').click()
+    await page.locator('.list-pods').waitFor()
+    if (await page.locator('.breadcrumb a').count()) {
+      assert.equal(new URL(page.url()).searchParams.get('owner_uid'),deployment.uid)
+      assert.equal(await button('查看 drill-previous 日志').count(),0)
+      await page.locator('.resource-nav [data-kind="pods"]').click()
+    }
+    await button('查看 drill-previous 日志').click()
+    await detail.getByLabel('日志内容').filter({hasText:'drill-second-start'}).waitFor()
+    if (await detail.getByLabel('容器实例',{exact:true}).count()) {
+      await detail.getByLabel('日志时间范围').selectOption('3600')
+      await detail.getByLabel('日志行数').selectOption({label:'末 500 行'})
+      const [prior] = await Promise.all([
+        page.waitForResponse(r => r.url().includes('/logs/demo?previous=true')),
+        detail.getByLabel('容器实例').selectOption({label:'上一次实例'}),
+      ])
+      const payload = await prior.json()
+      assert.equal(prior.status(),200,payload.error?.code)
+      assert.ok(payload.data.logs.includes('drill-first-start') && !payload.data.logs.includes('drill-second-start'))
+      await detail.getByLabel('搜索日志').fill('drill-first-start')
+      await detail.locator('mark').filter({hasText:'drill-first-start'}).first().waitFor()
+      assert.equal(await detail.getByLabel('跟随日志').count(),0)
+      console.log('Native: searched previous container log, 1 hour / 500 lines')
+    }
+  }
   console.log(`Native: Deployment -> ReplicaSet -> ${pod.name}, ${state}, events, logs, metrics ${response.status()}${old ? ', stale UID rejected' : ''}`)
 }
 
@@ -189,7 +269,7 @@ export async function checkResources(page, me, origin, team, ns) {
   await get(`/${ns}/pods?watch=true`, 400)
   await get(`/${ns}/serviceaccounts`, 400)
   await page.goto(`${origin}/runtime/resources?team=${team}`)
-  await page.getByRole('link', {name:'资源管理'}).waitFor()
+  await page.getByRole('navigation', {name:'主导航'}).getByRole('link', {name:'资源管理'}).waitFor()
   await page.locator('.resource-nav').waitFor()
   const workspace = await page.locator('[data-kind="events"]').count() === 1
   if (process.env.ROCK_DRILL_WORKSPACE === '1') assert.ok(workspace, 'missing Events entry')
@@ -221,6 +301,21 @@ export async function checkResources(page, me, origin, team, ns) {
     const deployment = lists.deployments.find(d => d.name === 'rock-fault')
     const replica = lists.replicasets.find(r => pod?.owner === `ReplicaSet/${r.name}`)
     assert.ok(pod && replica && deployment, 'Missing fault fixture')
+    if (await page.locator('[data-kind="panorama"]').count()) {
+      await get(`/${ns}-denied/panorama`,403)
+      const graph = (await get(`/${ns}/panorama`)).data
+      checkRedaction(JSON.stringify(graph),'namespace panorama')
+      const parent = uid => graph.items.find(n => n.uid === uid)?.owner_uid
+      assert.equal(parent(pod.uid),replica.uid)
+      assert.equal(parent(replica.uid),deployment.uid)
+      await page.locator('[data-kind="overview"]').click()
+      await page.locator('.pod-summary').waitFor()
+      await page.locator('[data-kind="panorama"]').click()
+      await page.locator('.map-viewport').getByText(pod.name,{exact:true}).waitFor()
+      if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${ns}-panorama.png`})
+      await page.locator('[data-kind="pods"]').click()
+      await page.getByRole('table',{name:'Pod 列表'}).waitFor()
+    }
     if (process.env.ROCK_DRILL_REQUIRE_METRICS === '1' && process.env.ROCK_DRILL_OLD_UID) {
       const db = lists.pods.find(p => p.name.startsWith('db-'))
       assert.ok(db)
@@ -247,6 +342,8 @@ export async function checkResources(page, me, origin, team, ns) {
     await page.getByRole('button', {name:workspace ? 'Deployments' : 'Deployment', exact:true}).click()
     await page.getByRole('button', {name:'external-demo'}).click()
     await page.locator('.workload-detail').getByText('example.invalid/demo:v1').waitFor()
+    const standalone = await page.locator('.workload-detail h1').count()
+    if (standalone) await page.getByRole('button',{name:'返回 Deployments'}).click()
     await page.getByRole('searchbox', {name:'搜索资源'}).fill('no-such-deployment')
     await page.getByRole('button', {name:'清除筛选'}).click()
     await page.getByRole('button', {name:'刷新资源管理'}).click()
@@ -266,7 +363,8 @@ export async function checkResources(page, me, origin, team, ns) {
       if (workspace) await page.locator(`[data-kind="${kind}"]`).click()
       else await page.getByRole('button', {name:label, exact:true}).click()
       await page.getByRole('button', {name, exact:true}).click()
-      await page.getByRole('button', {name, exact:true, expanded:true}).waitFor()
+      if (standalone) await page.locator('.workload-detail h1').filter({hasText:name}).waitFor()
+      else await page.getByRole('button', {name, exact:true, expanded:true}).waitFor()
       checkRedaction(await page.content(), label)
       if (kind === 'ingresses') {
         await page.getByText(`${ns}.invalid`).first().waitFor()

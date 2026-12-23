@@ -91,6 +91,10 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/namespace-grants.js", serve("namespace-grants.js", "text/javascript; charset=utf-8"))
 	router.GET("/environment-registry.js", serve("environment-registry.js", "text/javascript; charset=utf-8"))
 	router.GET("/styles.css", serve("styles.css", "text/css; charset=utf-8"))
+	router.GET("/open-sans-latin.woff2", serve("open-sans-latin.woff2", "font/woff2"))
+	router.GET("/OpenSans-OFL.txt", serve("OpenSans-OFL.txt", "text/plain; charset=utf-8"))
+	router.GET("/jetbrains-mono-latin.woff2", serve("jetbrains-mono-latin.woff2", "font/woff2"))
+	router.GET("/JetBrainsMono-OFL.txt", serve("JetBrainsMono-OFL.txt", "text/plain; charset=utf-8"))
 	router.GET("/noto-sans-sc.woff2", serve("noto-sans-sc.woff2", "font/woff2"))
 	router.GET("/NotoSansSC-OFL.txt", serve("NotoSansSC-OFL.txt", "text/plain; charset=utf-8"))
 }

@@ -194,7 +194,7 @@ async function submit(dry:boolean) {
       </aside>
     </div>
     <footer class="manifest-actions">
-      <span role="status">{{ busy || (approved ? '预检查通过，5 分钟内有效' : '') }}</span>
+      <span role="status">{{ busy || (approved ? '预检查通过，5m 内有效' : '') }}</span>
       <button class="button" :disabled="!!busy" @click="$emit('locate',kind.path,target)">{{ created ? '返回列表' : '取消' }}</button>
       <button class="button" :disabled="!!busy || !!validation || !parsed.items.length || created" @click="submit(true)"><ListChecks :size="16" />预检查</button>
       <button class="button primary" :disabled="!!busy || !approved" @click="submit(false)"><component :is="approved ? CheckCircle2 : Plus" :size="16" />创建资源</button>

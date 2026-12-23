@@ -66,6 +66,8 @@ With schema 54, self-registration is disabled. Platform admins belong to **平�
 
 **[v0.4.0-rc.5](docs/rock/releases/v0.4.0-rc.5.md):** [Team roles](docs/rock/resource-workspace.md#权限边界) replace per-namespace switches for existing and new grants. All four roles can view Pod logs. Viewers cannot access Secrets or ConfigMaps; other roles see metadata only. Only admins and developers can preflight and create resources. Review namespace assignments and ServiceAccount permissions before upgrading.
 
+**[v0.4.0-rc.6](docs/rock/releases/v0.4.0-rc.6.md):** Explore a namespace overview and resource map, open standalone resource details, and follow a Deployment to its Pods. The Pod log viewer supports current and previous instances, search, filtering and a five-second refresh interval. No database migration from RC.5 is required.
+
 > Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. In compatibility mode **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 
 ## Optional development sandboxes

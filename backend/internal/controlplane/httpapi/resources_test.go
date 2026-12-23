@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,7 +147,7 @@ func (r *resourceStub) FinishResourceLog(_ context.Context, id uuid.UUID, read b
 	return r.finishErr
 }
 
-func (r *resourceStub) Diagnose(_ context.Context, _ uuid.UUID, ns, kind, name string, uid uuid.UUID, action, container string) (resources.Diagnostic, error) {
+func (r *resourceStub) Diagnose(_ context.Context, _ uuid.UUID, ns, kind, name string, uid uuid.UUID, action string, opts resources.LogOptions) (resources.Diagnostic, error) {
 	r.calls++
 	if r.afterRead != nil {
 		r.afterRead()
@@ -165,6 +166,8 @@ func TestResourceLogAudit(t *testing.T) {
 		finished            []bool
 	}{
 		{"ok", team.RoleDeveloper, nil, nil, nil, false, 200, 1, []bool{true}},
+		{"previous", team.RoleDeveloper, nil, nil, nil, false, 200, 1, []bool{true}},
+		{"unavailable previous", team.RoleDeveloper, nil, resources.ErrPreviousLog, nil, false, 404, 1, []bool{false}},
 		{"viewer", team.RoleViewer, nil, nil, nil, false, 200, 1, []bool{true}},
 		{"release", team.RoleRelease, nil, nil, nil, false, 200, 1, []bool{true}},
 		{"begin", team.RoleRelease, failure, nil, nil, false, 503, 0, nil},
@@ -184,6 +187,9 @@ func TestResourceLogAudit(t *testing.T) {
 				}
 			}})
 			path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/pods/test/" + stub.uid.String() + "/logs/demo"
+			if strings.Contains(tc.label, "previous") {
+				path += "?previous=true&sinceSeconds=3600&tailLines=500"
+			}
 			w := performRequest(r, "GET", path, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
 			require.Equal(t, tc.status, w.Code)
 			require.Equal(t, tc.calls, stub.calls)
@@ -217,11 +223,24 @@ func TestResourceView(t *testing.T) {
 	get("secrets/private-secret/"+uuid.NewString()+"/yaml", 409)
 	get("pods/private-pod/"+uid+"/yaml", 200)
 	get("pods/x/"+uid+"/logs", 400)
+	for _, invalid := range []string{"watch=true", "follow=true", "container=app", "tailLines=-1", "tailLines=200&tailLines=500", "sinceSeconds=0", "previous=1", "limitBytes=999999", "sinceSeconds=%zz"} {
+		get("pods/x/"+uid+"/logs/demo?"+invalid, 400)
+	}
 	get("pods/x/"+uid+"/events/demo", 400)
 	get("pods/x/bad/metrics", 400)
 	get("pods/x/"+uid+"/exec", 400)
 	stub.err = resources.ErrMetricsUnavailable
 	require.Contains(t, get("pods/x/"+uid+"/metrics", 503), "RESOURCE_METRICS_UNAVAILABLE")
+}
+
+func (r *resourceStub) Panorama(_ context.Context, id uuid.UUID, ns string, configuration bool) (resources.Panorama, error) {
+	require.Equal(r.t, httpTeamID, id)
+	require.Equal(r.t, "dev", ns)
+	p := resources.Panorama{}
+	if configuration {
+		p.Items = []resources.PanoramaNode{{TopologyNode: resources.TopologyNode{Kind: "secrets"}}}
+	}
+	return p, nil
 }
 
 func TestResourceConfigurationRoles(t *testing.T) {
@@ -233,6 +252,13 @@ func TestResourceConfigurationRoles(t *testing.T) {
 				d.Resources = stub
 			}})
 			path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/"
+			w := performRequest(r, "GET", path+"panorama", "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+			require.Equal(t, 200, w.Code)
+			if role == team.RoleViewer {
+				require.NotContains(t, w.Body.String(), "secrets")
+			} else {
+				require.Contains(t, w.Body.String(), "secrets")
+			}
 			for _, kind := range []string{"configmaps", "secrets"} {
 				for _, suffix := range []string{"", "/private-secret/" + stub.uid.String() + "/yaml"} {
 					w := performRequest(r, "GET", path+kind+suffix, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})

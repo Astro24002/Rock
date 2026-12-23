@@ -1,48 +1,58 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, type ShallowRef } from 'vue'
-import { RefreshCw } from '@lucide/vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, type ShallowRef } from 'vue'
+import { ArrowLeft, RefreshCw } from '@lucide/vue'
 import { ApiError, message } from '../../api/client'
 import { useSession } from '../../app/session'
-import type { ResourceKind, ResourceMetadata } from './catalog'
-import { workloadKinds, type Workload } from './workload'
+import { menuLabel, type ResourceKind, type ResourceMetadata } from './catalog'
+import { tone, type Workload } from './workload'
+import KubeValue from './KubeValue.vue'
+import { useWorkspace } from './workspace'
+import ResourceBreadcrumb from './ResourceBreadcrumb.vue'
+import { parents, scopeQuery } from './resourceTrail'
+import WorkloadDetail from './WorkloadDetail.vue'
 import ResourceTopology, { type Topology } from './ResourceTopology.vue'
+import PodLogs from './PodLogs.vue'
 
-const labels = {overview:'概览', events:'事件', logs:'日志', metrics:'指标', yaml:'YAML', topology:'拓扑'}
+const labels = {overview:'详情', events:'事件', logs:'日志', metrics:'指标', yaml:'YAML', topology:'拓扑'}
+const tabNames = {overview:'Details', events:'Events', logs:'Logs', metrics:'Metrics', yaml:'YAML', topology:'Topology'}
 type Action = keyof typeof labels
-type Detail = {yaml:string} | {logs:string; truncated:boolean} |
+type Detail = {yaml:string} |
   {events:{type:string; reason:string; count:number; at:string}[]} |
   {metrics:{container:string; cpu:string; memory:string}[]; sampled_at:string}
 
 const props = defineProps<{kind: ResourceKind; namespace: string; item: ResourceMetadata | Workload}>()
 const session = useSession()
-const containers = computed(() => 'containers' in props.item ? props.item.containers : [])
-const workload = computed(() => workloadKinds.some(kind => kind.path === props.kind.path))
+const { refresh } = useWorkspace()
+const workload = computed(() => 'containers' in props.item ? props.item : undefined)
+const containers = computed(() => workload.value?.containers || [])
+const pod = computed(() => props.kind.path === 'pods')
 const resourcePath = computed(() => '/resources/namespaces/' +
   [props.namespace, props.kind.path, props.item.name, props.item.uid].map(encodeURIComponent).join('/'))
 const tabs = computed(() => {
   const actions: Action[] = ['overview']
-  if (workload.value) actions.push('events')
-  if (props.kind.path === 'pods') actions.push('logs','metrics')
-  actions.push('yaml')
+  if (pod.value) actions.push('logs','events','metrics')
+  else if (workload.value) actions.push('events')
   if (workload.value) actions.push('topology')
+  actions.push('yaml')
   return actions
 })
 const active = ref<Action>('overview')
 const container = ref('')
 
-// Overview and topology share one read for this expanded row, independent of other diagnostics.
+// Related Pods and the topology tab share a single UID-checked graph.
 interface ReadState<T> { loading?: boolean; data?: T; error?: string }
 const graph = shallowRef<ReadState<Topology>>()
+const ancestors = computed(() => parents(props.item.uid, graph.value?.data?.nodes))
 const diagnostic = shallowRef<ReadState<Detail>>()
 const detail = computed(() => diagnostic.value?.data)
 const loading = computed(() => (active.value === 'topology' ? graph.value : diagnostic.value)?.loading)
 
-async function read<T>(target: ShallowRef<ReadState<T> | undefined>, action: Exclude<Action, 'overview'>) {
+async function read<T>(target: ShallowRef<ReadState<T> | undefined>, action: Exclude<Action, 'overview'|'logs'>) {
   const pending = {loading:true}
   target.value = pending
   const signal = session.signal
   const current = () => target.value === pending && !signal.aborted
-  const path = resourcePath.value + '/' + action + (action === 'logs' ? '/' + encodeURIComponent(container.value) : '')
+  const path = resourcePath.value + '/' + action
   try {
     const data = await session.api<T>(path)
     if (current()) target.value = {data}
@@ -60,12 +70,12 @@ function loadTopology() {
   if (workload.value && !graph.value?.loading) read(graph, 'topology')
 }
 
-function select(action: Action) {
+function select(action: Action, name?:string) {
   if (active.value === action) return
   diagnostic.value = undefined
   active.value = action
   container.value = ''
-  if (action === 'logs') container.value = containers.value.find(c => !c.init)?.name || containers.value[0]?.name || ''
+  if (action === 'logs') container.value = name || containers.value.find(c => !c.init)?.name || containers.value[0]?.name || ''
   if (action !== 'topology' || !graph.value) load()
 }
 
@@ -73,9 +83,17 @@ function load() {
   const action = active.value
   if (action === 'overview' || !tabs.value.includes(action)) return
   if (action === 'topology') return loadTopology()
-  if (action === 'logs' && !container.value) return
+  if (action === 'logs') return
   read(diagnostic, action)
 }
+
+onMounted(() => {
+  if (workload.value && (!pod.value || workload.value.owner_uid)) loadTopology()
+  if (pod.value && history.state?.openLogs) {
+    history.replaceState({...history.state, openLogs:false}, '')
+    select('logs')
+  }
+})
 
 onBeforeUnmount(() => {
   diagnostic.value = undefined
@@ -84,48 +102,57 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <article class="workload-detail">
+  <ResourceBreadcrumb :namespace="namespace" :kind="kind" :item="item" :ancestors="ancestors" :logs="active === 'logs'" />
+  <header class="resource-title">
+    <span class="resource-symbol"><component :is="kind.icon" :size="20" /></span>
+    <h1>{{ item.name }}</h1>
+    <span v-if="workload" class="resource-dot badge" :class="tone(workload.status)">
+      <template v-if="!workload.phase || workload.phase !== workload.status">Rock · </template><KubeValue :value="workload.status" />
+    </span>
+    <span v-else-if="'terminating' in item && item.terminating" class="badge warning">Terminating（终止中）</span>
+    <button class="button" aria-label="刷新资源详情" title="刷新资源详情" @click="refresh"><RefreshCw :size="15" /></button>
+    <button class="button" @click="$router.push({query:{team:session.team?.team_id, namespace, kind:kind.path, ...scopeQuery(ancestors.at(-1))}})"><ArrowLeft :size="15" />返回 {{ menuLabel(kind) }}</button>
+  </header>
+  <p class="resource-subtitle"><span>{{ kind.label }} / {{ namespace }}</span><span>creationTimestamp<span class="resource-gloss">（创建时间）</span>{{ new Date(item.created).toLocaleString('zh-CN') }}</span></p>
   <div class="resource-tools">
     <div role="group" aria-label="资源详情">
-      <button v-for="tab in tabs" :key="tab" :aria-pressed="active === tab" @click="select(tab)">{{ labels[tab] }}</button>
+      <button v-for="tab in tabs" :key="tab" :aria-label="labels[tab]" :aria-pressed="active === tab" @click="select(tab)">{{ tabNames[tab] }}<span v-if="tab !== 'yaml'" class="resource-gloss">（<span>{{ labels[tab] }}</span>）</span></button>
     </div>
-    <label v-if="active === 'logs' && containers.length">容器
-      <select v-model="container" aria-label="日志容器" @change="load">
-        <option v-for="c in containers" :key="c.name" :value="c.name">{{ c.name }}{{ c.init ? '（初始化）' : '' }}</option>
-      </select>
-    </label>
-    <button v-if="active !== 'overview' && (active !== 'logs' || container)" class="button" :disabled="loading"
+    <button v-if="active !== 'overview' && active !== 'logs'" class="button" :disabled="loading"
       :title="'刷新' + labels[active]" :aria-label="'刷新' + labels[active]" @click="load"><RefreshCw :size="15" /></button>
   </div>
-  <slot v-if="active === 'overview'" />
+  <template v-if="active === 'overview'">
+    <WorkloadDetail v-if="workload" :item="workload" :kind="kind" :namespace="namespace" :graph="graph?.data" :path="resourcePath"
+      @logs="name => select('logs', name)" />
+    <slot v-else />
+  </template>
   <ResourceTopology v-if="workload && (active === 'overview' || active === 'topology')" :uid="item.uid"
     :overview="active === 'overview'" :topology="graph?.data" :loading="graph?.loading" :error="graph?.error" @load="loadTopology" />
+  <PodLogs v-else-if="active === 'logs' && container" :name="item.name" :containers="containers" :container="container"
+    :path="resourcePath" @revoked="graph = undefined" />
   <div v-else-if="diagnostic?.error" role="alert" class="resource-state">{{ diagnostic.error }}<button class="button" @click="load">重试</button></div>
   <p v-else-if="loading" role="status">正在读取{{ labels[active] }}…</p>
   <p v-else-if="active === 'logs' && !container">暂无可选容器。</p>
   <template v-else-if="detail">
     <template v-if="'yaml' in detail">
-      <strong>YAML 脱敏摘要</strong>
+      <strong>YAML（脱敏摘要）</strong>
       <pre class="resource-output" tabindex="0">{{ detail.yaml || '暂无摘要。' }}</pre>
-    </template>
-    <template v-else-if="'logs' in detail">
-      <span v-if="detail.truncated" class="badge warning">日志已截断</span>
-      <pre v-if="detail.logs" class="resource-output" tabindex="0">{{ detail.logs }}</pre>
-      <p v-else>当前容器最近 15 分钟没有日志输出。</p>
     </template>
     <template v-else-if="'events' in detail">
       <ul v-if="detail.events?.length" class="resource-events">
         <li v-for="(event, i) in detail.events" :key="i">
-          <span class="badge" :class="{warning:event.type === 'Warning'}">{{ event.type }}</span>
-          <strong>{{ event.reason }}</strong><span>{{ event.count }} 次</span>
+          <span class="badge" :class="{warning:event.type === 'Warning'}"><KubeValue :value="event.type" /></span>
+          <strong><KubeValue :value="event.reason" /></strong><span>{{ event.count }} 次</span>
           <time v-if="event.at" :datetime="event.at" :title="event.at">{{ new Date(event.at).toLocaleString('zh-CN') }}</time>
         </li>
       </ul>
       <p v-else>暂无事件。</p>
     </template>
     <template v-else-if="'metrics' in detail && detail.metrics?.length">
-      <time v-if="detail.sampled_at" :datetime="detail.sampled_at" :title="detail.sampled_at">采样时间 {{ new Date(detail.sampled_at).toLocaleString('zh-CN') }}</time>
+      <time v-if="detail.sampled_at" :datetime="detail.sampled_at" :title="detail.sampled_at">timestamp（采样时间）{{ new Date(detail.sampled_at).toLocaleString('zh-CN') }}</time>
       <div class="resource-metrics">
-        <strong>容器</strong><strong>CPU</strong><strong>内存</strong>
+        <strong>CONTAINER（容器）</strong><strong>CPU（处理器）</strong><strong>MEMORY（内存）</strong>
         <template v-for="m in detail.metrics" :key="m.container">
           <span>{{ m.container }}</span><span>{{ m.cpu || '暂无' }}</span><span>{{ m.memory || '暂无' }}</span>
         </template>
@@ -133,4 +160,5 @@ onBeforeUnmount(() => {
     </template>
     <p v-else-if="active === 'metrics'">暂无指标数据。</p>
   </template>
+  </article>
 </template>

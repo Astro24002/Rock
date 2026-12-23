@@ -27,14 +27,36 @@ export interface Workload {
   name: string
   created: string
   owner?: string
+  owner_uid?: string
   node?: string
+  pod_ip?: string
+  strategy?: string
+  updated?: number
+  available?: number
   schedule?: string
   status: string
+  phase?: string
   reason?: string
   ready: number
   desired: number
   restarts: number
   containers: Container[]
+}
+
+export function statusLabel(w: Pick<Workload, 'status'|'reason'>) {
+  return ['Failed','Pending','NotReady'].includes(w.status) && w.reason ? w.reason : w.status
+}
+
+export function statusGroup(w: Workload) {
+  const names: Record<string,string> = {Running:'运行中', Ready:'就绪', NotReady:'未就绪', Failed:'异常',
+    Complete:'已完成', Succeeded:'已完成', Scheduled:'已调度', Suspended:'已暂停', Idle:'空闲',
+    Terminating:'终止中', Pending:'等待中', Unknown:'未知'}
+  if (w.reason && /BackOff|Error|Failed|ErrImagePull/.test(w.reason)) return '异常'
+  return names[w.status] || w.status
+}
+
+export function shortImage(image:string) {
+  return image.slice(image.lastIndexOf('/')+1).replace(/(@sha256:[a-f0-9]{12})[a-f0-9]+$/, '$1…')
 }
 
 export function tone(status: string) {
@@ -46,6 +68,6 @@ export function tone(status: string) {
 
 export function matches(w: Workload, query: string) {
   const contains = (s?: string) => s?.toLowerCase().includes(query)
-  return [w.name, w.uid, w.node, w.owner, w.reason, w.schedule].some(contains) ||
+  return [w.name, w.uid, w.node, w.pod_ip, w.owner, w.reason, w.schedule].some(contains) ||
     w.containers.some(c => [c.name, c.image, c.image_id, c.state, c.last_reason].some(contains))
 }

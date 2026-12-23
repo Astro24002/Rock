@@ -10,6 +10,7 @@
     "build": "vue-tsc --noEmit && vite build && node validate.mjs && node --test validate.test.mjs"
   },
   "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
     "@lezer/highlight": "^1.2.5",
     "@lezer/json": "^1.0.3",
     "@lezer/yaml": "^1.1.0",

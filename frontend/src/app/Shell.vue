@@ -158,7 +158,11 @@ watch([() => route.path, collapsed, sidebar], () => {
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">
-        <nav class="breadcrumb" aria-label="当前位置"><span id="page-group">{{ route.meta.group || 'Rock' }}</span><ChevronRight /><span id="page-title" aria-current="page">{{ route.meta.title }}</span></nav>
+        <nav class="breadcrumb" aria-label="当前位置">
+          <template v-if="route.path !== '/runtime/resources'">
+            <span id="page-group">{{ route.meta.group || 'Rock' }}</span><ChevronRight /><span id="page-title" aria-current="page">{{ route.meta.title }}</span>
+          </template>
+        </nav>
         <div v-if="session.error || session.denied" id="auth-error" class="inline-feedback error" role="alert">{{ session.error || '链接中的团队不可用，请重新选择。' }}</div>
         <RouterView v-if="session.user && (!route.meta.access || session.admin)" :key="session.generation" @pick="pick" />
       </main>

@@ -224,7 +224,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
             await page.getByRole('button',{name:'预检查',exact:true}).click()
             const result = (await (await response).json()).data
             assert.ok(result?.plan_id,JSON.stringify(result?.items))
-            await page.getByText(/5 分钟内有效/).waitFor()
+            await page.getByText(/5(?: 分钟|m )内有效/).waitFor()
           }
           const select = page.getByRole('combobox',{name:'资源类型'})
           await select.waitFor()
@@ -268,7 +268,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
           const duplicate = (await again.json()).data
           assert.ok(!duplicate.plan_id && duplicate.items.every(i => i.status === 'failed'))
           await page.getByRole('button',{name:'查看资源'}).first().click()
-          await page.locator('.workload-row.expanded').filter({hasText:'rock-create-demo'}).waitFor()
+          await page.locator('.workload-row.expanded, .workload-detail h1').filter({hasText:'rock-create-demo'}).waitFor()
           console.log('Creation: JSON import, YAML, dry run, two objects, changed and reused plans rejected, duplicate denied, UID located')
         }
       }

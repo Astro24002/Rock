@@ -26,13 +26,18 @@ type Infrastructure struct {
 	Created     string    `json:"created"`
 	Terminating bool      `json:"terminating,omitempty"`
 
-	ServiceType  string        `json:"service_type,omitempty"`
-	ClusterIPs   []string      `json:"cluster_ips,omitempty"`
-	ExternalName string        `json:"external_name,omitempty"`
-	Ports        []ServicePort `json:"ports,omitempty"`
-	Addresses    []string      `json:"addresses,omitempty"`
-	IngressClass string        `json:"ingress_class,omitempty"`
-	Routes       []Route       `json:"routes,omitempty"`
+	ServiceType     string        `json:"service_type,omitempty"`
+	IPFamilies      []string      `json:"ip_families,omitempty"`
+	SessionAffinity string        `json:"session_affinity,omitempty"`
+	InternalPolicy  string        `json:"internal_traffic_policy,omitempty"`
+	ExternalPolicy  string        `json:"external_traffic_policy,omitempty"`
+	ClusterIPs      []string      `json:"cluster_ips,omitempty"`
+	ExternalName    string        `json:"external_name,omitempty"`
+	Ports           []ServicePort `json:"ports,omitempty"`
+	Addresses       []string      `json:"addresses,omitempty"`
+	IngressClass    string        `json:"ingress_class,omitempty"`
+	TLSHosts        []string      `json:"tls_hosts,omitempty"`
+	Routes          []Route       `json:"routes,omitempty"`
 
 	Phase        string   `json:"phase,omitempty"`
 	StorageClass string   `json:"storage_class,omitempty"`
@@ -40,6 +45,7 @@ type Infrastructure struct {
 	Requested    string   `json:"requested,omitempty"`
 	Capacity     string   `json:"capacity,omitempty"`
 	Volume       string   `json:"volume,omitempty"`
+	VolumeMode   string   `json:"volume_mode,omitempty"`
 }
 
 type ServicePort struct {
@@ -80,14 +86,18 @@ func (b ingressBackend) route() Route {
 type infrastructureObject struct {
 	Metadata identity
 	Spec     struct {
-		Type, ClusterIP, ExternalName string
-		ClusterIPs, ExternalIPs       []string
-		Ports                         []struct {
+		Selector                                                      map[string]string
+		Type, ClusterIP, ExternalName                                 string
+		ClusterIPs, ExternalIPs                                       []string
+		IPFamilies                                                    []string
+		SessionAffinity, InternalTrafficPolicy, ExternalTrafficPolicy string
+		Ports                                                         []struct {
 			Name, Protocol string
 			Port, NodePort int
 			TargetPort     json.RawMessage
 		}
 		IngressClassName string
+		TLS              []struct{ Hosts []string }
 		DefaultBackend   *ingressBackend
 		Rules            []struct {
 			Host string
@@ -98,9 +108,9 @@ type infrastructureObject struct {
 				}
 			}
 		}
-		StorageClassName, VolumeName string
-		AccessModes                  []string
-		Resources                    struct{ Requests struct{ Storage string } }
+		StorageClassName, VolumeName, VolumeMode string
+		AccessModes                              []string
+		Resources                                struct{ Requests struct{ Storage string } }
 	}
 	Status struct {
 		LoadBalancer struct {
@@ -116,6 +126,8 @@ func (o infrastructureObject) view(kind string) (identity, Infrastructure) {
 	v := Infrastructure{UID: m.UID, Name: m.Name, Created: m.CreationTimestamp, Terminating: m.DeletionTimestamp != nil}
 	switch kind {
 	case "services":
+		v.IPFamilies, v.SessionAffinity = s.IPFamilies, s.SessionAffinity
+		v.InternalPolicy, v.ExternalPolicy = s.InternalTrafficPolicy, s.ExternalTrafficPolicy
 		v.ServiceType, v.ClusterIPs, v.ExternalName = s.Type, s.ClusterIPs, s.ExternalName
 		if len(v.ClusterIPs) == 0 && s.ClusterIP != "" {
 			v.ClusterIPs = []string{s.ClusterIP}
@@ -133,6 +145,9 @@ func (o infrastructureObject) view(kind string) (identity, Infrastructure) {
 		}
 	case "ingresses":
 		v.IngressClass = s.IngressClassName
+		for _, tls := range s.TLS {
+			v.TLSHosts = append(v.TLSHosts, tls.Hosts...)
+		}
 		if s.DefaultBackend != nil {
 			d := s.DefaultBackend.route()
 			d.Default = true
@@ -146,6 +161,7 @@ func (o infrastructureObject) view(kind string) (identity, Infrastructure) {
 			}
 		}
 	case "persistentvolumeclaims":
+		v.VolumeMode = s.VolumeMode
 		v.Phase, v.StorageClass, v.Volume = o.Status.Phase, s.StorageClassName, s.VolumeName
 		v.AccessModes, v.Requested, v.Capacity = s.AccessModes, s.Resources.Requests.Storage, o.Status.Capacity.Storage
 	}

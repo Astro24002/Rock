@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RefreshCw } from '@lucide/vue'
+import { GitBranch, Network, RefreshCw } from '@lucide/vue'
+import ResourceSection from './ResourceSection.vue'
 import { useSession } from '../../app/session'
 import ResourceBranch, { type Branch, type ResourceNode } from './ResourceBranch.vue'
 
@@ -36,18 +37,17 @@ function link(path: string, params: Record<string, string>) {
 
 <template>
   <div :class="{'resource-topology': !overview}">
-    <template v-if="!overview && topology">
-      <h3>资源归属</h3>
+    <ResourceSection v-if="!overview && topology" :icon="Network" name="ownerReferences" label="资源归属">
       <ResourceBranch v-if="roots.length" :nodes="roots" :uid="uid" />
       <p v-else>暂无资源节点。</p>
-    </template>
-    <section class="resource-delivery" aria-label="Rock 交付关联">
-      <header>
-        <h3>{{ overview ? 'Rock 交付关联' : '关联应用' }}</h3>
+    </ResourceSection>
+    <ResourceSection :key="String(overview)" class="resource-delivery" aria-label="Rock 交付关联" :icon="GitBranch"
+      :name="overview ? 'Rock Delivery' : 'Applications'" :label="overview ? '交付关联' : '关联应用'">
+      <template #actions>
         <button v-if="overview && topology" class="button" title="刷新交付关联" aria-label="刷新交付关联"
           @click="$emit('load')"><RefreshCw :size="15" /></button>
         <button v-else-if="overview && !loading && !error" class="button" @click="$emit('load')">查看关联应用</button>
-      </header>
+      </template>
       <p v-if="loading" role="status">{{ overview ? '正在读取交付关联…' : '正在读取拓扑…' }}</p>
       <div v-else-if="error" class="resource-state" role="alert">
         <span>{{ overview ? '交付关联查询失败' : '拓扑查询失败' }}：{{ error }}</span>
@@ -62,6 +62,6 @@ function link(path: string, params: Record<string, string>) {
         <a v-if="app.application_id" :href="link('/applications', {releases:app.application_id})">发布版本</a>
         <a v-if="app.binding_id" :href="link('/runtime', {binding:app.binding_id})">运行环境</a>
       </div>
-    </section>
+    </ResourceSection>
   </div>
 </template>

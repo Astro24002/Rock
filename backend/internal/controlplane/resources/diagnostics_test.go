@@ -34,7 +34,7 @@ const (
 
 func runDiagnostic(t *testing.T, r *Reader, action, container string) (Diagnostic, error) {
 	t.Helper()
-	return r.Diagnose(t.Context(), testTeam, "dev", "pods", "api.v2", uuid.MustParse(podUID), action, container)
+	return r.Diagnose(t.Context(), testTeam, "dev", "pods", "api.v2", uuid.MustParse(podUID), action, LogOptions{Container: container})
 }
 
 func TestDiagnosticScope(t *testing.T) {
@@ -59,15 +59,15 @@ func TestDiagnosticScope(t *testing.T) {
 		{"dev", "pods", "api", "logs", "app&follow=true", uid, ErrKind},
 		{"prod", "pods", "api", "logs", "app", uid, ErrDenied},
 	} {
-		out, err := r.Diagnose(t.Context(), testTeam, tc.ns, tc.kind, tc.name, tc.id, tc.action, tc.container)
+		out, err := r.Diagnose(t.Context(), testTeam, tc.ns, tc.kind, tc.name, tc.id, tc.action, LogOptions{Container: tc.container})
 		require.ErrorIs(t, err, tc.want, tc)
 		require.Zero(t, out)
 	}
-	_, err := r.Diagnose(t.Context(), uuid.MustParse(otherID), "dev", "pods", "api", uid, "events", "")
+	_, err := r.Diagnose(t.Context(), uuid.MustParse(otherID), "dev", "pods", "api", uid, "events", LogOptions{})
 	require.ErrorIs(t, err, ErrDenied)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = r.Diagnose(ctx, testTeam, "dev", "pods", "api", uid, "events", "")
+	_, err = r.Diagnose(ctx, testTeam, "dev", "pods", "api", uid, "events", LogOptions{})
 	require.ErrorIs(t, err, ErrUnavailable)
 }
 
@@ -95,7 +95,7 @@ func TestDiagnosticEvents(t *testing.T) {
 					t.Errorf("unexpected path: %s", req.URL)
 				}
 			})
-			out, err := r.Diagnose(t.Context(), testTeam, "dev", kind, "api.v2", uuid.MustParse(podUID), "events", "")
+			out, err := r.Diagnose(t.Context(), testTeam, "dev", kind, "api.v2", uuid.MustParse(podUID), "events", LogOptions{})
 			require.NoError(t, err)
 			require.EqualValues(t, 2, targets.Load())
 			raw, err := json.Marshal(out)
@@ -243,6 +243,47 @@ func TestDiagnosticFailedPodLogs(t *testing.T) {
 	}
 }
 
+func TestPreviousLogOptions(t *testing.T) {
+	opts, err := ParseLogOptions("app", "previous=true&tailLines=2000&sinceSeconds=3600")
+	require.NoError(t, err)
+	r := logReader(t, func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case nsPath:
+			io.WriteString(w, activeNS)
+		case diagnosticPath:
+			io.WriteString(w, diagnosticPod)
+		case logPath:
+			assert.Equal(t, url.Values{"container": {"app"}, "follow": {"false"}, "timestamps": {"true"}, "tailLines": {"2000"}, "sinceSeconds": {"3600"}, "limitBytes": {"524288"}, "previous": {"true"}}, req.URL.Query())
+			io.WriteString(w, strings.Repeat("old\n", 2001)+"password=private\n")
+		}
+	})
+	out, err := r.Diagnose(t.Context(), testTeam, "dev", "pods", "api.v2", uuid.MustParse(podUID), "logs", opts)
+	require.NoError(t, err)
+	require.True(t, out.Truncated)
+	require.Equal(t, strings.Repeat("old\n", 1999)+"[redacted]", out.Logs)
+}
+
+func TestDiagnosticMissingPreviousLogs(t *testing.T) {
+	for _, code := range []int{200, 400} {
+		r := logReader(t, func(w http.ResponseWriter, req *http.Request) {
+			switch req.URL.Path {
+			case nsPath:
+				io.WriteString(w, activeNS)
+			case diagnosticPath:
+				io.WriteString(w, diagnosticPod)
+			case logPath:
+				w.WriteHeader(code)
+				io.WriteString(w, "unable to retrieve container logs for containerd://private")
+			}
+		})
+		opts, err := ParseLogOptions("app", "previous=true")
+		require.NoError(t, err)
+		out, err := r.Diagnose(t.Context(), testTeam, "dev", "pods", "api.v2", uuid.MustParse(podUID), "logs", opts)
+		require.ErrorIs(t, err, ErrPreviousLog)
+		require.Zero(t, out)
+	}
+}
+
 func TestDiagnosticDiscardLogs(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
@@ -333,7 +374,7 @@ func TestDiagnosticLogBounds(t *testing.T) {
 		{"ok\n" + strings.Repeat("x", logBytes-3), "ok", true},
 		{strings.Repeat("x", logBytes-12) + "\ntoken\nabc\n", "[redacted]\nabc", true},
 	} {
-		out := redactLogs([]byte(tc.raw), []byte("reader-only"))
+		out := redactLogs([]byte(tc.raw), []byte("reader-only"), logLines, logBytes)
 		require.Equal(t, tc.want, out.Logs)
 		require.Equal(t, tc.truncated, out.Truncated)
 	}

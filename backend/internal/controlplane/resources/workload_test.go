@@ -44,7 +44,7 @@ func TestPodViewExcludesPrivateFields(t *testing.T) {
 			]
 		},
 		"status":{
-			"phase":"Running","message":"private-message",
+			"phase":"Running","podIP":"10.0.0.1","message":"private-message",
 			"initContainerStatuses":[{"name":"setup","ready":true,"restartCount":1,"state":{"terminated":{"reason":"Completed"}}}],
 			"containerStatuses":[
 				{"name":"proxy","ready":true,"state":{"running":{}}},
@@ -59,7 +59,7 @@ func TestPodViewExcludesPrivateFields(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{
 		"uid":"`+podUID+`","name":"api","created":"2026-01-01T00:00:00Z","owner":"ReplicaSet/api-rs","node":"node-a",
-		"status":"NotReady","reason":"CrashLoopBackOff","ready":1,"desired":2,"restarts":5,
+		"status":"NotReady","phase":"Running","pod_ip":"10.0.0.1","reason":"CrashLoopBackOff","ready":1,"desired":2,"restarts":5,
 		"containers":[
 			{"name":"setup","image":"setup:1","init":true,"ready":true,"restarts":1,"state":"Completed"},
 			{"name":"api","image":"api:2","image_id":"registry/api@sha256:abcd","init":false,"ready":false,
@@ -70,6 +70,7 @@ func TestPodViewExcludesPrivateFields(t *testing.T) {
 }
 
 func TestControllerWorkloads(t *testing.T) {
+	updated, available := 3, 0
 	const (
 		apps  = "/apis/apps/v1"
 		batch = "/apis/batch/v1"
@@ -81,8 +82,8 @@ func TestControllerWorkloads(t *testing.T) {
 		spec, status      string
 		want              Workload
 	}{
-		{"deployment", apps, "deployments", `"replicas":3,` + tmpl, `{"readyReplicas":2}`,
-			Workload{Status: "NotReady", Ready: 2, Desired: 3}},
+		{"deployment", apps, "deployments", `"replicas":3,"strategy":{"type":"RollingUpdate"},` + tmpl, `{"readyReplicas":2,"updatedReplicas":3}`,
+			Workload{Status: "NotReady", Ready: 2, Desired: 3, Strategy: "RollingUpdate", Updated: &updated, Available: &available}},
 		{"default replicas", apps, "replicasets", tmpl, `{"readyReplicas":1}`,
 			Workload{Status: "Ready", Ready: 1, Desired: 1}},
 		{"scaled down", apps, "statefulsets", `"replicas":0,` + tmpl, `{}`,

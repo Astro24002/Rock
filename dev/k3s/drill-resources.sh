@@ -68,6 +68,14 @@ rules:
   - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [get]}
 YAML
 k create rolebinding workload-reader --role=workload-reader --serviceaccount="$ns:rock-server"
+# A crash loop may already have lost its previous log to container GC. Keep a
+# separate once-restarted Pod running, with different output on each start.
+k get deployment rock-fault -o json | jq '{apiVersion:"v1",kind:"Pod",metadata:{name:"drill-previous"},spec:.spec.template.spec} |
+  .spec.volumes=[{name:"state",emptyDir:{}}] | .spec.securityContext.fsGroup=65532 |
+  .spec.containers[0] |= (.volumeMounts=[{name:"state",mountPath:"/state"}] |
+    .args=["if [ ! -f /state/started ]; then touch /state/started; echo drill-first-start; exit 1; fi; echo drill-second-start; sleep 600"])' | k create -f -
+k wait --for=jsonpath='{.status.containerStatuses[0].restartCount}'=1 pod/drill-previous --timeout=60s
+k wait --for=condition=Ready pod/drill-previous --timeout=60s
 if ((schema >= 56)) && [[ -z $upgrade ]]; then
   k create role drill-create --verb=create --resource=configmaps,services,secrets,persistentvolumeclaims,ingresses.networking.k8s.io,deployments.apps,statefulsets.apps,daemonsets.apps,jobs.batch,cronjobs.batch
   k create rolebinding drill-create --role=drill-create --serviceaccount="$ns:rock-server"

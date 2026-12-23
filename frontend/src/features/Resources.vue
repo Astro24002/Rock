@@ -1,13 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronRight, Plus, RefreshCw, Users } from '@lucide/vue'
+import { ChevronRight, LayoutDashboard, Plus, RefreshCw, Users, Workflow } from '@lucide/vue'
 import { message } from '../api/client'
 import { roleText, useSession } from '../app/session'
 import { groups, kinds, menuLabel } from './resources/catalog'
+import { workspaceKey } from './resources/workspace'
+import ResourceBreadcrumb from './resources/ResourceBreadcrumb.vue'
+import { children, parents, readScope, topologyPath, type Controller, type ResourceRef } from './resources/resourceTrail'
+import type { Topology } from './resources/ResourceTopology.vue'
 import ResourceCreate from './resources/ResourceCreate.vue'
+import NamespaceView from './resources/NamespaceView.vue'
+import type { PanoramaNode } from './resources/panorama'
 
-interface Snapshot { items: unknown[]; observed_at: string }
+interface Snapshot<T = unknown> { items: T[]; observed_at: string }
+interface Panorama extends Snapshot<PanoramaNode> { unavailable: string[] }
+const views = [
+  {path:'overview', label:'概览', icon:LayoutDashboard},
+  {path:'panorama', label:'资源全景图', icon:Workflow},
+]
 
 defineEmits<{pick: [id:string]}>()
 const session = useSession()
@@ -21,17 +32,24 @@ const creating = computed(() => session.canCreateResources && route.query.create
 const visibleGroups = computed(() => session.canReadConfiguration ? groups : groups.filter(g => !g.kinds.some(k => k.path === 'secrets' || k.path === 'configmaps')))
 const kind = shallowRef(groups[0].kinds[0])
 const group = computed(() => groups.find(g => g.kinds.includes(kind.value))!)
+const title = computed(() => group.value ? menuLabel(kind.value) : kind.value.label)
+const example = computed(() => group.value && !['pods','events'].includes(kind.value.path))
 const snapshot = shallowRef<Snapshot>()
+const ancestors = shallowRef<Controller[]>([])
+const panorama = shallowRef<Panorama>()
+const observed = computed(() => panorama.value?.observed_at || snapshot.value?.observed_at)
 const loading = ref<'namespaces' | 'items' | ''>('')
 const error = ref('')
 let revision = 0
 
-function navigate(path: string, ns: string, uid?: string) {
+function navigate(path: string, ns: string, uid?: string, logs = false) {
   if (!session.team) return
   const query = {team:session.team.team_id, namespace:ns, kind:path,
     ...(uid ? {[path === 'pods' ? 'pod_uid' : 'resource_uid']:uid} : {})}
-  router.push({path:'/runtime/resources', query})
+  router.push({path:'/runtime/resources', query, state:{openLogs:logs}})
 }
+
+provide(workspaceKey, {lists:new Map(), navigate, refresh:() => load(true)})
 
 async function load(refreshGrants = false) {
   if (!session.team || route.path !== '/runtime/resources') return
@@ -45,12 +63,14 @@ async function load(refreshGrants = false) {
   focus.value = ''
   missing.value = false
   snapshot.value = undefined
+  ancestors.value = []
+  panorama.value = undefined
   loading.value = ''
-  const selected = visibleGroups.value.flatMap(g => g.kinds).find(k => k.path === (query.kind === undefined ? 'pods' : query.kind))
+  const selected = [...views, ...visibleGroups.value.flatMap(g => g.kinds)].find(k => k.path === (query.kind === undefined ? 'pods' : query.kind))
   const uid = query.pod_uid ?? query.resource_uid
   const invalid = !selected || (query.namespace !== undefined && (!query.namespace || typeof query.namespace !== 'string')) ||
     (query.pod_uid !== undefined && (selected.path !== 'pods' || !query.pod_uid)) ||
-    (query.resource_uid !== undefined && ['pods','events'].includes(selected.path)) ||
+    (query.resource_uid !== undefined && ['pods','events','overview','panorama'].includes(selected.path)) ||
     (uid !== undefined && (!query.team || !query.namespace || !uid || typeof uid !== 'string'))
   kind.value = selected || kinds[0]
   try {
@@ -66,13 +86,29 @@ async function load(refreshGrants = false) {
       error.value = invalid ? '资源链接无效，请重新选择资源。' : '目标 Namespace 未授权，或不在当前集群。'
       return
     }
+    const owner = readScope(query)
     if (!namespace.value || creating.value) return
     loading.value = 'items'
-    const path = `/resources/namespaces/${encodeURIComponent(namespace.value)}/${kind.value.path}`
-    const result = await session.api<Snapshot>(path)
+    const path = `/resources/namespaces/${encodeURIComponent(namespace.value)}/`
+    if (views.some(view => view.path === kind.value.path)) {
+      const result = await session.api<Panorama>(path + 'panorama')
+      if (current()) panorama.value = result
+      return
+    }
+    const [result, graph] = await Promise.all([
+      session.api<Snapshot<ResourceRef>>(path + kind.value.path),
+      owner && session.api<Topology>(topologyPath(namespace.value, owner)),
+    ])
     if (!current()) return
+    if (owner && graph) {
+      const members = new Map(children(graph, owner, kind.value.path).map(n => [n.uid, n.owner_uid]))
+      const items = result.items.filter(item => item.owner_uid && members.get(item.uid) === item.owner_uid)
+      ancestors.value = [...parents(owner.uid, graph.nodes), owner]
+      snapshot.value = {...result, items}
+      return
+    }
     if (typeof uid === 'string') {
-      if (result.items.some(item => (item as {uid:string}).uid === uid)) focus.value = uid
+      if (result.items.some(item => item.uid === uid)) focus.value = uid
       else missing.value = true
     }
     snapshot.value = result
@@ -94,7 +130,14 @@ onBeforeUnmount(() => { revision++ })
 
 <template>
   <section data-page="/runtime/resources" class="resource-workspace wide-page">
+    <ResourceBreadcrumb v-if="!focus" :namespace="namespace" :kind="namespace && !error ? kind : undefined" :creating="creating" :ancestors="ancestors" />
     <nav v-if="session.team" aria-label="资源类型" class="resource-nav">
+      <div class="namespace-nav">
+        <button v-for="v in views" :key="v.path" :aria-current="kind === v ? 'page' : undefined"
+          :aria-label="v.label" :data-kind="v.path" :disabled="!namespace || loading === 'namespaces'" @click="navigate(v.path, namespace)">
+          <component :is="v.icon" :size="16" aria-hidden="true" />{{ v.label }}
+        </button>
+      </div>
       <div v-for="g in visibleGroups" :key="g.name" role="group" :aria-label="g.name">
         <h2>{{ g.name }}</h2>
         <button v-for="k in g.kinds" :key="k.path" :aria-current="kind === k ? 'page' : undefined"
@@ -108,8 +151,8 @@ onBeforeUnmount(() => { revision++ })
     <ResourceCreate v-if="creating && namespace && !error" :key="`${namespace}/${kind.path}`"
       :namespaces="namespaces" :namespace="namespace" :kind="kind" @locate="navigate" />
     <template v-else>
-    <header class="resource-heading">
-      <h1>资源管理</h1>
+    <header v-if="!focus" class="resource-heading">
+      <h1>{{ namespace && !error ? title : '资源管理' }} <small v-if="snapshot">{{ snapshot.items.length }}</small></h1>
       <template v-if="session.team">
         <label v-if="namespaces.length">Namespace
           <select :value="namespace" :disabled="loading === 'namespaces'" @change="navigate(kind.path, ($event.target as HTMLSelectElement).value)">
@@ -117,11 +160,13 @@ onBeforeUnmount(() => { revision++ })
             <option v-for="name in namespaces" :key="name">{{ name }}</option>
           </select>
         </label>
-        <time v-if="snapshot?.observed_at" :datetime="snapshot.observed_at" :title="snapshot.observed_at">
-          更新于 {{ new Date(snapshot.observed_at).toLocaleTimeString('zh-CN') }}
+        <time v-if="observed && (panorama || kind.path === 'events')" :datetime="observed" :title="observed">
+          更新于 {{ new Date(observed).toLocaleTimeString('zh-CN') }}
         </time>
         <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="!!loading" @click="load(true)"><RefreshCw :size="16" /></button>
-        <button v-if="session.canCreateResources && namespace" class="button primary resource-add" :disabled="!!loading"
+        <RouterLink v-if="session.canCreateResources && namespace && example" class="button primary resource-add"
+          :to="{query:{team:session.team.team_id, namespace, kind:kind.path, create:'1', example:'1'}}"><Plus :size="16" />新增 {{ kind.label }}</RouterLink>
+        <button v-else-if="session.canCreateResources && namespace" class="button primary resource-add" :disabled="!!loading"
           @click="router.push({query:{team:session.team.team_id, namespace, kind:kind.path, create:'1'}})"><Plus :size="16" />新增资源</button>
       </template>
     </header>
@@ -142,8 +187,10 @@ onBeforeUnmount(() => { revision++ })
         <span>团队 ID：<code>{{ session.team.team_id }}</code></span>
       </div>
       <p v-if="missing" role="status">未找到对应 UID 的 {{ kind.label }}，资源可能已删除或重建。</p>
-      <component :is="group.view" v-if="snapshot" :key="`${namespace}/${kind.path}`"
-        :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot.items" @locate="navigate" />
+      <NamespaceView v-if="panorama" :items="panorama.items" :unavailable="panorama.unavailable" :groups="visibleGroups"
+        :map-view="kind.path === 'panorama'" @locate="(path, uid) => navigate(path, namespace, uid)" />
+      <component :is="group.view" v-else-if="snapshot" :key="`${namespace}/${kind.path}`" :scope="ancestors.at(-1)"
+        :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot.items" :observed="observed" @locate="navigate" />
     </template>
     </template>
     </div>

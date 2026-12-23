@@ -60,7 +60,7 @@ RC.3 的[原生工作区](resource-workspace.md)已通过[联合验收](evidence
 - `yaml` 重读列表并匹配名称、UID，渲染允许字段摘要，不是可重新部署的清单。Secret、ConfigMap 无内容字段。
 - `events`、`topology` 面向七种工作负载。事件限定 `involvedObject.uid`，不回传消息原文。拓扑只沿控制器引用关联，应用映射须匹配团队、Namespace UID、当前代次与有效观测中的 Pod 名称和 UID。无绑定时只显示归属树，不创建应用。
 - `metrics` 仅 Pod，读取 `metrics.k8s.io`。窗口不属于该实例或无样本时返回 503，不回填零值。
-- `logs/:container` 仅 Pod，四种团队角色可读，要求 SA 有 `get pods/log`，不支持跟随。限定最近 900 秒、200 行、64 KiB。前后校验资源与授权。独立表 `resource_log_access` 只记录主体、成员关系、团队、Namespace、Pod UID、容器、时间和结果，`requested` 转 `read` 或 `denied`。写入失败拒绝返回日志，异常中断可能保留 `requested` 待检查。
+- `logs/:container` 仅 Pod，四种团队角色可读，要求 SA 有 `get pods/log`。前端按需轮询[有界日志快照](resource-workspace.md#pod-日志跟随)，默认最近 900 秒、200 行、64 KiB，可读取上一次实例。前后校验资源与授权。独立表 `resource_log_access` 只记录主体、成员关系、团队、Namespace、Pod UID、容器、时间和结果，`requested` 转 `read` 或 `denied`。写入失败拒绝返回日志，异常中断可能保留 `requested` 待检查。
 
 ## 两次验收使用同一故障
 

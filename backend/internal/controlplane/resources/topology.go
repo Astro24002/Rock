@@ -17,12 +17,23 @@ type Topology struct {
 }
 
 type TopologyNode struct {
-	UID        uuid.UUID `json:"uid"`
-	Kind       string    `json:"kind"`
-	Name       string    `json:"name"`
-	OwnerUID   uuid.UUID `json:"owner_uid,omitzero"`
-	Status     string    `json:"status"`
-	Containers []string  `json:"containers,omitempty"`
+	UID        uuid.UUID   `json:"uid"`
+	Kind       string      `json:"kind"`
+	Name       string      `json:"name"`
+	OwnerUID   uuid.UUID   `json:"owner_uid,omitzero"`
+	Status     string      `json:"status"`
+	Containers []string    `json:"containers,omitempty"`
+	Pod        *PodSummary `json:"pod,omitempty"`
+}
+
+type PodSummary struct {
+	Created  string `json:"created"`
+	Phase    string `json:"phase,omitempty"`
+	Node     string `json:"node,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Ready    int    `json:"ready"`
+	Desired  int    `json:"desired"`
+	Restarts int    `json:"restarts"`
 }
 
 type TopologyApplication struct {
@@ -58,6 +69,7 @@ func projectTopology(o object, kind string) (identity, topologyItem) {
 	id, w := o.workload(kind)
 	n := TopologyNode{UID: w.UID, Name: w.Name, Kind: kind, Status: w.Status, OwnerUID: w.OwnerUID}
 	if kind == "pods" {
+		n.Pod = &PodSummary{Created: w.Created, Phase: w.Phase, Node: w.Node, Reason: w.Reason, Ready: w.Ready, Desired: w.Desired, Restarts: w.Restarts}
 		for _, c := range w.Containers {
 			n.Containers = append(n.Containers, c.Name)
 		}

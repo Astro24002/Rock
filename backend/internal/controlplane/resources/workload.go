@@ -27,6 +27,7 @@ type template struct{ Spec podSpec }
 type object struct {
 	Metadata struct {
 		identity
+		Labels          map[string]string
 		OwnerReferences []struct {
 			Kind, Name string
 			UID        uuid.UUID
@@ -35,14 +36,21 @@ type object struct {
 	}
 	Spec struct {
 		podSpec
+		Volumes []struct {
+			PersistentVolumeClaim struct{ ClaimName string }
+			ConfigMap             struct{ Name string }
+			Secret                struct{ SecretName string }
+		}
 		Replicas, Completions *int
+		Strategy              struct{ Type string }
 		Template              template
 		Schedule              string
 		Suspend               bool
 		JobTemplate           struct{ Spec struct{ Template template } }
 	}
 	Status struct {
-		Phase, Reason                                                 string
+		Phase, Reason, PodIP                                          string
+		UpdatedReplicas, AvailableReplicas                            int
 		ReadyReplicas, DesiredNumberScheduled, NumberReady, Succeeded int
 		Active                                                        json.RawMessage // Job uses a count; CronJob uses a list of references.
 		Conditions                                                    []struct{ Type, Status, Reason string }
@@ -68,8 +76,13 @@ type Workload struct {
 	Owner      string      `json:"owner,omitempty"`
 	OwnerUID   uuid.UUID   `json:"owner_uid,omitzero"`
 	Node       string      `json:"node,omitempty"`
+	PodIP      string      `json:"pod_ip,omitempty"`
+	Strategy   string      `json:"strategy,omitempty"`
+	Updated    *int        `json:"updated,omitempty"`
+	Available  *int        `json:"available,omitempty"`
 	Schedule   string      `json:"schedule,omitempty"`
 	Status     string      `json:"status"`
+	Phase      string      `json:"phase,omitempty"` // Original Pod phase, independent of Rock readiness and deletion status.
 	Reason     string      `json:"reason,omitempty"`
 	Ready      int         `json:"ready"`
 	Desired    int         `json:"desired"`
@@ -123,6 +136,7 @@ func (o object) workload(kind string) (identity, Workload) {
 	switch kind {
 	case "pods":
 		pod = s.podSpec
+		w.PodIP, w.Phase = status.PodIP, status.Phase
 		w.Node, w.Desired, w.Reason = pod.NodeName, len(pod.Containers), status.Reason
 		if status.Phase != "" {
 			w.Status = status.Phase
@@ -157,6 +171,10 @@ func (o object) workload(kind string) (identity, Workload) {
 		}
 		if kind == "daemonsets" {
 			w.Ready, w.Desired = status.NumberReady, status.DesiredNumberScheduled
+		}
+		if kind == "deployments" {
+			w.Strategy = s.Strategy.Type
+			w.Updated, w.Available = &status.UpdatedReplicas, &status.AvailableReplicas
 		}
 		switch {
 		case w.Desired == 0:

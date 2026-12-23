@@ -22,6 +22,18 @@ func TestIdentityRouteConflictFailsAtRegistration(t *testing.T) {
 	Register(router)
 }
 
+func TestEmbeddedFonts(t *testing.T) {
+	router := gin.New()
+	Register(router)
+	for _, path := range []string{"/open-sans-latin.woff2", "/jetbrains-mono-latin.woff2", "/noto-sans-sc.woff2"} {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "font/woff2" || !strings.HasPrefix(response.Body.String(), "wOF2") {
+			t.Errorf("%s did not serve an embedded WOFF2 font", path)
+		}
+	}
+}
+
 func TestConsoleDirectLinks(t *testing.T) {
 	router := gin.New()
 	Register(router)

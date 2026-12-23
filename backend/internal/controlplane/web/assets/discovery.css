@@ -81,7 +81,7 @@
   border-block: 1px solid var(--line);
 }
 .discovery-handover dt { color: var(--muted); }
-.discovery-handover dd { margin: 0; font: 12px/1.65 monospace; }
+.discovery-handover dd { margin: 0; font: 12px/1.65 var(--font-code); }
 .discovery-origin { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .discovery-change {
   margin: 16px 0;

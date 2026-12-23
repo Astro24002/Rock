@@ -11,6 +11,7 @@ import (
 )
 
 type Diagnostic struct {
+	Details   *WorkloadDetails   `json:"details,omitempty"`
 	Events    []DiagnosticEvent  `json:"events,omitzero"`
 	Metrics   []DiagnosticMetric `json:"metrics,omitempty"`
 	SampledAt string             `json:"sampled_at,omitempty"`
@@ -59,14 +60,15 @@ func validObjectName(name string) bool {
 	return true
 }
 
-func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name string, uid uuid.UUID, action, container string) (Diagnostic, error) {
+func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name string, uid uuid.UUID, action string, opts LogOptions) (Diagnostic, error) {
+	container := opts.Container
 	group := workloadGroups[kind]
 	logs := action == "logs"
 	if group == "" || uid == uuid.Nil || !validObjectName(name) {
 		return Diagnostic{}, ErrKind
 	}
 	switch action {
-	case "events":
+	case "details", "events":
 	case "metrics", "logs":
 		if kind != "pods" {
 			return Diagnostic{}, ErrKind
@@ -93,6 +95,23 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 		return Diagnostic{}, err
 	}
 	path := group + "/namespaces/" + ns + "/" + kind + "/" + name
+	if action == "details" {
+		var source detailSource
+		if err := c.get(ctx, path, "application/json", &source); err != nil {
+			return Diagnostic{}, err
+		}
+		m := source.Metadata
+		if m.Namespace != ns || m.Name != name || m.UID != uid {
+			return Diagnostic{}, ErrChanged
+		}
+		if err := c.verify(ctx, ns, nsID); err != nil {
+			return Diagnostic{}, err
+		}
+		if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
+			return Diagnostic{}, err
+		}
+		return Diagnostic{Details: source.details(kind)}, nil
+	}
 	// Kubernetes log and metrics URLs identify a Pod by name only.
 	readTarget := func() (object, error) {
 		var o object
@@ -119,7 +138,7 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 		if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
 			return Diagnostic{}, err
 		}
-		result.DiagnosticLog, err = c.logs(ctx, path, container)
+		result.DiagnosticLog, err = c.logs(ctx, path, opts)
 	}
 	if err != nil {
 		return Diagnostic{}, err

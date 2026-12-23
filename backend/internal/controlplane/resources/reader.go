@@ -24,6 +24,8 @@ var (
 	ErrMetricsUnavailable = errors.New("pod metrics unavailable")
 	ErrRBAC               = errors.New("resource reader denied")
 	ErrLogRBAC            = fmt.Errorf("pods/log: %w", ErrRBAC)
+	ErrPreviousLog        = errors.New("previous container log unavailable")
+	ErrLogPending         = errors.New("container log not ready")
 	ErrChanged            = errors.New("namespace replaced")
 	ErrKind               = errors.New("unsupported resource kind")
 	ErrUnavailable        = errors.New("resource reader unavailable")
@@ -245,10 +247,6 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 	if !ok {
 		return nil, ErrDenied
 	}
-	accept := "application/json"
-	if kind == "configmaps" || kind == "secrets" {
-		accept = metadataList
-	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	c, err := r.connect(ns)
@@ -259,6 +257,25 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 	defer clear(c.token)
 	if err := c.verify(ctx, ns, access.UID); err != nil {
 		return nil, err
+	}
+	items, err := readPages(ctx, c, ns, kind, group, project)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.verify(ctx, ns, access.UID); err != nil {
+		return nil, err
+	}
+	if _, err := r.diagnosticGrant(ctx, team, ns, access.UID); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// Caller verifies the namespace and team grant around the whole read.
+func readPages[T, V any](ctx context.Context, c *connection, ns, kind, group string, project func(T, string) (identity, V)) ([]V, error) {
+	accept := "application/json"
+	if kind == "configmaps" || kind == "secrets" {
+		accept = metadataList
 	}
 	items := []V{}
 	path := group + "/namespaces/" + ns + "/" + kind + "?limit=100"
@@ -295,16 +312,6 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 			break
 		}
 		next = path + "&continue=" + url.QueryEscape(page.Metadata.Continue)
-	}
-	if err := c.verify(ctx, ns, access.UID); err != nil {
-		return nil, err
-	}
-	current, err := r.grants(ctx, team)
-	if err != nil {
-		return nil, err
-	}
-	if current[ns].UID != access.UID {
-		return nil, ErrDenied
 	}
 	return items, nil
 }

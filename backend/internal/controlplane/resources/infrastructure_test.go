@@ -62,6 +62,23 @@ func TestInfrastructureDenyBeforeContact(t *testing.T) {
 	}
 }
 
+func TestInfrastructureDetailFields(t *testing.T) {
+	var src infrastructureObject
+	require.NoError(t, json.Unmarshal([]byte(`{"spec":{"tls":[{"hosts":["web.example"],"secretName":"private-tls"}],"volumeMode":"Block","ipFamilies":["IPv4"],"internalTrafficPolicy":"Cluster","externalTrafficPolicy":"Local","sessionAffinity":"ClientIP"}}`), &src))
+	_, ingress := src.view("ingresses")
+	require.Equal(t, []string{"web.example"}, ingress.TLSHosts)
+	raw, err := json.Marshal(ingress)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "private-tls")
+	_, svc := src.view("services")
+	require.Equal(t, "ClientIP", svc.SessionAffinity)
+	require.Equal(t, "Local", svc.ExternalPolicy)
+	require.Equal(t, "Cluster", svc.InternalPolicy)
+	require.Equal(t, []string{"IPv4"}, svc.IPFamilies)
+	_, pvc := src.view("persistentvolumeclaims")
+	require.Equal(t, "Block", pvc.VolumeMode)
+}
+
 func TestMetadataNeverFallsBack(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

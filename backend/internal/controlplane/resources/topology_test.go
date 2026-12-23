@@ -67,7 +67,7 @@ func TestTopologyControllerChains(t *testing.T) {
 				require.Equal(t, root, graph.Nodes[1].OwnerUID)
 			}
 			require.Equal(t, TopologyNode{UID: pod, Name: "api", Kind: "pods", OwnerUID: parent, Status: "Pending",
-				Containers: []string{"setup", "api-app"}}, graph.Nodes[want-2])
+				Pod: &PodSummary{Phase: "Pending", Desired: 1}, Containers: []string{"setup", "api-app"}}, graph.Nodes[want-2])
 			require.Equal(t, []string{"setup", "worker-app"}, graph.Nodes[want-1].Containers)
 			raw, err := json.Marshal(graph)
 			require.NoError(t, err)
