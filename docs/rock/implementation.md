@@ -11,7 +11,7 @@
 | 先 R3 | v0.3.0 | Rock 登录后直接使用 Headlamp，在隔离 K3s 上定位异常 Pod、查看事件和日志、确认恢复。 |
 | 后 R4 | v0.4.0 | 从同一入口使用 Rock 原生核心功能，按团队和角色完成同一排障。移除 Headlamp 及临时管理员凭证后独立验收。 |
 
-**[RC.5](releases/v0.4.0-rc.5.md)：** [R4-14 原生清单创建](evidence/R4-14.md)、[R4-15 十种表单与统一预检](evidence/R4-15.md)和 [R4-16 固定角色授权](evidence/R4-16.md)已在 `rock-test` 验收。R4-16 取代早期的 Namespace 操作开关，已有授权按[角色矩阵](resource-workspace.md#权限边界)生效。后续更新须与 Rock 的应用、制品、环境和发布授权联动，本轮不实现独立覆盖更新。
+**[RC.5](releases/v0.4.0-rc.5.md)：** [R4-14 原生清单创建](evidence/R4-14.md)、[R4-15 十种表单与统一预检](evidence/R4-15.md)和 [R4-16 固定角色授权](evidence/R4-16.md)已在 `rock-test` 验收，并通过[公开制品的 K3s 升级与新装复测](releases/README.md#v040-rc5)。R4-16 取代早期的 Namespace 操作开关，已有授权按[角色矩阵](resource-workspace.md#权限边界)生效。后续更新须与 Rock 的应用、制品、环境和发布授权联动，本轮不实现独立覆盖更新。
 
 [R3-05 隔离验收](evidence/R3-05.md)已通过。R4 只重构 Kubernetes 资源管理器。R4-07 的原生验收环境须清除试验凭证和代理，但暂不删除 Headlamp 兼容功能。[RC.1](releases/v0.4.0-rc.1.md) 后，[RC.2](releases/v0.4.0-rc.2.md) 将原生与兼容入口分开并补齐服务分级日志。平台工作台、基础设施分配页面、环境重构及其他产品线冻结。
 

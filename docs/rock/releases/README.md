@@ -158,3 +158,19 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 发布后：Argo `rock-staging-7tfzd` 将 `rock-staging` 从 RC.3 升至 RC.4（Helm revision 4）。实际 Pod 镜像摘要匹配，服务与 MariaDB 就绪、零重启，schema 55 未标脏。新增「平台管理」及管理员成员关系，原业务团队 ID 不变，导入一条旧授权，Namespace UID、日志及 Secret 元数据开关不变。PVC、两个业务 Secret、旧 ConfigMap、服务账号和 RBAC 绑定版本均未变化。
 - 健康、就绪、4 个页面和 35 个静态资产检查通过。命名空间管理、团队环境和两个资源入口均返回 200，匿名访问平台及团队授权 API 均返回 401。常驻环境未改密，未扩大权限。
 - 隔离 K3s 新装使用公开 OCI Chart 和同摘要镜像。浏览器按名称查询并分配 Namespace，12 类资源、脱敏 YAML、Events、故障恢复、数据库 Pod 实时 CPU 和内存、四种角色、日志审计、成员和服务账号撤权、交付重放均通过。临时安装已卸载。
+
+### v0.4.0-rc.5
+
+2026-12-23 UTC，提交 `2806a0c` 的[只读验证](https://github.com/Astro24002/Rock/actions/runs/51291649304)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51293372606)均通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.5)未改变 Latest（v0.3.1）。升级前请核对[固定角色和 Chart 默认授权变更](v0.4.0-rc.5.md)。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| OCI Chart 清单 | `550ac0969ddd07939909bb0dd120674b5ec5f7e26de2dbbcb9fba6005b53914e` |
+| `rock-0.4.0-rc.5.tgz` | `d4db922a9cc00d47752fa654ee0e0ad0832cc030d235a6977ea49a9e180caa48` |
+| `rock-server:0.4.0-rc.5` 镜像清单 | `b079dcae14961ed9bd4ae2d8855b87df6ac3e246e16d653991e256e6caf336d6` |
+| `rock-server-0.4.0-rc.5-linux-amd64.tar.gz` | `c48ee766dea392650a752c1df077c744c07bf9a6f8f136e4bd78b423fd48e224` |
+
+- 发布前：备份 RC.4 的预发布数据库和 Helm 配置，在隔离断网的 MariaDB 12.3.2 恢复并试跑迁移 56。用户数、团队数及 Namespace 授权摘要一致。只读构建附件校验、Chart 契约和 Helm 服务端升级预演通过。
+- 发布后：公开 OCI Chart 与 Release 附件逐字节一致，契约检查通过。Argo `rock-staging-n4cqh` 校验附件、镜像配置和提交，将 `rock-staging` 从 RC.4 升至 RC.5（Helm revision 5）。沿用外部 RBAC，未变更常驻授权。实际服务镜像摘要匹配，服务与数据库就绪且零重启，Schema 56 未标脏，原有团队和授权保留，PVC、两个业务 Secret 和服务账号未变。
+- 健康、就绪、4 个页面、35 个静态资产、匿名访问拒绝和后续定时检查通过。命名空间管理、原生资源和 Headlamp 入口返回 200；匿名访问团队资源及平台授权接口返回 401。
+- 独立新装：使用公开 OCI Chart 和保留相同摘要的本地镜像副本，运行 K3s 资源演练。十种 Form 模板均通过预检查；Form、JSON、YAML 实际创建 ConfigMap 或 Service，校验防重放和同名拒绝。四角色日志审计、配置脱敏与访问限制、管理员和开发人员创建、其余角色拒绝、故障恢复、撤权和交付重放通过。临时安装已卸载。
