@@ -75,54 +75,55 @@
       <div id="search-results"></div>
     </dialog>
     <aside class="sidebar" id="sidebar" aria-label="页面导航">
-      <nav class="side-nav">
-        <a class="side-link" href="/workbench" data-icon="LayoutDashboard">工作台</a>
+      <nav class="side-nav" id="main-nav" aria-label="主导航">
+        <a class="side-link" href="/workbench" data-icon="LayoutDashboard"><span class="side-label">工作台</span></a>
         <div class="nav-group">
           <h2 class="nav-group-title">研发中心</h2>
           <div id="nav-dev">
-            <a class="side-link" href="/projects" data-icon="FolderGit2">工程项目</a>
-            <a class="side-link" href="/workspaces" data-icon="Terminal">开发空间</a>
-            <a class="side-link" href="/environments" data-icon="Box">开发镜像</a>
-            <a class="side-link" href="/artifacts" data-icon="Package">制品仓库</a>
+            <a class="side-link" href="/projects" data-icon="FolderGit2"><span class="side-label">工程项目</span></a>
+            <a class="side-link" href="/workspaces" data-icon="Terminal"><span class="side-label">开发空间</span></a>
+            <a class="side-link" href="/environments" data-icon="Box"><span class="side-label">开发镜像</span></a>
+            <a class="side-link" href="/artifacts" data-icon="Package"><span class="side-label">制品仓库</span></a>
           </div>
         </div>
         <div class="nav-group">
           <h2 class="nav-group-title">应用中心</h2>
           <div id="nav-apps">
-            <a class="side-link" href="/applications" data-icon="LayoutGrid">应用管理</a>
-            <a class="side-link" href="/releases" data-icon="Rocket">发布管理</a>
+            <a class="side-link" href="/applications" data-icon="LayoutGrid"><span class="side-label">应用管理</span></a>
+            <a class="side-link" href="/releases" data-icon="Rocket"><span class="side-label">发布管理</span></a>
           </div>
         </div>
         <div class="nav-group">
           <h2 class="nav-group-title">运行环境</h2>
           <div id="nav-runtime">
-            <a class="side-link" href="/runtime" data-icon="Layers">环境总览</a>
-            <a class="side-link" href="/runtime/resources" data-icon="Cloud">资源管理</a>
-            <a class="side-link" href="/runtime/headlamp" data-icon="Monitor" hidden>Headlamp<small>兼容</small></a>
+            <a class="side-link" href="/runtime" data-icon="Layers"><span class="side-label">环境总览</span></a>
+            <a class="side-link" href="/runtime/resources" data-icon="Cloud"><span class="side-label">资源管理</span></a>
+            <a class="side-link" href="/runtime/headlamp" data-icon="Monitor" hidden><span class="side-label">Headlamp<small>兼容</small></span></a>
           </div>
         </div>
         <div class="nav-group">
           <h2 class="nav-group-title">可观测性</h2>
           <div id="nav-observe">
-            <a class="side-link" href="/observability" data-icon="Activity">应用观测</a>
-            <a class="side-link" href="/system/status" data-icon="Monitor" aria-label="服务状态" aria-describedby="api-summary">服务状态<span id="api-summary-dot" class="state-dot pending"></span></a>
+            <a class="side-link" href="/observability" data-icon="Activity"><span class="side-label">应用观测</span></a>
+            <a class="side-link" href="/system/status" data-icon="HeartPulse" aria-label="服务状态" aria-describedby="api-summary"><span class="side-label">服务状态</span><span id="api-summary-dot" class="state-dot pending"></span></a>
             <span id="api-summary" class="visually-hidden">正在检查服务</span>
           </div>
         </div>
         <div class="nav-group" id="team-admin-navigation" hidden>
           <h2 class="nav-group-title">团队管理</h2>
           <div id="team-section-navigation" hidden>
-            <a class="side-link" href="/team/overview" data-icon="Building2">团队概览</a>
-            <a class="side-link" href="/team/members" data-icon="Users">成员与角色</a>
-            <a class="side-link" href="/team/credentials" data-icon="KeyRound">服务凭证</a>
-            <a class="side-link" href="/team/artifacts" data-icon="Database">仓库管理</a>
-            <a class="side-link" href="/team/workflows" data-icon="Workflow">工作流管理</a>
-            <a class="side-link" href="/team/environments" data-icon="Layers">环境管理</a>
-            <a class="side-link" href="/team/deployments" data-icon="Server">部署连接</a>
-            <a class="side-link" href="/team/discovery" data-icon="Link2">已有应用接入</a>
+            <a class="side-link" href="/team/overview" data-icon="Building2"><span class="side-label">团队概览</span></a>
+            <a class="side-link" href="/team/members" data-icon="Users"><span class="side-label">成员与角色</span></a>
+            <a class="side-link" href="/team/credentials" data-icon="KeyRound"><span class="side-label">服务凭证</span></a>
+            <a class="side-link" href="/team/artifacts" data-icon="Database"><span class="side-label">仓库管理</span></a>
+            <a class="side-link" href="/team/workflows" data-icon="Workflow"><span class="side-label">工作流管理</span></a>
+            <a class="side-link" href="/team/environments" data-icon="Settings2"><span class="side-label">环境管理</span></a>
+            <a class="side-link" href="/team/deployments" data-icon="Server"><span class="side-label">部署连接</span></a>
+            <a class="side-link" href="/team/discovery" data-icon="Link2"><span class="side-label">已有应用接入</span></a>
           </div>
         </div>
       </nav>
+      <button id="nav-collapse" type="button" aria-controls="main-nav" aria-expanded="true" aria-label="收起主导航" data-icon="PanelLeftClose" disabled></button>
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">

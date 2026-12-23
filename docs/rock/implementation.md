@@ -15,6 +15,8 @@
 
 2026-12-22：[R4-01 授权](evidence/R4-01.md)、[R4-02 工作区](evidence/R4-02.md)、[R4-03 工作负载](evidence/R4-03.md)、[R4-04 网络、配置与存储](evidence/R4-04.md)、[R4-05 排障](evidence/R4-05.md)、[R4-06 拓扑](evidence/R4-06.md)。未绑定的资源可独立查看，读取不会触发接管。[任务表](backlog.json)记录整体验收状态。
 
+**2026-12-23，RC.2 后的 R4 增量：** [主导航](evidence/R4-08.md)、[资源目录](evidence/R4-09.md)、[事件接口](evidence/R4-10.md)、[Events 定位](evidence/R4-11.md)和[交付关联](evidence/R4-12.md)已实现。[R4-13 桌面与 K3s 联合验收](evidence/R4-13.md)通过。详见[工作区设计](resource-workspace.md)。无新数据库迁移，保留 Headlamp 兼容入口，未打标签或发布。
+
 **发布维护（不改变产品排期）：** [R4-07 整体验收](evidence/R4-07.md)已通过。GitHub Actions 发布 Rock 自身，不更换业务 CI 执行后端，也不连接集群。发布 RC 后由[本机 K3s Argo](../../dev/k3s/README.md#persistent-test-and-staging)拉取已发布的 Chart 和镜像，在 `rock-staging` 复测。正式版需单独确认。
 
 ## 冻结交接：首版收尾与试用

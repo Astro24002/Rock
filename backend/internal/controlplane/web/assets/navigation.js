@@ -7,6 +7,8 @@
   const links = [...document.querySelectorAll('.side-link')];
   const byID = id => document.getElementById(id);
   const sidebar = byID('sidebar');
+  const nav = byID('main-nav');
+  const collapse = byID('nav-collapse');
   const toggle = byID('sidebar-toggle');
   const narrow = matchMedia('(max-width: 760px)');
   const search = byID('search-dialog');
@@ -15,10 +17,35 @@
   const teamSelect = byID('team-select');
   let currentPath = '';
   let identityReady = false;
+  let navKey = '';
 
   for (const node of document.querySelectorAll('[data-icon]')) {
     node.insertAdjacentHTML('afterbegin', ROCK_ICONS[node.dataset.icon]);
   }
+  function setCollapsed(collapsed) {
+    sidebar.parentElement.classList.toggle('nav-collapsed', collapsed);
+    collapse.setAttribute('aria-expanded', String(!collapsed));
+    collapse.setAttribute('aria-label', collapsed ? '展开主导航' : '收起主导航');
+    collapse.dataset.icon = collapsed ? 'PanelLeftOpen' : 'PanelLeftClose';
+    collapse.innerHTML = ROCK_ICONS[collapse.dataset.icon];
+    revealActiveLink();
+  }
+  document.addEventListener('rock-identity', () => {
+    const key = state.user?.id ? 'rock.nav.collapsed.v1.' + state.user.id : '';
+    if (key === navKey) return;
+    navKey = key;
+    collapse.disabled = !key;
+    let collapsed = false;
+    try { if (key) collapsed = localStorage.getItem(key) === 'true'; } catch { /* optional */ }
+    setCollapsed(collapsed);
+  });
+  collapse.addEventListener('click', () => {
+    if (!navKey || narrow.matches) return;
+    const collapsed = collapse.getAttribute('aria-expanded') === 'true';
+    setCollapsed(collapsed);
+    try { localStorage.setItem(navKey, String(collapsed)); } catch { /* Keep the in-page choice. */ }
+  });
+  window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   function setSidebar(open) {
     sidebar.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
@@ -30,10 +57,10 @@
     const group = active.closest('.nav-group');
     const inset = 10;
     const bottom = active.offsetTop + active.offsetHeight + inset;
-    const top = (group && bottom - group.offsetTop + inset <= sidebar.clientHeight
+    const top = (group && bottom - group.offsetTop + inset <= nav.clientHeight
       ? group.offsetTop : active.offsetTop) - inset;
-    if (top < sidebar.scrollTop) sidebar.scrollTop = top;
-    else if (bottom > sidebar.scrollTop + sidebar.clientHeight) sidebar.scrollTop = bottom - sidebar.clientHeight;
+    if (top < nav.scrollTop) nav.scrollTop = top;
+    else if (bottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = bottom - nav.clientHeight;
   }
   window.addEventListener('resize', revealActiveLink);
   setSidebar(!narrow.matches);

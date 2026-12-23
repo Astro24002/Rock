@@ -30,7 +30,8 @@ async function run(browser) {
     await page.fill('#login-password',fs.readFileSync(0,'utf8'))
     await page.click('#login-submit')
     await page.waitForURL(origin+'/workbench')
-    await page.getByRole('link', {name:/Headlamp/}).click()
+    const legacy = process.env.ROCK_DRILL_RESOURCES === '1' && process.env.ROCK_DRILL_030_DIGEST
+    await page.getByRole('link', {name:legacy ? /^资源管理$/ : /Headlamp/}).click()
     if (state === 'offline') {
       await page.getByRole('button',{name:'重试'}).waitFor()
       assert.equal((await api.get('/headlamp/')).status(),503)

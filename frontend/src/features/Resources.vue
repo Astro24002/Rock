@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ChevronRight, RefreshCw, Users } from '@lucide/vue'
 import { message } from '../api/client'
 import { roleText, useSession } from '../app/session'
-import { groups } from './resources/catalog'
+import { groups, kinds, menuLabel } from './resources/catalog'
 
 interface Snapshot { items: unknown[]; observed_at: string }
 
 defineEmits<{pick: [id:string]}>()
 const session = useSession()
-const {query} = useRoute()
-const linked = query.team === session.team?.team_id && typeof query.pod_uid === 'string' && typeof query.namespace === 'string'
-  ? {uid:query.pod_uid, namespace:query.namespace} : undefined
+const route = useRoute()
+const router = useRouter()
 const focus = ref('')
 const missing = ref(false)
 const namespaces = ref<string[]>([])
@@ -24,8 +23,17 @@ const loading = ref<'namespaces' | 'items' | ''>('')
 const error = ref('')
 let revision = 0
 
-async function load(refreshGrants = false, locate = false) {
+function navigate(path: string, ns: string, uid?: string) {
   if (!session.team) return
+  const query = {team:session.team.team_id, namespace:ns, kind:path,
+    ...(uid ? {[path === 'pods' ? 'pod_uid' : 'resource_uid']:uid} : {})}
+  router.push({path:'/runtime/resources', query})
+}
+
+async function load(refreshGrants = false) {
+  if (!session.team || route.path !== '/runtime/resources') return
+  const {query} = route
+  if (query.team !== undefined && query.team !== session.team.team_id) return
   // Session abort covers team changes; the revision also excludes slower requests within a team.
   const request = ++revision
   const signal = session.signal
@@ -34,28 +42,34 @@ async function load(refreshGrants = false, locate = false) {
   focus.value = ''
   missing.value = false
   snapshot.value = undefined
+  loading.value = ''
+  const selected = kinds.find(k => k.path === (query.kind === undefined ? 'pods' : query.kind))
+  const uid = query.pod_uid ?? query.resource_uid
+  const invalid = !selected || (query.namespace !== undefined && (!query.namespace || typeof query.namespace !== 'string')) ||
+    (query.pod_uid !== undefined && (selected.path !== 'pods' || !query.pod_uid)) ||
+    (query.resource_uid !== undefined && ['pods','events'].includes(selected.path)) ||
+    (uid !== undefined && (!query.team || !query.namespace || !uid || typeof uid !== 'string'))
+  kind.value = selected || kinds[0]
   try {
-    if (refreshGrants) {
+    if (refreshGrants || !namespaces.value.length) {
       loading.value = 'namespaces'
       const names = await session.api<string[]>('/resources/namespaces')
       if (!current()) return
       namespaces.value = names
-      if (locate && linked) {
-        if (!names.includes(linked.namespace)) {
-          error.value = '目标 Namespace 未授权，或不在当前集群。'
-          return
-        }
-        namespace.value = linked.namespace
-      }
-      if (!names.includes(namespace.value)) namespace.value = names[0] || ''
+    }
+    const ns = query.namespace === undefined ? namespaces.value[0] : query.namespace
+    namespace.value = typeof ns === 'string' && namespaces.value.includes(ns) ? ns : ''
+    if (invalid || (ns !== undefined && !namespace.value)) {
+      error.value = invalid ? '资源链接无效，请重新选择资源。' : '目标 Namespace 未授权，或不在当前集群。'
+      return
     }
     if (!namespace.value) return
     loading.value = 'items'
     const path = `/resources/namespaces/${encodeURIComponent(namespace.value)}/${kind.value.path}`
     const result = await session.api<Snapshot>(path)
     if (!current()) return
-    if (locate && linked) {
-      if (result.items.some(item => (item as {uid:string}).uid === linked.uid)) focus.value = linked.uid
+    if (typeof uid === 'string') {
+      if (result.items.some(item => (item as {uid:string}).uid === uid)) focus.value = uid
       else missing.value = true
     }
     snapshot.value = result
@@ -71,17 +85,29 @@ async function load(refreshGrants = false, locate = false) {
   }
 }
 
-onMounted(() => load(true, true))
+watch(() => route.fullPath, () => load(), {immediate:true})
 onBeforeUnmount(() => { revision++ })
 </script>
 
 <template>
   <section data-page="/runtime/resources" class="resource-workspace wide-page">
+    <nav v-if="session.team" aria-label="资源类型" class="resource-nav">
+      <div v-for="g in groups" :key="g.name" role="group" :aria-label="g.name">
+        <h2>{{ g.name }}</h2>
+        <button v-for="k in g.kinds" :key="k.path" :aria-current="kind === k ? 'page' : undefined"
+          :aria-label="menuLabel(k)" :title="menuLabel(k)" :data-kind="k.path"
+          :disabled="!namespace || loading === 'namespaces'" @click="navigate(k.path, namespace)">
+          <component :is="k.icon" :size="16" aria-hidden="true" />{{ k.label === 'PVC' ? 'PVC' : menuLabel(k) }}
+        </button>
+      </div>
+    </nav>
+    <div class="resource-content">
     <header class="resource-heading">
       <h1>资源管理</h1>
       <template v-if="session.team">
         <label v-if="namespaces.length">Namespace
-          <select v-model="namespace" :disabled="loading === 'namespaces'" @change="load()">
+          <select :value="namespace" :disabled="loading === 'namespaces'" @change="navigate(kind.path, ($event.target as HTMLSelectElement).value)">
+            <option v-if="!namespace" disabled value="">请选择 Namespace</option>
             <option v-for="name in namespaces" :key="name">{{ name }}</option>
           </select>
         </label>
@@ -98,15 +124,6 @@ onBeforeUnmount(() => { revision++ })
       </button>
     </div>
     <template v-else>
-      <nav v-if="namespace" aria-label="资源类型" class="resource-nav">
-        <div v-for="g in groups" :key="g.name" role="group" :aria-label="g.name">
-          <h2>{{ g.name }}</h2>
-          <button v-for="k in g.kinds" :key="k.path" :aria-current="kind === k ? 'page' : undefined"
-            :disabled="loading === 'namespaces'" @click="kind = k; load()">
-            <component :is="k.icon" :size="16" aria-hidden="true" />{{ k.label }}
-          </button>
-        </div>
-      </nav>
       <div v-if="error" class="resource-state" role="alert">
         <span>{{ error }}</span><button class="button primary" @click="load(true)">重试</button>
       </div>
@@ -116,9 +133,10 @@ onBeforeUnmount(() => { revision++ })
         <span>请联系集群管理员，在 Rock 的 resourcePolicyConfigMap 中绑定团队与 Namespace，并配置只读 RBAC。</span>
         <span>团队 ID：<code>{{ session.team.team_id }}</code></span>
       </div>
-      <p v-if="missing" role="status">未找到对应 UID 的 Pod，实例可能已重建。</p>
-      <component :is="group.view" v-if="namespace && !error" v-show="snapshot" :key="`${namespace}/${kind.path}`"
-        :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot?.items || []" />
+      <p v-if="missing" role="status">未找到对应 UID 的 {{ kind.label }}，资源可能已删除或重建。</p>
+      <component :is="group.view" v-if="snapshot" :key="`${namespace}/${kind.path}`"
+        :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot.items" @locate="navigate" />
     </template>
+    </div>
   </section>
 </template>

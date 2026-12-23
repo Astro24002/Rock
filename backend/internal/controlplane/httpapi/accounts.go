@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,21 +30,23 @@ type AccountCommands interface {
 	CreateUser(context.Context, command.Actor, string, command.CreateUser) (operation.Operation, error)
 }
 
-func sameOriginMutation(c *gin.Context, origin string) bool {
-	if c.GetHeader("X-Rock-CSRF") != "1" {
+func requireBrowserMutation(c *gin.Context, origin string) bool {
+	if origin != "" && (len(c.Request.Header.Values("Origin")) != 1 || c.GetHeader("Origin") != origin) {
+		writeError(c, 403, "INVALID_ORIGIN", "configured platform origin required")
 		return false
 	}
-	if origin == "" {
-		scheme := "http"
-		if c.Request.TLS != nil {
-			scheme = "https"
-		}
-		origin = scheme + "://" + c.Request.Host
+	site := c.GetHeader("Sec-Fetch-Site")
+	if c.GetHeader("X-Rock-CSRF") != "1" || (site != "" && site != "same-origin" && site != "none") {
+		writeError(c, 403, "INVALID_CSRF", "browser request verification failed")
+		return false
 	}
-	return len(c.Request.Header.Values("Origin")) == 1 && c.GetHeader("Origin") == origin
+	return true
 }
+
 func (h handlers) browserCookie(c *gin.Context, raw string, clear bool) {
-	cookie := &http.Cookie{Name: browserCookie, Value: raw, Path: "/", HttpOnly: true, Secure: c.Request.TLS != nil || len(h.publicOrigin) >= 8 && h.publicOrigin[:8] == "https://", SameSite: http.SameSiteStrictMode, MaxAge: int(account.SessionLifetime.Seconds())}
+	// Behind TLS termination the browser's HTTPS origin can only tighten cookie policy.
+	secure := c.Request.TLS != nil || strings.HasPrefix(h.publicOrigin, "https://") || strings.HasPrefix(c.GetHeader("Origin"), "https://")
+	cookie := &http.Cookie{Name: browserCookie, Value: raw, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: int(account.SessionLifetime.Seconds())}
 	if clear {
 		cookie.MaxAge = -1
 		cookie.Expires = time.Unix(1, 0)
@@ -56,8 +59,7 @@ func (h *loginHandlers) loginInput(c *gin.Context, input any) bool {
 		writeError(c, 503, "LOGIN_UNAVAILABLE", "login is unavailable")
 		return false
 	}
-	if !sameOriginMutation(c, h.publicOrigin) {
-		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+	if !requireBrowserMutation(c, h.publicOrigin) {
 		return false
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
@@ -111,8 +113,7 @@ func (h handlers) register(c *gin.Context) {
 		writeError(c, 503, "LOGIN_UNAVAILABLE", "registration is unavailable")
 		return
 	}
-	if !sameOriginMutation(c, h.publicOrigin) {
-		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+	if !requireBrowserMutation(c, h.publicOrigin) {
 		return
 	}
 	var input struct {
@@ -161,8 +162,7 @@ func (h handlers) browserSession(c *gin.Context) {
 }
 func (h handlers) logout(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if !sameOriginMutation(c, h.publicOrigin) {
-		writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+	if !requireBrowserMutation(c, h.publicOrigin) {
 		return
 	}
 	if h.accounts != nil {

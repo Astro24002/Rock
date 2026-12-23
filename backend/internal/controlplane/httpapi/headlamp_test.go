@@ -120,4 +120,11 @@ func TestHeadlampProxy(t *testing.T) {
 	router = httpapi.NewRouter(d)
 	require.Equal(t, 200, request("GET", "/headlamp/stream", nil).Code)
 	require.EqualValues(t, 3, calls.Load())
+	d.PublicOrigin = ""
+	d.Accounts.Store = proxySessions{expires: time.Now().Add(time.Hour)}
+	router = httpapi.NewRouter(d)
+	require.Equal(t, 403, request("POST", "/headlamp/", map[string]string{"Origin": "https://other.test"}).Code)
+	require.Equal(t, 403, request("GET", "/headlamp/", map[string]string{"Upgrade": "websocket"}).Code)
+	require.Equal(t, 200, request("POST", "/headlamp/", map[string]string{"Origin": "https://rock.test"}).Code)
+	require.EqualValues(t, 4, calls.Load())
 }

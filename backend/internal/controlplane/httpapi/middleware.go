@@ -152,8 +152,7 @@ func authenticationMiddleware(authenticator authn.Authenticator, users IdentityQ
 				c.Abort()
 				return
 			}
-			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !sameOriginMutation(c, origin) {
-				writeError(c, 403, "INVALID_ORIGIN", "same-origin request required")
+			if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && !requireBrowserMutation(c, origin) {
 				c.Abort()
 				return
 			}

@@ -83,6 +83,7 @@ const errors: Record<string, string> = {
   REGISTRATION_DISABLED: '自助注册已关闭。',
   INVALID_COMMAND: '请检查输入；密码需为 6 至 72 字节。',
   INVALID_ORIGIN: '请求来源与平台地址不一致，请使用平台配置的访问地址。',
+  INVALID_CSRF: '请求安全校验失败，请刷新页面后重试。',
   LOGIN_UNAVAILABLE: '登录服务暂时不可用，请稍后再试。',
   CHANGE_EXPIRED: '改密凭证已失效，请重新登录。',
   INVALID_CAPTCHA: '验证码错误，请输入新的验证码。',

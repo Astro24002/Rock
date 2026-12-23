@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.4.0-rc.2 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应 **v0.4.0-rc.3 预发布版**，正式版见 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl -n rock logs deployment/rock-server` 默认读取 `server` 日志；查看迁移日志时指定 `-c migrate`。旧版兼容模式的默认容器为 `api`。
 
@@ -16,10 +16,10 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 ## 准备镜像
 
-[v0.4.0-rc.2](../../docs/rock/releases/v0.4.0-rc.2.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
+[v0.4.0-rc.3](../../docs/rock/releases/v0.4.0-rc.3.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
 
 ```bash
-VERSION=0.4.0-rc.2
+VERSION=0.4.0-rc.3
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -32,8 +32,8 @@ CHART=./rock-$VERSION.tgz
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.2" .
-docker push "$IMAGE:0.4.0-rc.2"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.3" .
+docker push "$IMAGE:0.4.0-rc.3"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -156,7 +156,7 @@ helm install rock "$CHART" -n rock --wait --timeout 10m "${DB_ARGS[@]}" \
 kubectl -n rock port-forward --address 127.0.0.1 svc/rock-server 8090:80
 ```
 
-使用默认 `publicOrigin` 访问登录页，以 `admin` 输入初始密码。服务返回 `PASSWORD_CHANGE_REQUIRED`，不签发会话。按页面提示再次输入初始密码并设置新密码，成功后进入工作台。内置库使用 init containers，外部库使用安装前 Job。已有账号时跳过初始化，Pod 重建、升级和回滚不会重置密码。使用已有数据库或恢复备份时显式设置 `bootstrap.enabled=false`。旧版邮箱账号沿用原登录方式。
+打开 `http://127.0.0.1:8090/login`，以 `admin` 输入初始密码。服务返回 `PASSWORD_CHANGE_REQUIRED`，不签发会话。按页面提示设置新密码，成功后进入工作台。内置库使用 init containers，外部库使用安装前 Job。已有账号时跳过初始化，Pod 重建、升级和回滚不会重置密码。使用已有数据库或恢复备份时显式设置 `bootstrap.enabled=false`。旧版邮箱账号沿用原登录方式。
 
 **rc.4 之后的开发版**只验证一次初始密码。第二步填写新密码、确认新密码和五位图形验证码，改密成功后才建立会话。改密凭证仅在当前服务进程内有效，5 分钟到期；刷新图片或输错验证码都会换发凭证，不延长有效期。连续输错 5 次、凭证过期或服务重启后需重新登录。图形验证码不能确认安装者身份，首次改密前仍须限制访问。
 
@@ -194,9 +194,14 @@ helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string 
 
 ## 访问
 
-默认仅暴露 ClusterIP。新装用 `kubectl -n rock port-forward svc/rock-server 8090:80`，旧版升级用 `kubectl -n rock port-forward svc/rock-api 8090:8090`，打开 `http://127.0.0.1:8090/login`。本地端口以实际 `publicOrigin` 为准。就绪检查路径为 `/readyz`。
+默认仅暴露 ClusterIP。新装用 `kubectl -n rock port-forward svc/rock-server 8090:80`，旧版升级用 `kubectl -n rock port-forward svc/rock-api 8090:8090`，打开 `http://127.0.0.1:8090/login`。就绪检查路径为 `/readyz`。
 
-`publicOrigin` 必须与浏览器地址栏的协议、主机和端口一致，省略默认端口，不带路径、查询参数或片段。首页可打开但登录报 `INVALID_ORIGIN` 时，核对 Deployment 的 `ROCK_CONTROL_PLANE_PUBLIC_ORIGIN`、浏览器的 `location.origin` 以及网关是否转发 `Origin` 和 `X-Rock-CSRF`。不要把集群内部 Service 地址当作浏览器入口。
+**v0.4.0-rc.3** 需同时更新 Chart 和 `rock-server`。`publicOrigin` 对应 `ROCK_CONTROL_PLANE_PUBLIC_ORIGIN`：
+
+- 未配置或 `publicOrigin: ""`（新默认值）：Rock 登录和会话写操作不校验固定平台地址，不从 Host 或转发头推算地址。旧 values 保留了地址时，升级需显式设为空，例如追加 `--set-string publicOrigin=`。
+- 配置地址：严格匹配浏览器 `Origin` 的协议、主机和端口，省略默认端口，不带路径、查询参数或片段。缺失、重复或不匹配会返回 `INVALID_ORIGIN`。启用内置 Ingress 时，非空值须与 `https://<ingress.host>` 一致。
+
+两种模式都要求 `X-Rock-CSRF: 1`，拒绝浏览器标记为跨站或不同源的写请求，不开放 CORS。生产环境建议显式配置 HTTPS 地址并保留网关转发的 `Origin`。Headlamp 共享凭证代理另有同源检查，未设置平台地址时按直连协议和 Host 检查；使用 TLS 终止网关接入该代理时须显式设置外部 HTTPS 地址并保留 Host。
 
 **内网测试（自 rc.2 起，需同时更新 Chart 和 rock-server）**：如果已有内网 NodePort 或其他转发入口，可以在 values 文件里显式指定一个 RFC1918 IPv4 地址，例如：
 
@@ -204,7 +209,7 @@ helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string 
 publicOrigin: http://10.0.0.1:31887
 ```
 
-Chart 会去掉一个末尾斜杠，不会创建 NodePort。只有配置的来源能通过校验，同网段其他 IP 或不同端口也会被拒绝。HTTP 不加密密码和会话，仅限隔离可信的测试网络。不要与不可信服务共用同一 IP（Cookie 不按端口隔离）。生产、共享集群管理和 Workspace 接入请使用 HTTPS。
+Chart 会去掉一个末尾斜杠，不会创建 NodePort。上例仅允许指定地址，同网段其他 IP 或不同端口也会被拒绝。HTTP 不加密密码和会话，仅限隔离可信的测试网络。不要与不可信服务共用同一 IP（Cookie 不按端口隔离）。生产、共享集群管理和 Workspace 接入请使用 HTTPS。
 
 使用 HTTPS 时，在安装或升级命令中追加 `-f rock-values.yaml`。下例复用同一命名空间中的 TLS Secret。
 
@@ -228,6 +233,8 @@ ingress:
 ## 原生资源只读访问
 
 自 v0.4.0-rc.2 起「运行环境 → 资源管理」固定为 `/runtime/resources`。未配置 `resourcePolicyConfigMap` 或授权为空时，选择团队后显示团队 ID 和配置提示，不开放任何 Namespace。原生读取使用 Rock 主容器挂载的 ServiceAccount 短期 Token 和集群 CA，独立检查 Rock 团队权限、Namespace UID 和 Kubernetes RBAC，不使用 Headlamp 或交付凭证。
+
+RC.3 新增「诊断 → Events」入口。需在授权命名空间授予 `list events`，不需要 `watch`。仅展示受支持对象的脱敏摘要，不返回 Secret 事件或消息原文；定位对象时复核 UID。
 
 原生模式只访问 Rock 所在集群。将以下内容写入 `namespaces.json`，把 `team_id` 换成 Rock 团队 UUID，`uid` 换成 `kubectl get namespace demo -o jsonpath='{.metadata.uid}'` 返回的实际值。每个命名空间只能出现一次；同名重建后须重新核实 UID 并授权。
 
@@ -326,8 +333,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.4.0-rc.2.tgz" -n rock
-python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.2.tgz"
+helm template rock "$OUT/rock-0.4.0-rc.3.tgz" -n rock
+python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.3.tgz"
 ```
 
 [Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

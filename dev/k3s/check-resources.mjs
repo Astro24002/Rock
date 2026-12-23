@@ -60,7 +60,7 @@ function checkFixture({kind, name}, items, ns) {
   }
 }
 
-async function diagnose(page, get, ns, pod, deployment, replica) {
+async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   const old = process.env.ROCK_DRILL_OLD_UID
   const state = old ? 'recovered' : 'failed'
   const marker = `rock-drill-${state}`
@@ -104,15 +104,30 @@ async function diagnose(page, get, ns, pod, deployment, replica) {
   const detail = page.locator('.workload-detail')
   const tab = name => detail.getByRole('button', {name, exact:true}).click()
   const button = name => page.getByRole('button', {name, exact:true})
-  await button('Deployment').click()
+  await button(workspace ? 'Deployments' : 'Deployment').click()
   await button('rock-fault').click()
+  if (workspace) {
+    await button('查看关联应用').click()
+    await detail.locator('.resource-delivery').getByText(/暂无可确认/).waitFor()
+  }
   await tab('拓扑')
   await detail.locator('.resource-topology').getByText(pod.name, {exact:true}).waitFor()
-  await button('Pod').click()
-  await button(pod.name).click()
+  if (workspace) {
+    await detail.locator('.resource-topology').getByText(replica.name, {exact:true}).waitFor()
+    await button('Events').click()
+    await page.getByLabel('事件类型').selectOption(old ? 'Normal' : 'Warning')
+    await page.getByLabel('搜索事件').fill(old ? 'Started' : 'BackOff')
+    if (process.env.ROCK_DRILL_SCREENSHOTS) {
+      await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${ns}-events-${state}.png`, fullPage:true})
+    }
+    await button(pod.name).first().click()
+  } else {
+    await button('Pod').click()
+    await button(pod.name).click()
+  }
   await detail.getByText(pod.uid, {exact:true}).waitFor()
   await page.reload()
-  await button(pod.name).click()
+  if (!workspace) await button(pod.name).click()
   await detail.getByText(pod.uid, {exact:true}).waitFor()
   await detail.getByText(old ? '已就绪' : '未就绪', {exact:true}).waitFor()
   await tab('事件')
@@ -175,9 +190,13 @@ export async function checkResources(page, me, origin, team, ns) {
   await get(`/${ns}/serviceaccounts`, 400)
   await page.goto(`${origin}/runtime/resources?team=${team}`)
   await page.getByRole('link', {name:'资源管理'}).waitFor()
+  await page.locator('.resource-nav').waitFor()
+  const workspace = await page.locator('[data-kind="events"]').count() === 1
+  if (process.env.ROCK_DRILL_WORKSPACE === '1') assert.ok(workspace, 'missing Events entry')
   assert.equal(await page.locator('.side-link[href="/runtime/headlamp"]').isVisible(), !!me.headlamp)
   const kinds = [...workloads, ...fixtures]
   if (process.env.ROCK_DRILL_REVOKED === '1') {
+    if (workspace) await get(`/${ns}/events`, 403)
     for (const {kind} of kinds) {
       assert.equal((await get(`/${ns}/${kind}`, 403)).error.code, 'RESOURCE_READER_DENIED', kind)
     }
@@ -215,10 +234,17 @@ export async function checkResources(page, me, origin, team, ns) {
       assert.match(cells[2], /^\d/)
       console.log('Native: live database Pod CPU and memory visible in Chromium')
     }
-    await diagnose(page, get, ns, pod, deployment, replica)
+    if (workspace) {
+      const {items} = (await get(`/${ns}/events`)).data
+      assert.ok(items.some(e => e.object.kind === 'pods' && e.object.uid === pod.uid))
+      assert.ok(items.every(e => !('message' in e) && e.object.kind !== 'secrets'))
+      await get(`/${ns}-denied/events`, 403)
+      await get(`/${ns}/events?watch=true`, 400)
+    }
+    await diagnose(page, get, ns, pod, deployment, replica, workspace)
     await page.goto(`${origin}/runtime/resources?${new URLSearchParams({team, namespace:ns, pod_uid:pod.uid})}`)
     await page.locator('.workload-detail').getByText(pod.uid, {exact:true}).waitFor()
-    await page.getByRole('button', {name:'Deployment', exact:true}).click()
+    await page.getByRole('button', {name:workspace ? 'Deployments' : 'Deployment', exact:true}).click()
     await page.getByRole('button', {name:'external-demo'}).click()
     await page.locator('.workload-detail').getByText('example.invalid/demo:v1').waitFor()
     await page.getByRole('searchbox', {name:'搜索资源'}).fill('no-such-deployment')
@@ -236,7 +262,9 @@ export async function checkResources(page, me, origin, team, ns) {
       if (kind === 'configmaps' || kind === 'secrets') {
         assert.ok(!/^\s*(?:summary|data|stringData|binaryData|annotations|labels):/m.test(yaml), `Non-metadata YAML in ${kind}`)
       }
-      await page.getByRole('button', {name:label, exact:true}).click()
+      if (workspace && kind === 'replicasets') continue
+      if (workspace) await page.locator(`[data-kind="${kind}"]`).click()
+      else await page.getByRole('button', {name:label, exact:true}).click()
       await page.getByRole('button', {name, exact:true}).click()
       await page.getByRole('button', {name, exact:true, expanded:true}).waitFor()
       checkRedaction(await page.content(), label)

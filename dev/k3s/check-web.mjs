@@ -60,10 +60,11 @@ for (const path of ['/readyz','/healthz']) await (await request(path, 200)).text
 await request('/v1/me', 401)
 const headers = {origin, 'X-Rock-CSRF':'1', 'content-type':'application/json'}
 if (process.env.ROCK_DRILL_PRIVATE_HTTP === '1') {
-  for (const rejected of [{...headers, origin:'http://10.0.0.1:31888'}, {...headers, origin:'http://10.0.0.2:31887'}, {origin}]) {
+  for (const rejected of [{...headers, origin:'http://10.0.0.1:31888'}, {...headers, origin:'http://10.0.0.2:31887'}]) {
     const r = await request('/v1/auth/login', 403, {method:'POST', headers:rejected, body:'{}'})
     assert.equal((await r.json()).error.code, 'INVALID_ORIGIN')
   }
+  await request('/v1/auth/login', 403, {method:'POST', headers:{origin}, body:'{}'})
 }
 const login = await request('/v1/auth/login', 200, {method:'POST', headers, body:JSON.stringify({email:username,password})})
 const session = login.headers.get('set-cookie') || ''
@@ -162,7 +163,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     await submitAuth('login', 200)
     await page.waitForURL(`${origin}/workbench`)
     await page.locator('#account-display-name').waitFor()
-    if (username === 'admin' && !nativeNS) {
+    if ((username === 'admin' || process.env.ROCK_DRILL_FIXTURE === '1') && !nativeNS) {
       let calls = 0
       page.on('request', req => { if (new URL(req.url()).pathname.startsWith('/headlamp/')) calls++ })
       if (me.native_resources) {

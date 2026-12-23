@@ -1,5 +1,5 @@
-# Exact browser origin. HTTPS for ingress; HTTP only on localhost, 127.0.0.1 or a trusted RFC1918 IPv4 address.
-publicOrigin: http://127.0.0.1:8090
+# Optional exact browser origin. Set an HTTPS origin for production.
+publicOrigin: ""
 logLevel: info # rock-server stdout: debug, info, warn, error
 
 image:

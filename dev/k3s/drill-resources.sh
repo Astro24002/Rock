@@ -3,10 +3,10 @@
 native=("${values[@]}" "${candidate[@]}" --set resourcePolicyConfigMap=rock-resource-policy)
 if [[ -n $upgrade ]]; then native+=(--set headlamp.enabled=false); fi
 if [[ -z $upgrade ]]; then
-  [[ $ROCK_DRILL_LOGIN == admin ]]
+  [[ $ROCK_DRILL_LOGIN == admin || $ROCK_DRILL_FIXTURE == 1 ]]
   # Bootstrap generates a random team ID. Install native from revision one with no grants.
   k create configmap rock-resource-policy --from-literal='namespaces.json=[]' --save-config
-  h install rock "$chart" "${native[@]}" --set bootstrap.enabled=true
+  h install rock "$chart" "${native[@]}" --set bootstrap.enabled="$bootstrap"
   first_login
 elif [[ -n $oldServer ]]; then
   [[ $ROCK_DRILL_LOGIN != admin ]]

@@ -50,10 +50,22 @@ func (r *Reader) diagnosticGrant(team uuid.UUID, ns string, logs bool, expected 
 	return g.UID, nil
 }
 
+func validObjectName(name string) bool {
+	if len(name) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if !namespaceName.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name string, uid uuid.UUID, action, container string) (Diagnostic, error) {
 	group := workloadGroups[kind]
 	logs := action == "logs"
-	if group == "" || uid == uuid.Nil || len(name) > 253 {
+	if group == "" || uid == uuid.Nil || !validObjectName(name) {
 		return Diagnostic{}, ErrKind
 	}
 	switch action {
@@ -67,11 +79,6 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 	}
 	if (logs && (len(container) > 63 || !namespaceName.MatchString(container))) || (!logs && container != "") {
 		return Diagnostic{}, ErrKind
-	}
-	for label := range strings.SplitSeq(name, ".") {
-		if !namespaceName.MatchString(label) {
-			return Diagnostic{}, ErrKind
-		}
 	}
 	nsID, err := r.diagnosticGrant(team, ns, logs, uuid.Nil)
 	if err != nil {
@@ -157,59 +164,20 @@ func eventReason(reason string) string {
 }
 
 func (c *connection) events(ctx context.Context, target identity) ([]DiagnosticEvent, error) {
-	path := "/api/v1/namespaces/" + target.Namespace + "/events?"
-	q := url.Values{"limit": {"100"}, "fieldSelector": {"involvedObject.uid=" + target.UID.String()}}
+	uid := target.UID.String()
+	q := url.Values{"fieldSelector": {"involvedObject.uid=" + uid}}
 	out := []DiagnosticEvent{}
-	for page := 0; page < 25; page++ {
-		var list struct {
-			Metadata struct{ Continue string }
-			Items    []struct {
-				Metadata struct {
-					Namespace         string
-					CreationTimestamp time.Time
-				}
-				InvolvedObject                           identity
-				Type, Reason                             string
-				Count                                    int
-				LastTimestamp, EventTime, FirstTimestamp time.Time
-				Series                                   struct {
-					Count            int
-					LastObservedTime time.Time
-				}
-			}
-		}
-		if err := c.get(ctx, path+q.Encode(), "application/json", &list); err != nil {
-			return nil, err
-		}
-		if list.Items == nil {
-			return nil, ErrUnavailable
-		}
-		if len(list.Items) > 100 || len(list.Metadata.Continue) > 4096 {
-			return nil, ErrLimit
-		}
-		for _, e := range list.Items {
-			ref := e.InvolvedObject
-			if e.Metadata.Namespace != target.Namespace || ref.UID != target.UID || ref.Namespace != target.Namespace || ref.Name != target.Name {
-				continue
-			}
-			if e.Type != "Normal" && e.Type != "Warning" {
-				e.Type = "Other"
-			}
-			item := DiagnosticEvent{Type: e.Type, Reason: eventReason(e.Reason), Count: max(1, e.Count, e.Series.Count)}
-			for _, at := range []time.Time{e.Series.LastObservedTime, e.LastTimestamp, e.EventTime, e.FirstTimestamp, e.Metadata.CreationTimestamp} {
-				if !at.IsZero() {
-					item.At = at.UTC().Format(time.RFC3339Nano)
-					break
-				}
-			}
+	err := c.readEvents(ctx, target.Namespace, q, func(e eventRecord) {
+		ref := e.InvolvedObject
+		if ref.UID == uid && ref.Name == target.Name {
+			item, _ := e.summary()
 			out = append(out, item)
 		}
-		if list.Metadata.Continue == "" {
-			return out, nil
-		}
-		q.Set("continue", list.Metadata.Continue)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, ErrLimit
+	return out, nil
 }
 
 // Preserve nonnegative Kubernetes quantities verbatim, including nano-CPU and binary memory.

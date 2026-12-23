@@ -57,8 +57,10 @@ v0.3.1 Chart 新装默认部署 MariaDB；使用自有数据库或**从 v0.3.0 �
 
 [v0.4.0-rc.2](docs/rock/releases/v0.4.0-rc.2.md) 在「运行环境」下并列显示「资源管理」和 Headlamp 兼容入口。原生工作区使用 Rock 的 ServiceAccount，未授权时展示配置提示。配置 [Namespace 授权和 RBAC](charts/rock/README.md#原生资源只读访问) 后可读取资源；Pod 日志和 Secret 元数据按命名空间单独开放。服务日志以带时间的 JSON 输出到标准输出，Helm `logLevel` 可选 `debug`、`info`（默认）、`warn`、`error`。
 
+[v0.4.0-rc.3](docs/rock/releases/v0.4.0-rc.3.md) 新增固定的 Kubernetes 资源目录、按 UID 定位的 Namespace 事件筛选和按需加载的交付关联。主导航按用户记住展开状态。`publicOrigin` 默认留空，生产环境建议显式设置 HTTPS 地址。
+
 > [!WARNING]
-> 自 rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。接入后 Rock 关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
+> 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。接入后 Rock 关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
 
 ## 可选的开发沙箱
 

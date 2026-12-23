@@ -10,6 +10,10 @@ tls=${ROCK_DRILL_TLS:-0}
 fault=${ROCK_DRILL_FAULT:-0}
 headlamp=${ROCK_DRILL_HEADLAMP:-0}
 resources=${ROCK_DRILL_RESOURCES:-0}
+manual=${ROCK_DRILL_FIRST_LOGIN:-0}
+[[ $manual == 0 || $manual == 1 ]]
+bootstrap=true
+export ROCK_DRILL_FIXTURE=0
 bundled=${ROCK_DRILL_MARIADB_DIGEST:-}
 oldDb=${ROCK_DRILL_MARIADB_13_DIGEST:-}
 oldServer=${ROCK_DRILL_030_DIGEST:-}
@@ -35,7 +39,7 @@ if [[ $resources == 1 ]]; then
   [[ -n ${ROCK_PLAYWRIGHT_MODULE:-} && $# -le 2 ]]
   target=$("$helm" show chart "${upgrade:-$chart}")
   grep -Fxq 'name: rock' <<<"$target"
-  grep -Eq '^version: 0\.4\.0-rc\.[12]$' <<<"$target"
+  grep -Eq '^version: 0\.4\.0(-rc\.[1-9][0-9]*)?$' <<<"$target"
   grep -Eq '^  rock\.dev/database-schema: "?53"?$' <<<"$target"
   if [[ -n $oldServer ]]; then
     [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -123,9 +127,18 @@ YAML
 password=$(openssl rand -hex 20)
 export ROCK_DRILL_LOGIN=admin@example.com ROCK_DRILL_TEAM=22222222-2222-4222-8222-222222222222
 if "$helm" show values "$chart" | grep -A3 '^bootstrap:' | grep -q 'enabled: true'; then
-  export ROCK_DRILL_LOGIN=admin
-  read -rs -p 'Initial Rock password for the disposable installation: ' initial
-  [[ -n $initial ]]
+  if [[ $manual == 0 ]]; then
+    bootstrap=false
+    export ROCK_DRILL_FIXTURE=1
+  else
+    [[ -t 0 ]] || { echo 'ROCK_DRILL_FIRST_LOGIN=1 requires a terminal' >&2; exit 1; }
+    export ROCK_DRILL_LOGIN=admin
+    read -rs -p 'Initial Rock password for the disposable installation: ' initial
+    [[ -n $initial ]]
+  fi
+elif [[ $manual == 1 ]]; then
+  echo 'First login requires a chart with a built-in administrator' >&2
+  exit 1
 fi
 printf '%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" "$password" |
   jq -Rn --arg config "$secret" --arg bundled "$bundled" --arg login "$ROCK_DRILL_LOGIN" 'input as $db | input as $root | input as $key | input as $idem | input as $admin |
@@ -214,8 +227,30 @@ elif $legacy; then
 else
   install=("${candidate[@]}")
 fi
-first_login() {
-  if [[ $ROCK_DRILL_LOGIN != admin ]]; then k delete secret rock-bootstrap; return; fi
+seed_fixture() {
+  # File bootstrap only accepts an empty identity store. Never target an existing release.
+  [[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && $bootstrap == false ]]
+  kube get ns "$ns" -o json | jq -e --arg uid "$uid" '.metadata | .uid==$uid and .labels["rock.dev/purpose"]=="local-helm-drill"' >/dev/null
+  [[ $(sql 'SELECT COUNT(*) FROM login_accounts') == 0 ]]
+  k get deployment rock-server -o json | jq -e --arg image "$registry/rock-server@$ROCK_SERVER_DIGEST" '
+    .spec.template.spec as $pod | $pod.containers[] | select(.name=="server" and .image==$image) |
+    [.env[] | select(.name=="ROCK_DB_PASSWORD" or .name=="ROCK_CONTROL_PLANE_DATABASE_DSN")] as $env |
+    select($env[-1].valueFrom.secretKeyRef.name=="rock-secret" or
+      ($env[0].valueFrom.secretKeyRef.name=="rock-mariadb-auth" and ($env[-1].value | contains("@tcp(rock-mariadb:3306)/rock?")))) |
+    {image:$image,securityContext:.securityContext,env:$env} as $base |
+    {apiVersion:"v1",kind:"Pod",metadata:{name:"drill-login",labels:{"app.kubernetes.io/name":"rock","app.kubernetes.io/instance":"rock"}},
+     spec:{restartPolicy:"Never",activeDeadlineSeconds:60,automountServiceAccountToken:false,securityContext:$pod.securityContext,
+       volumes:[{name:"fixture",secret:{secretName:"rock-bootstrap"}}],
+       initContainers:[$base + {name:"wait-database",command:["/controlplane-bootstrap","-wait-database"]}],
+       containers:[$base + {name:"seed",
+         command:["/controlplane-bootstrap","-manifest","/fixture/bootstrap.json","-password-file","/fixture/admin-password.txt"],
+         volumeMounts:[{name:"fixture",mountPath:"/fixture",readOnly:true}]}]}}' | k create -f -
+  k wait --for=jsonpath='{.status.phase}'=Succeeded pod/drill-login --timeout=75s
+  k delete pod drill-login --wait=true
+  k delete secret rock-bootstrap
+  echo 'Login: disposable fixture ready, no interactive challenge required'
+}
+manual_login() {
   local ip
   ip=$(k get svc rock-server -o jsonpath='{.spec.clusterIP}')
   if [[ -n ${ROCK_PLAYWRIGHT_MODULE:-} && $tls == 0 ]]; then
@@ -229,6 +264,11 @@ first_login() {
   if [[ -n ${pf:-} ]]; then kill "$pf"; wait "$pf" || true; unset pf; fi
   ROCK_DRILL_TEAM=$(sql "SELECT id FROM teams WHERE slug='default'")
   [[ $ROCK_DRILL_TEAM =~ ^[0-9a-f-]{36}$ ]]
+}
+first_login() {
+  if [[ $ROCK_DRILL_FIXTURE == 1 ]]; then seed_fixture
+  elif [[ $ROCK_DRILL_LOGIN == admin ]]; then manual_login
+  else k delete secret rock-bootstrap; return; fi
   [[ -z $(k get secret rock-bootstrap --ignore-not-found -o name) ]]
   k get pods -l app.kubernetes.io/component=server -o json | jq -e '
     .items[0].spec | .serviceAccountName=="rock-server" and
@@ -293,7 +333,7 @@ if [[ $headlamp == 1 || $resources == 1 ]]; then
   source dev/k3s/drill-fixture.sh
 fi
 if [[ $headlamp == 1 ]]; then
-  use_chart_schema "${upgrade:-$chart}"
+  use_chart_schema "$chart"
   source dev/k3s/drill-headlamp.sh
   exit 0
 fi
@@ -302,7 +342,7 @@ if [[ $resources == 1 ]]; then
   exit 0
 fi
 use_chart_schema "$chart"
-h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled=true
+h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled="$bootstrap"
 first_login
 if $legacy; then
   original=(rock-nginx 80 legacy-proxy)

@@ -46,8 +46,9 @@ elif [[ -n $upgrade ]]; then
   replay
   issue_token
   h upgrade rock "$upgrade" --reset-values "${values[@]}" "${candidate[@]}" "${trial[@]}"
+  use_chart_schema "$upgrade"
 else
-  h install rock "$chart" "${values[@]}" "${candidate[@]}" "${trial[@]}" --set bootstrap.enabled=true
+  h install rock "$chart" "${values[@]}" "${candidate[@]}" "${trial[@]}" --set bootstrap.enabled="$bootstrap"
   first_login
   start_forward
   browser offline

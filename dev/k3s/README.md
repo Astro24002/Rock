@@ -99,14 +99,25 @@ python3 dev/k3s/check-chart.py charts/rock-0.2.0.tgz rock-0.1.0.tgz
 
 The drill creates a disposable namespace and database. It checks schema 52, Web routes, login, team access and body limits after installation, upgrade and rollback, then uninstalls and deletes the namespace after checking its UID. Two chart arguments check the old resource identity, incompatible values and removal of the proxy. Set `ROCK_PLAYWRIGHT_MODULE` to the installed Playwright module path for Chromium registration/login checks on the candidate via loopback port `ROCK_DRILL_PORT` (default 18097). The offline chart comparison requires PyYAML. Neither check proves a business database restore or reverses schema changes. After hard interruption inspect the printed namespace and its `rock.dev/purpose=local-helm-drill` label before cleanup.
 
-### Native resource reader drill (R4-01 to R4-07)
+### Disposable login and first-login coverage
 
-Use the local K3s, Chromium and loopback registry as above. Mirror the v0.3.0 server, Headlamp and fault fixture as in the R3 drill. Package the candidate and build its matching server under a separate tag in `localhost:15002/rock-dev/rock-server`. Use local registry digests. Run each command separately. The fresh install prompts for the initial password and image challenge in a TTY. The upgrade starts with a real Headlamp reader, diagnoses the fault, upgrades without the proxy and revokes the trial identity before repeating the same diagnosis natively.
+`drill-helm.sh` runs without a terminal by default. For charts with a built-in admin it installs with `bootstrap.enabled=false` **only in the newly created local drill namespace**. A short-lived Pod runs the candidate's file-based `controlplane-bootstrap` against the empty drill database with a random password. It has no service account token. The script deletes that Pod and the fixture Secret before testing normal password login and browser sessions. The account disappears with the database. Older charts retain their original bootstrap Secret flow. Never use this procedure on an existing installation.
+
+To test real first login separately, run `ROCK_DRILL_FIRST_LOGIN=1 bash dev/k3s/drill-helm.sh "$candidate"` in a terminal with the usual image digest settings. Enter the initial admin password at the hidden prompt. On builds with CAPTCHA, open the temporary PNG and enter its five digits before the challenge expires. The drill checks that no session is granted before the change and that the old password then fails. For automated challenge expiry, refresh, failed attempts and replay protection run `go test -count=1 -run TestInitialPasswordChallenge ./internal/controlplane/httpapi` from `backend`. The drill flag is not a server or Helm setting. Neither persistent environment uses it.
+
+<a id="native-resource-reader-drill-r4-01-to-r4-04"></a>
+<a id="native-resource-reader-drill-r4-01-to-r4-07"></a>
+
+### Native resource reader drill (R4-01 to R4-13)
+
+Use the local K3s, Chromium and loopback registry as above. Mirror the v0.3.0 server, Headlamp and fault fixture as in the R3 drill. Package the candidate and build its matching server under a separate tag in `localhost:15002/rock-dev/rock-server`. Use local registry digests. Run each command separately. The upgrade starts with a real Headlamp reader, diagnoses the fault, upgrades without the proxy and revokes the trial identity before repeating the same diagnosis natively.
+
+For builds **after** RC.2 set `ROCK_DRILL_WORKSPACE=1` to require the Events directory entry, UID navigation and four-role event tests. Set `ROCK_DRILL_SCREENSHOTS` to a private directory for failure and recovery screenshots. After granting the local test reader, `bash dev/k3s/environments/check-events.sh` separately creates a temporary Deployment in `rock-test`, uses kubectl impersonation of its existing `rock-server` SA to correlate events with Pod UIDs and readiness, and deletes the Deployment. This probe does not use the browser or change accounts, database, or RBAC.
 
 ```bash
 export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...
 export ROCK_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright
-candidate=rock-0.4.0-rc.2.tgz
+candidate=rock-0.4.0-rc.3.tgz
 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_030_DIGEST=sha256:... ROCK_HEADLAMP_DIGEST=sha256:... bash dev/k3s/drill-helm.sh rock-0.3.0.tgz "$candidate"
 ROCK_RC2_DIGEST=sha256:... ROCK_DRILL_REQUIRE_METRICS=1 bash dev/k3s/drill-helm.sh rock-0.3.2-rc.2.tgz "$candidate"
@@ -156,9 +167,7 @@ ROCK_DRILL_MARIADB_DIGEST=$(.local/k3s/tools/crane digest --insecure "$mirror") 
   bash dev/k3s/drill-helm.sh "$candidate"
 ```
 
-The bundled drill overrides the image location only for the local mirror. For fresh installs starting with rc.3 enter the initial administrator password at the hidden prompt. The drill changes it to a random password, checks the absence of a bootstrap Secret and the projected server token, then verifies Pod replacement, upgrade, rollback and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC. Older charts still use the legacy fixture Secret.
-
-For development builds after rc.4, the first-login drill also requires a terminal and an operator to open the printed temporary PNG and enter the five digits within five minutes. The file is removed after input. Released rc.3 and rc.4 images still use the previous password confirmation flow.
+The bundled drill overrides the image location only for the local mirror. It uses the [disposable login](#disposable-login-and-first-login-coverage), checks the absence of a bootstrap Secret and the projected server token, then verifies Pod replacement, upgrade, rollback and PVC retention after uninstall. Cleanup deletes the temporary namespace including the test PVC.
 
 For the migration drill, obtain the original v0.3.1 release chart as `charts/rock-0.3.1.tgz` and verify its checksum. The drill starts the old database in an isolated namespace, stops the writer, verifies downgrade refusal, imports into a separate 12.3.2 volume, compares data and checks login and operation replay. It also tests a reinstall against the retained old volume. Do not use this test script for real data; see the [operator guide](../../charts/rock/README.md).
 

@@ -16,6 +16,7 @@ type ResourceReader interface {
 	Namespaces(uuid.UUID) ([]string, error)
 	List(context.Context, uuid.UUID, string, string) ([]resources.Workload, error)
 	ListInfrastructure(context.Context, uuid.UUID, string, string) ([]resources.Infrastructure, error)
+	ListEvents(context.Context, uuid.UUID, string) ([]resources.Event, error)
 	Diagnose(context.Context, uuid.UUID, string, string, string, uuid.UUID, string, string) (resources.Diagnostic, error)
 	Topology(context.Context, uuid.UUID, string, string, string, uuid.UUID) (resources.Topology, error)
 }
@@ -84,6 +85,9 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 	ns, kind, action, container := c.Param("namespace"), c.Param("kind"), c.Param("action"), c.Param("container")
 	var uid uuid.UUID
 	if action != "" {
+		if kind == "events" {
+			return nil, resources.ErrKind
+		}
 		uid, err = uuid.Parse(c.Param("uid"))
 		if err != nil || uid == uuid.Nil || uid.String() != c.Param("uid") || !resourceLabel.MatchString(ns) || (action == "logs") != (container != "") {
 			return nil, resources.ErrKind
@@ -137,9 +141,12 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 			data, err = d.Resources.Namespaces(team)
 		} else {
 			var items any
-			if resources.IsInfrastructure(kind) {
+			switch {
+			case kind == "events":
+				items, err = d.Resources.ListEvents(ctx, team, ns)
+			case resources.IsInfrastructure(kind):
 				items, err = d.Resources.ListInfrastructure(ctx, team, ns, kind)
-			} else {
+			default:
 				items, err = d.Resources.List(ctx, team, ns, kind)
 			}
 			if err == nil && action == "yaml" {

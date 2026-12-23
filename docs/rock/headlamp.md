@@ -41,11 +41,16 @@ Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间�
 - 暂缓删除 Headlamp。原生页面不加载嵌入页。兼容代理不受原生策略约束，非可信环境须停用代理并撤销专用 Token；回退不得静默重新打开管理员入口。
 - **不在 v0.4.0 范围内**：完整资源类型覆盖、Secret 明文、资源编辑、终端、多集群、监控体系扩建、平台管理工作台和 Docker Compose。
 
+### 工作区改版
+
+RC.2 后的[开发版工作区](resource-workspace.md)已通过[联合验收](evidence/R4-13.md)。主导航只由用户控制，资源目录固定展开。ReplicaSet 退出菜单但保留查询和拓扑。已有的对象事件接口不变。
+
 ### 迁移期原生只读接口
 
 配置和最小权限见 [Chart 说明](../../charts/rock/README.md#原生资源只读访问)。启用 `resourcePolicyConfigMap` 后，使用当前登录会话和匹配路径的 `X-Active-Team-Id`。普通列表对四种有效团队角色开放，不接受额外查询参数。
 
 - `GET /v1/teams/:team_id/resources/namespaces` 返回授权文件中的名称列表，不代表集群可达。空授权返回空数组。
+- 开发版新增 `GET /v1/teams/:team_id/resources/namespaces/:namespace/events`：四种团队角色可读，使用 Rock 服务账号的 `list events`。仅返回受支持对象的事件摘要，不含 Secret 引用或原始消息。根据目标 UID 重新定位，拒绝同名替换。
 - `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind` 返回 `items` 和 `observed_at`。支持 `pods`、`deployments`、`replicasets`、`statefulsets`、`daemonsets`、`jobs`、`cronjobs`、`services`、`ingresses`、`configmaps`、`secrets`、`persistentvolumeclaims`。查询前后校验 Namespace UID 和 Active 状态，返回前复核授权、会话和成员资格。只传允许字段，不含原始对象和凭证。
 - `configmaps` 和 `secrets` 仅使用 Kubernetes `PartialObjectMetadataList`，禁止协商回退，返回名称、UID、创建时间和删除中标记。Secret 需要对应 Namespace 的 `secret_metadata: true` 和单独的 `list secrets` 权限，默认拒绝。授权前注意：Kubernetes 本身不提供仅限 Secret 元数据的 RBAC，须评估服务账号能读取完整对象的风险。禁止通过后续 YAML、拓扑等接口绕过相同限制。
 - 请求 Kubernetes 最多 15 秒，每页请求 100 条、最多 25 页、每页上限 8 MiB。拒绝访问为 403，同名重建或游标失效为 409，超限为 413，配置或连接异常为 503；整次失败不返回半份列表。ConfigMap 投射存在传播延迟，紧急撤权需同步移除对应 RBAC 绑定。

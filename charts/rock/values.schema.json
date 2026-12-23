@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["image", "publicOrigin", "existingSecret", "mariadb", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
+  "required": ["image", "existingSecret", "mariadb", "migrations", "bootstrap", "service", "compatibility", "ingress", "headlamp"],
   "not": {"required": ["nginx"]},
   "if": {"properties": {
     "headlamp": {"properties": {"enabled": {"const": true}, "existingSecret": {"minLength": 1}}}
@@ -82,7 +82,7 @@
         "properties": {"tag": {"minLength": 1}, "digest": {"minLength": 1}}
       }
     },
-    "publicOrigin": {"type": "string", "minLength": 1},
+    "publicOrigin": {"type": "string"},
     "existingSecret": {"type": "string", "minLength": 1},
     "directDeployments": {"type": "boolean"},
     "runtimeObserver": {"type": "boolean"},

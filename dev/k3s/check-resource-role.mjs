@@ -28,6 +28,12 @@ const teams = await read('/v1/me/teams')
 const membership = teams.find(t => t.team_id === team)
 const root = id => `/v1/teams/${id}/resources/namespaces`
 const pods = `/${ns}/pods`
+if (process.env.ROCK_DRILL_WORKSPACE === '1') {
+  const events = `/${ns}/events`
+  await read(root(other) + events, 403, other)
+  const data = await read(root(team) + events, role === 'revoked' ? 403 : 200)
+  if (data) assert.ok(data.items.some(e => e.object.uid === uid && e.reason === 'Started'))
+}
 assert.ok(teams.some(t => t.team_id === other))
 assert.deepEqual(await read(root(other), 200, other), [])
 await read(root(other) + pods, 403, other)

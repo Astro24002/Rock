@@ -2,14 +2,18 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"rock/internal/controlplane/account"
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/resources"
 	"rock/internal/controlplane/team"
+	"rock/internal/controlplane/testkit"
 )
 
 type resourceStub struct {
@@ -50,6 +54,19 @@ func (r *resourceStub) ListInfrastructure(_ context.Context, id uuid.UUID, ns, k
 		r.afterRead()
 	}
 	return []resources.Infrastructure{{Name: "private-secret", UID: r.uid, Volume: "must-not-appear"}}, r.err
+}
+
+func (r *resourceStub) ListEvents(_ context.Context, id uuid.UUID, ns string) ([]resources.Event, error) {
+	r.calls++
+	require.Equal(r.t, httpTeamID, id)
+	require.Equal(r.t, "dev", ns)
+	if r.afterRead != nil {
+		r.afterRead()
+	}
+	return []resources.Event{{
+		UID: r.uid, DiagnosticEvent: resources.DiagnosticEvent{Type: "Warning", Reason: "BackOff", Count: 2, At: "2026-01-01T00:00:00Z"},
+		Object: resources.EventObject{Kind: "pods", Name: "private-pod", UID: httpMemberID},
+	}}, r.err
 }
 
 func (r *resourceStub) BeginResourceLog(_ context.Context, tid, actor, membership, pod uuid.UUID, ns, container string) (uuid.UUID, error) {
@@ -226,4 +243,110 @@ func TestResourceResponses(t *testing.T) {
 			require.NotContains(t, w.Body.String(), "private-")
 		}
 	}
+}
+
+func TestResourceNamespaceEvents(t *testing.T) {
+	path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/events"
+	headers := map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}}
+	const token = "Bearer valid-token"
+	for _, role := range []team.Role{team.RoleViewer, team.RoleDeveloper, team.RoleRelease, team.RoleAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			stub := &resourceStub{t: t, uid: uuid.New()}
+			r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
+				reader.membership.Membership.Role = role
+				d.Resources = stub
+				stub.afterRead = func() {
+					if stub.calls == 2 {
+						reader.membershipErr = team.ErrAccessDenied
+					}
+				}
+			}})
+			w := performRequest(r, "GET", path, token, headers)
+			require.Equal(t, 200, w.Code)
+			require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+			data := decodeBody(t, w)["data"].(map[string]any)
+			require.Len(t, data, 2)
+			_, err := time.Parse(time.RFC3339, data["observed_at"].(string))
+			require.NoError(t, err)
+			require.Equal(t, []any{map[string]any{
+				"uid": stub.uid.String(), "at": "2026-01-01T00:00:00Z", "type": "Warning", "reason": "BackOff", "count": float64(2),
+				"object": map[string]any{"kind": "pods", "name": "private-pod", "uid": httpMemberID.String()},
+			}}, data["items"])
+			for range 2 {
+				w = performRequest(r, "GET", path, token, headers)
+				require.Equal(t, 403, w.Code)
+				requireJSONError(t, w, "TEAM_ACCESS_DENIED")
+				require.NotContains(t, w.Body.String(), "private-pod")
+			}
+			require.Equal(t, 2, stub.calls)
+		})
+	}
+}
+
+func TestResourceEventRequests(t *testing.T) {
+	stub := &resourceStub{t: t, uid: uuid.New()}
+	r := newTestRouter(t, fixture{configure: func(_ *fakeReader, d *httpapi.Dependencies) { d.Resources = stub }})
+	path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/events"
+	headers := map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}}
+	const token = "Bearer valid-token"
+	require.Equal(t, 401, performRequest(r, "GET", path, "", headers).Code)
+	require.Equal(t, 400, performRequest(r, "GET", path, token, nil).Code)
+	require.Equal(t, 400, performRequest(r, "GET", path, token, map[string][]string{"X-Active-Team-Id": {uuid.NewString()}}).Code)
+	require.Equal(t, 405, performRequest(r, "POST", path, token, headers).Code)
+	for _, query := range []string{"?watch=true", "?continue=next", "?fieldSelector=involvedObject.uid%3D" + stub.uid.String()} {
+		w := performRequest(r, "GET", path+query, token, headers)
+		require.Equal(t, 400, w.Code)
+		requireJSONError(t, w, "INVALID_RESOURCE_QUERY")
+	}
+	for _, action := range []string{"yaml", "logs/app", "topology", "metrics", "events"} {
+		w := performRequest(r, "GET", path+"/e/"+stub.uid.String()+"/"+action, token, headers)
+		require.Equal(t, 400, w.Code, action)
+		requireJSONError(t, w, "INVALID_RESOURCE_KIND")
+	}
+	require.Zero(t, stub.calls)
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{resources.ErrDenied, 403, "RESOURCE_ACCESS_DENIED"}, {resources.ErrRBAC, 403, "RESOURCE_READER_DENIED"},
+		{resources.ErrChanged, 409, "RESOURCE_CHANGED"}, {resources.ErrLimit, 413, "RESOURCE_LIMIT"},
+		{errors.New("private-error"), 503, "RESOURCE_UNAVAILABLE"},
+	} {
+		stub.err = tc.err
+		w := performRequest(r, "GET", path, token, headers)
+		require.Equal(t, tc.status, w.Code)
+		requireJSONError(t, w, tc.code)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.NotContains(t, w.Body.String(), "private-")
+	}
+}
+
+type resourceSessions struct {
+	account.Store
+	revoked bool
+}
+
+func (s *resourceSessions) FindBrowserSession(context.Context, [32]byte, time.Time) (account.Session, error) {
+	if s.revoked {
+		return account.Session{}, account.ErrInvalidSession
+	}
+	return account.Session{UserID: httpUserID, ExpiresAt: httpNow.Add(time.Hour)}, nil
+}
+
+func TestResourceEventsSessionRevokedDuringRead(t *testing.T) {
+	sessions := &resourceSessions{}
+	stub := &resourceStub{t: t, uid: uuid.New(), afterRead: func() { sessions.revoked = true }}
+	r := newTestRouter(t, fixture{configure: func(_ *fakeReader, d *httpapi.Dependencies) {
+		d.Accounts = &account.Service{Store: sessions, Clock: testkit.FixedClock{Time: httpNow}}
+		d.Resources = stub
+	}})
+	path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/events"
+	w := performRequest(r, "GET", path, "", map[string][]string{
+		"Cookie": {"rock_session=" + base64.RawURLEncoding.EncodeToString(make([]byte, 32))}, "X-Active-Team-Id": {httpTeamID.String()},
+	})
+	require.Equal(t, 1, stub.calls)
+	require.Equal(t, 401, w.Code)
+	requireJSONError(t, w, "AUTHENTICATION_REQUIRED")
+	require.NotContains(t, w.Body.String(), "private-pod")
 }

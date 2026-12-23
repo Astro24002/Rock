@@ -156,6 +156,13 @@ repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astr
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
 fresh = render(chart, *external)
+optional_origin = not chart.endswith('.tgz') or (candidate.startswith('0.4.') and candidate not in ('0.4.0-rc.1', '0.4.0-rc.2'))
+if optional_origin:
+    for objects in (fresh, render(chart, 'publicOrigin='), render(chart, 'publicOrigin=null'),
+                    render(chart, 'ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert')):
+        server, = objects['Deployment', 'rock-server']['template']['spec']['containers']
+        assert {'name': 'ROCK_CONTROL_PLANE_PUBLIC_ORIGIN', 'value': ''} in server['env']
+    render(chart, 'publicOrigin=/', reject=True)
 expected = {('Deployment', 'rock-server'), ('Service', 'rock-server'),
             ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
 if builtin:
@@ -275,7 +282,7 @@ if candidate != '0.2.0':
         render(chart, bad, reject=True)
 for bad in ('nginx.enabled=false', 'service.port=0', 'service.port=65536',
             'compatibility.legacyApi=true', 'ingress.enabled=true',
-            'ingress.enabled=true,ingress.host=other.example.com,ingress.tlsSecretName=cert',
+            'ingress.enabled=true,ingress.host=other.example.com,ingress.tlsSecretName=cert,publicOrigin=https://rock.example.com',
             'ingress.enabled=true,ingress.host=rock.example.com,publicOrigin=https://rock.example.com',
             'image.digest=bad', 'image.tag=test,image.digest=' + digest):
     render(chart, bad, reject=True)

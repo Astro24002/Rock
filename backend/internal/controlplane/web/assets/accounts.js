@@ -119,7 +119,7 @@ const membershipUI=(()=>{
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&accountMenu.open){accountMenu.open=false;$('#account-menu-toggle').focus();}});
   document.addEventListener('rock-navigation',()=>{accountMenu.open=false;});
   function feedback(selector,message,error=false){const box=$(selector);box.hidden=!message;box.className='inline-feedback '+(error?'error':'success');box.textContent=message;if(error&&!box.closest('[data-page]').hidden)box.focus();}
-  function message(result){return {INVALID_CREDENTIALS:'邮箱或密码不正确。',LOGIN_RATE_LIMITED:'登录尝试过多，请稍后再试。',ACCOUNT_EXISTS:'邮箱或资源用户名已被使用。',TEAM_SLUG_ALREADY_EXISTS:'团队标识已存在，请使用其他标识。',INVALID_COMMAND:'请检查输入内容。',INVALID_ORIGIN:'请求来源与平台地址不一致，请使用平台配置的访问地址。'}[result.payload?.error?.code]||authMessage(result);}
+  function message(result){return {INVALID_CREDENTIALS:'邮箱或密码不正确。',LOGIN_RATE_LIMITED:'登录尝试过多，请稍后再试。',ACCOUNT_EXISTS:'邮箱或资源用户名已被使用。',TEAM_SLUG_ALREADY_EXISTS:'团队标识已存在，请使用其他标识。',INVALID_COMMAND:'请检查输入内容。',INVALID_ORIGIN:'请求来源与平台地址不一致，请使用平台配置的访问地址。',INVALID_CSRF:'请求安全校验失败，请刷新页面后重试。'}[result.payload?.error?.code]||authMessage(result);}
   function controls(){
     $('#admin-access').hidden=allowed();$('#admin-content').hidden=!allowed();$('#refresh-admin-health').disabled=!allowed();
     $('#system-config-access').hidden=allowed();$('#system-config-content').hidden=!allowed();

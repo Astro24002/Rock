@@ -3,7 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Activity, ArrowLeft, Box, Building2, ChevronDown, ChevronRight, Cloud, CodeXml, Database,
-  FolderGit2, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Menu, Monitor, Package,
+  FolderGit2, HeartPulse, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Menu, Monitor, Package,
+  PanelLeftClose, PanelLeftOpen,
   Rocket, Search, Server, Settings2, ShieldCheck, Terminal, UserRound, Users, Workflow, X,
 } from '@lucide/vue'
 import { request, message } from '../api/client'
@@ -12,13 +13,24 @@ import { useSession } from './session'
 import TeamPicker from './TeamPicker.vue'
 
 const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Cloud, Database, FolderGit2,
-  KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Terminal, Users, Workflow}
+  HeartPulse, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Settings2, Terminal, Users, Workflow}
 const session = useSession()
 const route = useRoute()
 const router = useRouter()
 const status = ref('pending')
 const compact = matchMedia('(max-width: 760px)')
 const sidebar = ref(!compact.matches)
+const navKey = computed(() => session.user?.id ? 'rock.nav.collapsed.v1.' + session.user.id : '')
+const collapsed = ref(false)
+watch(navKey, key => {
+  collapsed.value = false
+  try { if (key) collapsed.value = localStorage.getItem(key) === 'true' } catch { /* optional */ }
+}, {immediate:true})
+function toggleNav() {
+  if (!navKey.value || compact.matches) return
+  collapsed.value = !collapsed.value
+  try { localStorage.setItem(navKey.value, String(collapsed.value)) } catch { /* Keep the in-page choice. */ }
+}
 const account = ref<HTMLDetailsElement>()
 const search = ref<HTMLDialogElement>()
 const query = ref('')
@@ -90,13 +102,15 @@ onMounted(async () => {
 watch(() => route.path, () => {
   if (compact.matches) sidebar.value = false
   search.value?.close()
+})
+watch([() => route.path, collapsed, sidebar], () => {
   nextTick(() => document.querySelector('.side-link.active')?.scrollIntoView({block:'nearest'}))
 }, {immediate:true})
 </script>
 
 <template>
   <a class="skip-link" href="#main">跳至主要内容</a>
-  <div class="app-shell" @keydown.esc="compact.matches && (sidebar = false)">
+  <div class="app-shell" :class="{'nav-collapsed':collapsed}" @keydown.esc="compact.matches && (sidebar = false)">
     <header class="topbar">
       <RouterLink class="brand" to="/workbench"><Layers /><strong>Rock</strong></RouterLink>
       <TeamPicker @pick="pick" />
@@ -125,18 +139,22 @@ watch(() => route.path, () => {
       </div>
     </dialog>
     <aside id="sidebar" class="sidebar" aria-label="页面导航" :hidden="!sidebar">
-      <nav class="side-nav">
-        <RouterLink class="side-link" active-class="active" to="/workbench"><LayoutDashboard aria-hidden="true" />工作台</RouterLink>
+      <nav class="side-nav" id="main-nav" aria-label="主导航">
+        <RouterLink class="side-link" active-class="active" to="/workbench"><LayoutDashboard aria-hidden="true" /><span class="side-label">工作台</span></RouterLink>
         <div v-for="group in groups" :key="group.name" class="nav-group" :id="group.name === '团队管理' ? 'team-admin-navigation' : undefined">
           <h2 class="nav-group-title">{{ group.name }}</h2>
           <div :id="group.name === '研发中心' ? 'nav-dev' : undefined">
             <template v-for="link in group.links" :key="link.path">
-              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}<small v-if="link.feature === 'headlamp'">兼容</small></RouterLink>
-              <a v-else class="side-link" :href="link.path"><component :is="icons[link.icon!]" aria-hidden="true" />{{ link.label }}<span v-if="link.path === '/system/status'" id="api-summary-dot" class="state-dot" :class="status" :title="status === 'success' ? '服务就绪' : status === 'error' ? '服务未就绪' : '检查中'"></span></a>
+              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" /><span class="side-label">{{ link.label }}<small v-if="link.feature === 'headlamp'">兼容</small></span></RouterLink>
+              <a v-else class="side-link" :href="link.path"><component :is="icons[link.icon!]" aria-hidden="true" /><span class="side-label">{{ link.label }}</span><span v-if="link.path === '/system/status'" id="api-summary-dot" class="state-dot" :class="status" :title="status === 'success' ? '服务就绪' : status === 'error' ? '服务未就绪' : '检查中'"></span></a>
             </template>
           </div>
         </div>
       </nav>
+      <button id="nav-collapse" type="button" aria-controls="main-nav" :aria-expanded="!collapsed"
+        :aria-label="collapsed ? '展开主导航' : '收起主导航'" :disabled="!navKey" @click="toggleNav">
+        <PanelLeftOpen v-if="collapsed" aria-hidden="true" /><PanelLeftClose v-else aria-hidden="true" />
+      </button>
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">

@@ -24,6 +24,7 @@ import (
 )
 
 func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
+	t.Setenv("ROCK_CONTROL_PLANE_PUBLIC_ORIGIN", "http://example.com")
 	now := time.Now().UTC()
 	clock := &testkit.FixedClock{Time: now}
 	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared&_foreign_keys=on"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})

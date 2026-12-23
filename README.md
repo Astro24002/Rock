@@ -57,8 +57,10 @@ The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.
 
 [v0.4.0-rc.2](docs/rock/releases/v0.4.0-rc.2.md) shows **Runtime → Resource Management** alongside Headlamp. The native workspace uses Rock's ServiceAccount and [namespace grants and RBAC](charts/rock/README.md#原生资源只读访问). Without grants it shows setup information. Pod logs and Secret metadata are opt-in per namespace. Server logs go to stdout as timestamped JSON; set Helm `logLevel` to `debug`, `info` (default), `warn` or `error`.
 
+[v0.4.0-rc.3](docs/rock/releases/v0.4.0-rc.3.md) adds a fixed Kubernetes directory, filtered namespace events with UID-based navigation, and on-demand delivery links. The main navigation remembers each user's preference. `publicOrigin` now defaults to empty; set an explicit HTTPS origin for production.
+
 > [!WARNING]
-> Since rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. Connecting Headlamp disables self-registration, but **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
+> Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. Connecting Headlamp disables self-registration, but **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 
 ## Optional development sandboxes
 

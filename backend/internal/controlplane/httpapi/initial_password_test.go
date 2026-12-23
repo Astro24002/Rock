@@ -41,6 +41,54 @@ func (s *firstLoginStore) SaveBrowserSession(context.Context, account.Session) e
 	return nil
 }
 
+func TestOptionalPlatformOrigin(t *testing.T) {
+	hash, err := account.HashPassword("login-test")
+	require.NoError(t, err)
+	store := &firstLoginStore{credential: account.Credential{
+		User: identity.User{ID: uuid.New(), Status: identity.UserStatusActive}, PasswordHash: hash,
+	}}
+	const lan = "http://10.0.0.1:31887"
+	for _, tc := range []struct {
+		name, configured, site, csrf string
+		origins                      []string
+		wantError                    string
+		secure                       bool
+	}{
+		{"unconfigured behind proxy", "", "same-origin", "1", []string{lan}, "", false},
+		{"unconfigured no header", "", "", "1", nil, "", false},
+		{"TLS termination", "", "same-origin", "1", []string{"https://rock.example.com"}, "", true},
+		{"missing CSRF", "", "", "", []string{lan}, "INVALID_CSRF", false},
+		{"cross-site", "", "cross-site", "1", []string{lan}, "INVALID_CSRF", false},
+		{"configured", lan, "", "1", []string{lan}, "", false},
+		{"wrong port", lan, "", "1", []string{"http://10.0.0.1:31888"}, "INVALID_ORIGIN", false},
+		{"missing origin", lan, "", "1", nil, "INVALID_ORIGIN", false},
+		{"duplicate origin", lan, "", "1", []string{lan, lan}, "INVALID_ORIGIN", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &loginHandlers{handlers: handlers{publicOrigin: tc.configured, accounts: &account.Service{Store: store, Clock: &testkit.FixedClock{Time: time.Now()}}}}
+			r := gin.New()
+			r.POST("/login", h.login)
+			req := httptest.NewRequest("POST", "http://rock-server/login", bytes.NewBufferString(`{"email":"user@example.com","password":"login-test"}`))
+			for _, origin := range tc.origins {
+				req.Header.Add("Origin", origin)
+			}
+			req.Header.Set("Sec-Fetch-Site", tc.site)
+			req.Header.Set("X-Rock-CSRF", tc.csrf)
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if tc.wantError != "" {
+				require.Equal(t, 403, w.Code)
+				require.Contains(t, w.Body.String(), tc.wantError)
+				require.Empty(t, w.Result().Cookies())
+				return
+			}
+			require.Equal(t, 200, w.Code)
+			require.Len(t, w.Result().Cookies(), 1)
+			require.Equal(t, tc.secure, w.Result().Cookies()[0].Secure)
+		})
+	}
+}
+
 func TestInitialPasswordChallenge(t *testing.T) {
 	clock := &testkit.FixedClock{Time: time.Now()}
 	hash, err := account.HashPassword("initial-test")
@@ -49,7 +97,8 @@ func TestInitialPasswordChallenge(t *testing.T) {
 		User:         identity.User{ID: uuid.New(), Email: account.DefaultAdminEmail, ResourceUsername: "admin", Status: identity.UserStatusActive},
 		PasswordHash: "initial:" + hash, Version: 1,
 	}}
-	h := &loginHandlers{handlers: handlers{accounts: &account.Service{Store: store, Clock: clock}}, pending: make(map[[32]byte]initialChange)}
+	const origin = "http://example.com"
+	h := &loginHandlers{handlers: handlers{accounts: &account.Service{Store: store, Clock: clock}, publicOrigin: origin}, pending: make(map[[32]byte]initialChange)}
 	r := gin.New()
 	r.POST("/login", h.login)
 	r.POST("/change", h.initialPassword)
@@ -62,7 +111,6 @@ func TestInitialPasswordChallenge(t *testing.T) {
 		r.ServeHTTP(w, req)
 		return w
 	}
-	const origin = "http://example.com"
 	challenge := func(w *httptest.ResponseRecorder, code string) string {
 		t.Helper()
 		require.Empty(t, w.Result().Cookies())

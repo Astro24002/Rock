@@ -71,7 +71,7 @@ backend/Dockerfile.controlplane   保留文件位置，构建上下文改为仓�
 
 ### 用户与团队
 
-1. 同源 `rock_session` 继续由服务端设置，保留 HttpOnly、SameSite、HTTPS Secure、Origin 及 `X-Rock-CSRF` 校验。通用客户端区分 401、403、409 和网络结果未知。写命令按现有接口要求附 `Idempotency-Key`，响应中保留 `request_id` 和 `operation_id`；超时先查记录，无自动重提交。
+1. 同源 `rock_session` 继续由服务端设置，保留 HttpOnly、SameSite、HTTPS Secure 和 `X-Rock-CSRF` 校验。仅配置 `publicOrigin` 时额外校验固定来源。通用客户端区分 401、403、409 和网络结果未知。写命令按现有接口要求附 `Idempotency-Key`，响应中保留 `request_id` 和 `operation_id`；超时先查记录，无自动重提交。
 2. 先取 `/v1/me` 和 `/v1/me/teams`。仅在有效成员内恢复路径指定团队或 `sessionStorage` 的 `rock.current-team.<userID>`；过期或越权深链提示无权，不把原资源 ID 带入另一个团队。无选择显示“尚未选择”。只存团队偏好，不落盘会话、凭证、日志和审批内容。
 3. 路径团队与 `X-Active-Team-Id` 同源生成。切团队或注销时取消旧请求、轮询，清空缓存和未提交弹窗；按会话与团队代次拒绝迟到响应。团队管理员、开发人员、发布负责人、只读成员沿用现有权限组合；平台管理员不自动拥有发布审批权。
 
@@ -89,7 +89,7 @@ Chart 的版本和 `appVersion` 随 v0.2.0 一起发布，不覆盖旧包。去�
 
 ```yaml
 # 新安装的目标值示例，非 v0.1.0 参数
-publicOrigin: http://127.0.0.1:8090
+publicOrigin: ""              # 留空不限制固定平台地址
 image:
   repository: rock-server
   tag: ""                     # 缺省取 appVersion
@@ -114,7 +114,8 @@ runtimeLogs: false
 ```
 
 - 更新 `values.schema.json`：禁止遗留 `nginx`、无效端口、错误布尔值和标签摘要冲突。保留已有的 `imagePullSecrets`、资源、账号、验证策略、遥测和运行开关，不随重置误关或误开。服务账号不自动扩大权限。
-- Ingress 只支持根路径 `/`、`Prefix` 和单一 HTTPS 主机，后端引用实际 Service 名和端口。启用时必填 host、现存 TLS Secret 名并校验 `publicOrigin` 同源；证书管理、访问策略和 Ingress Controller 归集群。外部已有网关时保留 `ingress.enabled=false`。直接 HTTP 仅支持回环开发入口和显式配置的可信内网 RFC1918 IPv4 测试入口，不创建 NodePort。登录和会话写操作仍校验唯一匹配的 Origin 和 `X-Rock-CSRF: 1`，不从转发头推断可信地址。
+- Ingress 只支持根路径 `/`、`Prefix` 和单一 HTTPS 主机，后端引用实际 Service 名和端口。启用时必填 host、现存 TLS Secret 名；若设置 `publicOrigin` 则必须同源。证书管理、访问策略和 Ingress Controller 归集群。外部已有网关时保留 `ingress.enabled=false`。不创建 NodePort。
+- [平台地址](../../charts/rock/README.md#访问)默认留空，Rock 写请求不按 Host 或转发头推断地址。非空时要求唯一且完全匹配的 Origin；显式 HTTP 地址限定回环和可信内网 RFC1918 IPv4。未配置地址也要求 `X-Rock-CSRF: 1` 并拒绝明确的跨源 Fetch Metadata。Headlamp 代理和 Sandbox 域名隔离另行校验。
 - `compatibility.legacyApi=true` 时保留原 `rock.apiName` 算法（含数字开头 release）、旧 Deployment 名、Service 名和 `component: api` selector，`service.port` 必须显式为 `8090`。新装使用同样的前缀规则和 `-server` 后缀，selector 为 `component: server`。版本标签永不进入 selector。不得在同一 release 的后续升级中切换两种模式。
 
 ### 从 v0.1.0 升级

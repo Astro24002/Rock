@@ -20,12 +20,22 @@ import (
 // This adapter is only for the single-cluster trial. Rock APIs never use its token.
 func registerHeadlamp(router *gin.Engine, d Dependencies) {
 	upstream, err := url.Parse(d.HeadlampURL)
-	origin, originErr := url.Parse(d.PublicOrigin)
-	if err != nil || originErr != nil || d.Accounts == nil || d.Identity == nil || origin.Host == "" ||
+	configured, originErr := url.Parse(d.PublicOrigin)
+	if err != nil || originErr != nil || d.Accounts == nil || d.Identity == nil || (d.PublicOrigin != "" && configured.Host == "") ||
 		upstream.Hostname() == "" || upstream.User != nil || upstream.Path != "" || upstream.RawQuery != "" ||
 		upstream.Fragment != "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
 		router.Any("/headlamp/*path", func(c *gin.Context) { c.Status(http.StatusServiceUnavailable) })
 		return
+	}
+	proxyOrigin := func(r *http.Request) *url.URL {
+		if d.PublicOrigin != "" {
+			return configured
+		}
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		return &url.URL{Scheme: scheme, Host: r.Host}
 	}
 	transport := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -36,6 +46,7 @@ func registerHeadlamp(router *gin.Engine, d Dependencies) {
 	// before reusing the normal cookie-only authentication and active-user check.
 	guard := func(c *gin.Context) {
 		r := c.Request
+		origin := proxyOrigin(r)
 		upgrade := r.Header.Get("Upgrade")
 		site := r.Header.Get("Sec-Fetch-Site")
 		requireOrigin := upgrade != "" || (r.Method != "GET" && r.Method != "HEAD")
@@ -45,9 +56,9 @@ func registerHeadlamp(router *gin.Engine, d Dependencies) {
 				return
 			}
 		}
-		if r.Host != origin.Host || (site != "" && site != "same-origin" && site != "none") ||
+		if r.Host == "" || r.Host != origin.Host || (site != "" && site != "same-origin" && site != "none") ||
 			(upgrade != "" && !strings.EqualFold(upgrade, "websocket")) ||
-			((requireOrigin || len(r.Header.Values("Origin")) != 0) && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != d.PublicOrigin)) ||
+			((requireOrigin || len(r.Header.Values("Origin")) != 0) && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != origin.String())) ||
 			strings.Contains(r.URL.Path, `\`) || path.Clean(r.URL.Path) != strings.TrimSuffix(r.URL.Path, "/") {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
@@ -56,6 +67,7 @@ func registerHeadlamp(router *gin.Engine, d Dependencies) {
 	}
 	proxy := func(c *gin.Context) {
 		r := c.Request
+		origin := proxyOrigin(r)
 		current := sessionFrom(c)
 		raw, _ := c.Cookie(browserCookie)
 		token, err := headlampToken(d.HeadlampTokenFile)

@@ -1,24 +1,229 @@
-// Read-only browser check against the running development control plane.
+// Read-only against a running control plane, or --preferences for offline checks after frontend-build.
 'use strict';
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const {chromium} = require(process.env.ROCK_PLAYWRIGHT_MODULE || 'playwright');
 const local = process.env.ROCK_NAV_FIXTURE || path.resolve(__dirname, '../../.local/controlplane-dev');
-const base = process.env.ROCK_CONSOLE_URL || 'http://127.0.0.1:8090';
-const password = fs.readFileSync(local + '/login-password.txt', 'utf8').trim();
-const {team,user} = JSON.parse(fs.readFileSync(local + '/bootstrap.json', 'utf8'));
+const offline = process.argv.includes('--preferences');
+const base = offline ? 'http://nav.test' : process.env.ROCK_CONSOLE_URL || 'http://127.0.0.1:8090';
+let password;
 const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environments', '/team/members', '/team/environments', '/team/discovery', '/runtime', '/observability', '/settings/models', '/settings/credentials', '/settings/ssh-keys', '/settings/identity', '/admin', '/admin/users', '/admin/teams', '/admin/settings', '/system/status', '/system/commands', '/system/requests'];
+
+async function assertVisiblePage(page, route) {
+  await page.waitForURL(base + route);
+  // The resource section uses display:contents when its directory is present.
+  const section = `[data-page="${route}"]`;
+  await page.locator(route === '/runtime/resources' ? `${section} .resource-heading` : `${section}:visible`).first().waitFor();
+  const visible = page.locator('[data-page]:not(.resource-workspace):visible, .resource-workspace:has(.resource-heading:visible)');
+  assert.deepEqual(await visible.evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.page))]), [route]);
+}
+
+async function assertNav(page, collapsed) {
+  const {width, height} = page.viewportSize();
+  const button = page.getByRole('button', {name:collapsed ? '展开主导航' : '收起主导航', exact:true});
+  await button.waitFor();
+  assert.equal(await button.getAttribute('aria-expanded'), String(!collapsed));
+  assert.equal(await button.getAttribute('aria-controls'), 'main-nav');
+  assert.equal(await page.locator('#sidebar-toggle').isVisible(), false);
+  const side = await page.locator('#sidebar').boundingBox(), main = await page.locator('#main').boundingBox();
+  assert.equal(side.width, collapsed ? 56 : width <= 1200 ? 195 : 208);
+  assert.equal(main.x, side.width);
+  assert.equal(main.x + main.width, width);
+  const box = await button.boundingBox();
+  assert.ok(box.y + box.height <= height && box.y + box.height >= height - 8);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function checkDesktop(page) {
+  const links = page.locator('.side-link:visible');
+  const icons = await links.evaluateAll(nodes => nodes.map(n => n.querySelector('svg[aria-hidden="true"]').innerHTML));
+  assert.equal(icons.length, 20);
+  assert.equal(new Set(icons).size, icons.length, 'each destination needs a distinct icon');
+  const button = page.locator('#nav-collapse');
+  let toggles = 0;
+  for (const [width,height] of [[1200,720],[1280,720],[1366,768],[1440,900],[1920,1080]]) {
+    await page.setViewportSize({width,height});
+    for (const collapsed of [false,true]) {
+      await assertNav(page, collapsed);
+      assert.equal(await links.count(), icons.length);
+      assert.equal(await page.locator('.nav-group-title:visible').count(), collapsed ? 0 : 5);
+      assert.ok(await page.locator('#main-nav').evaluate(nav => nav.scrollHeight <= nav.clientHeight && nav.scrollWidth <= nav.clientWidth),
+        `navigation overflow at ${width}x${height}, collapsed=${collapsed}`);
+      assert.equal(await page.locator('.side-link.active[aria-current="page"]').count(), 1);
+      await links.last().focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await button.evaluate(node => node === document.activeElement));
+      await page.keyboard.press(collapsed ? 'Space' : 'Enter');
+      toggles++;
+    }
+  }
+  await button.click();
+  const resource = page.getByRole('navigation', {name:'主导航'}).getByRole('link', {name:'资源管理'});
+  await resource.hover();
+  const tip = resource.locator('.side-label');
+  assert.ok((await tip.boundingBox()).x > 56);
+  await page.mouse.move(400, 80);
+  await page.locator('.side-link[href="/runtime"]').focus();
+  await page.keyboard.press('Tab');
+  assert.ok(await resource.evaluate(node => node === document.activeElement));
+  assert.ok((await tip.boundingBox()).x > 56);
+  await page.setViewportSize({width:390,height:844});
+  await page.click('#sidebar-toggle');
+  await page.locator('.nav-group-title').first().waitFor();
+  assert.equal(await button.isVisible(), false);
+  await page.keyboard.press('Escape');
+  await page.locator('#sidebar').waitFor({state:'hidden'});
+  await page.setViewportSize({width:1280,height:720});
+  await assertNav(page, true);
+  assert.equal(await page.evaluate(() => window.navWrites), toggles + 1, 'only manual toggles write preferences');
+}
+
+// Isolate account and role changes from the live development fixture. No extra users or teams required.
+async function checkPreferences(browser) {
+  const page = await browser.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  if (offline) {
+    const dist = path.resolve(__dirname, '../../frontend/dist');
+    const legacy = path.resolve(__dirname, '../../backend/internal/controlplane/web/assets');
+    await page.route('**/*', route => {
+      const {origin, pathname} = new URL(route.request().url());
+      if (origin !== base) return route.abort();
+      if (pathname === '/healthz' || pathname === '/readyz') return route.fulfill({json:{}});
+      if (pathname === '/login') return route.fulfill({path:dist + '/index.html'});
+      if (pathname === '/workbench' || pathname === '/runtime/resources') return route.fulfill({path:dist + '/console.html'});
+      if (pathname === '/projects') return route.fulfill({path:legacy + '/index.html'});
+      return route.fulfill({path:(pathname.startsWith('/assets/') ? dist : legacy) + pathname});
+    });
+  }
+  const teams = ['admin','developer','release_manager','viewer'].map(role => ({team_id:role, name:role, role}));
+  let id = 'first', signedIn = true;
+  await page.route('**/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/v1/auth/logout') signedIn = false;
+    if (path === '/v1/auth/login') signedIn = true;
+    if (path === '/v1/auth/session' && !signedIn) return route.fulfill({status:401, json:{}});
+    const data = path === '/v1/auth/session' ? {session_id:'nav'} : path === '/v1/me/teams' ? teams :
+      path === '/v1/me' ? {id, display_name:id, headlamp:id === 'first'} : [];
+    return route.fulfill({json:{data}});
+  });
+  await page.addInitScript(() => {
+    window.navWrites = 0;
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key.startsWith('rock.nav.collapsed.v1.')) window.navWrites++;
+      return set.call(this, key, value);
+    };
+  });
+  const read = key => page.evaluate(key => localStorage.getItem('rock.nav.collapsed.v1.' + key), key);
+  async function switchAccount(next) {
+    await page.click('#account-menu-toggle');
+    await page.click('#logout-button');
+    await page.waitForURL(base + '/login');
+    assert.equal(signedIn, false);
+    id = next;
+    await page.fill('#login-email', `${id}@example.invalid`);
+    await page.fill('#login-password', 'fixture');
+    await page.click('#login-submit');
+    await assertVisiblePage(page, '/workbench');
+    await page.locator('#account-display-name').filter({hasText:id}).waitFor();
+  }
+  async function visit(path) {
+    await page.goto(base + path);
+    await assertVisiblePage(page, path);
+    await page.locator('#account-display-name').filter({hasText:id}).waitFor();
+    await page.locator('#nav-collapse:enabled').waitFor();
+  }
+  async function select(role) {
+    await page.click('#team-switch-trigger');
+    await page.click(`[data-team-option="${role}"]`);
+    assert.equal(await page.locator('#team-select').inputValue(), role);
+    assert.equal(await page.locator('#team-admin-navigation').isVisible(), role === 'admin');
+  }
+  for (const path of ['/workbench','/projects']) {
+    await visit(path);
+    await assertNav(page, false);
+    await select('admin');
+    await checkDesktop(page);
+    assert.equal(await read(id), 'true');
+    const writes = await page.evaluate(() => window.navWrites);
+    for (const role of ['viewer','developer','release_manager','admin']) {
+      await select(role);
+      await assertNav(page, true);
+    }
+    assert.equal(await page.evaluate(() => window.navWrites), writes, 'team changes must not write preferences');
+    await page.reload();
+    await assertNav(page, true);
+    assert.equal(await page.evaluate(() => window.navWrites), 0, 'reload must not write preferences');
+    await page.click('#nav-collapse');
+    assert.equal(await read(id), 'false');
+  }
+  await page.click('#nav-collapse');
+  for (const route of ['/runtime/resources','/workbench','/projects']) {
+    await page.click(`.side-link[href="${route}"]`);
+    await assertVisiblePage(page, route);
+    await assertNav(page, true);
+    assert.equal(await page.locator('#team-select').inputValue(), 'admin');
+    if (route === '/runtime/resources') {
+      assert.equal(await page.evaluate(() => window.navWrites), 0);
+      await page.reload();
+      await assertVisiblePage(page, route);
+      await assertNav(page, true);
+      await page.click('#nav-collapse');
+      await assertNav(page, false);
+      await page.locator('.resource-nav').waitFor();
+      await page.click('#nav-collapse');
+      await assertNav(page, true);
+      assert.ok(await page.locator('.resource-nav').isVisible());
+    }
+  }
+  await switchAccount('second');
+  await assertNav(page, false);
+  assert.equal(await read(id), null);
+  assert.equal(await page.locator('.side-link[href="/runtime/headlamp"]').isVisible(), false);
+  await page.evaluate(() => localStorage.setItem('rock.nav.collapsed.v1.second', 'broken'));
+  for (const path of ['/projects','/workbench']) {
+    await visit(path);
+    await assertNav(page, false);
+    assert.equal(await read(id), 'broken');
+  }
+  await page.click('#nav-collapse');
+  await page.click('#nav-collapse');
+  assert.equal(await read(id), 'false');
+  await switchAccount('first');
+  await assertNav(page, true);
+  await visit('/projects');
+  await assertNav(page, true);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {get() { throw new DOMException('Blocked', 'SecurityError'); }});
+  });
+  for (const path of ['/workbench','/projects']) {
+    await visit(path);
+    await assertNav(page, false);
+    await page.click('#nav-collapse');
+    await select('viewer');
+    await assertNav(page, true);
+    await page.click('#nav-collapse');
+    await assertNav(page, false);
+  }
+  await page.close();
+  assert.deepEqual(errors, []);
+}
 
 (async () => {
   const browser = await chromium.launch({headless: true, args: ['--no-sandbox']});
   try {
+    if (offline) {
+      await checkPreferences(browser);
+      console.log('Passed: offline navigation preferences in both shells.');
+      return;
+    }
+    password = fs.readFileSync(local + '/login-password.txt', 'utf8').trim();
+    const {team,user} = JSON.parse(fs.readFileSync(local + '/bootstrap.json', 'utf8'));
     const page = await browser.newPage({viewport: {width: 1440, height: 1000}}), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     async function assertPage(route) {
-      await page.waitForURL(base + route);
-      await page.locator(`[data-page="${route}"]:visible`).first().waitFor();
+      await assertVisiblePage(page, route);
       if(route==='/admin')await page.locator('#admin-content').waitFor();
       if(route.startsWith('/admin/'))await page.locator(route==='/admin/users'?'#accounts-content':route==='/admin/teams'?'#teams-content':'#system-config-content').waitFor();
-      assert.deepEqual(await page.locator('[data-page]:visible').evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.page))]), [route]);
       assert.equal(await page.locator('h1:visible').count(), 1);
       if(route==='/settings/identity'){assert.equal(await page.locator('.side-link[aria-current="page"]').count(),0);assert.equal(await page.locator('#identity-link').getAttribute('aria-current'),'page');}
       else if(route==='/admin'||route.startsWith('/admin/')){assert.equal(await page.locator('.side-link[aria-current="page"]').count(),0);assert.equal(await page.locator('.admin-tabs a[aria-current="page"]').getAttribute('href'),route);}
@@ -35,7 +240,7 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
       assert.equal(await page.locator('.topbar #team-select').count(), 1);
       // The nav content scrolls inside the sidebar on compact desktop screens.
       await page.waitForFunction(() => {
-        const sidebar = document.querySelector('.sidebar').getBoundingClientRect();
+        const sidebar = document.querySelector('.side-nav').getBoundingClientRect();
         const active = document.querySelector('.side-link[aria-current="page"]')?.getBoundingClientRect();
         return document.querySelector('#team-switch-trigger').getBoundingClientRect().bottom <= sidebar.top &&
           (!active || (active.top >= sidebar.top && active.bottom <= sidebar.bottom + 1));
@@ -60,7 +265,11 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     const identity = page.waitForResponse(base + '/v1/me');
     await page.locator('#login-submit').click();
     await assertPage('/workbench');
-    const headlamp = (await (await identity).json()).data.headlamp === true;
+    const me = (await (await identity).json()).data;
+    const headlamp = me.headlamp === true;
+    const preference = () => page.evaluate(id => localStorage.getItem('rock.nav.collapsed.v1.' + id), me.id);
+    await assertNav(page, false);
+    assert.equal(await preference(), null);
     routes.splice(routes.indexOf('/runtime') + 1, 0, '/runtime/resources', ...(headlamp ? ['/runtime/headlamp'] : []));
     const chooser=page.locator('.wb-chooser');
     await chooser.waitFor();
@@ -193,7 +402,7 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
       await page.evaluate(()=>document.fonts.ready);
       assert.equal(await page.locator('.side-link:visible').count(),labels.length + 8);
       assert.ok(await groups.evaluateAll(nodes=>nodes.every(node=>node.offsetHeight<=20)));
-      assert.ok(await page.locator('#sidebar').evaluate(side=>side.scrollHeight<=side.clientHeight),`sidebar overflows at ${width}x${height}`);
+      assert.ok(await page.locator('#main-nav').evaluate(side=>side.scrollHeight<=side.clientHeight),`sidebar overflows at ${width}x${height}`);
       if(height===768)await page.screenshot({path:local+'/navigation-expanded.png'});
     }
     await page.locator('#nav-dev [href="/workspaces"]').click();
@@ -205,6 +414,22 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     await page.locator('#search-input').press('Enter');
     await assertPage('/releases');
     assert.equal(await page.locator('.side-link:visible').count(),labels.length + 8);
+    assert.equal(await preference(), null, 'navigation, team selection and resizing must not initialize a preference');
+    await page.click('#nav-collapse');
+    assert.equal(await preference(), 'true');
+    for (const route of ['/runtime/resources','/workbench','/projects']) {
+      await page.click(`.side-link[href="${route}"]`);
+      await assertPage(route);
+      await assertNav(page, true);
+      assert.equal(await page.locator('#team-select').inputValue(), team.id);
+      if (route === '/runtime/resources') {
+        await page.reload();
+        await assertPage(route);
+        await assertNav(page, true);
+        await page.mouse.move(400, 80);
+        await page.screenshot({path:local+'/navigation-collapsed.png'});
+      }
+    }
     await page.locator('#account-menu-toggle').click();await page.locator('#logout-button').click();
     await page.waitForURL(base+'/login');
     await page.locator('#login-form').waitFor();
@@ -212,9 +437,31 @@ const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environ
     await page.goto(base+'/projects');
     await page.waitForURL(base+'/login');
     await page.locator('#login-form').waitFor();
+    assert.equal(await preference(), 'true');
+    await page.fill('#login-email', user.email);
+    await page.fill('#login-password', password);
+    await page.click('#login-submit');
+    await assertPage('/workbench');
+    await assertNav(page, true);
+    await page.click('#nav-collapse');
+    await page.click('.side-link[href="/projects"]');
+    await assertPage('/projects');
+    await assertNav(page, false);
+    assert.equal(await preference(), 'false');
+    await page.click('.side-link[href="/workbench"]');
+    await assertPage('/workbench');
+    await page.click('#account-menu-toggle');
+    await page.click('#logout-button');
+    await page.waitForURL(base+'/login');
+    assert.equal(await preference(), 'false');
     assert.deepEqual(errors, []);
-    console.log(`Passed: email login, topbar profile, administrator workspace tabs and ${routes.length} routes, direct links, reload, back/forward, legacy anchors, shared team, preserved drafts and logout guard.`);
+    await checkPreferences(browser);
+    console.log(`Passed: email login, topbar profile, administrator workspace tabs and ${routes.length} routes, direct links, reload, back/forward, legacy anchors, shared team, preserved drafts, logout guard and per-account desktop navigation in both shells.`);
   } finally {
     await browser.close();
   }
-})().catch(error => { console.error(String(error.stack || error).replaceAll(password, '[redacted]')); process.exitCode = 1; });
+})().catch(error => {
+  const message = String(error.stack || error);
+  console.error(password ? message.replaceAll(password, '[redacted]') : message);
+  process.exitCode = 1;
+});
