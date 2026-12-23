@@ -1,11 +1,15 @@
 # Sourced only by the isolated loopback K3s Helm drill.
 [[ $resources == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && -z $bundled ]]
-native=("${values[@]}" "${candidate[@]}" --set resourcePolicyConfigMap=rock-resource-policy)
+native=("${values[@]}" "${candidate[@]}")
+use_chart_schema "${upgrade:-$chart}"
+if ((schema < 55)) || [[ -n $upgrade ]]; then
+  native+=(--set resourcePolicyConfigMap=rock-resource-policy)
+fi
 if [[ -n $upgrade ]]; then native+=(--set headlamp.enabled=false); fi
 if [[ -z $upgrade ]]; then
   [[ $ROCK_DRILL_LOGIN == admin || $ROCK_DRILL_FIXTURE == 1 ]]
   # Bootstrap generates a random team ID. Install native from revision one with no grants.
-  k create configmap rock-resource-policy --from-literal='namespaces.json=[]' --save-config
+  if ((schema < 55)); then k create configmap rock-resource-policy --from-literal='namespaces.json=[]' --save-config; fi
   h install rock "$chart" "${native[@]}" --set bootstrap.enabled="$bootstrap"
   first_login
 elif [[ -n $oldServer ]]; then
@@ -18,16 +22,21 @@ else
   ROCK_DRILL_COMPARE_WEB=0 check rock-server 80 server "$ROCK_RC2_DIGEST"
 fi
 
-policy=$(jq -cn --arg team "$ROCK_DRILL_TEAM" --arg ns "$ns" --arg uid "$uid" '[{team_id:$team,namespace:$ns,uid:$uid,secret_metadata:true,logs:true}]')
-k create configmap rock-resource-policy --from-literal="namespaces.json=$policy" --dry-run=client -o json | k apply -f -
+if ((schema < 55)) || [[ -n $upgrade ]]; then
+  policy=$(jq -cn --arg team "$ROCK_DRILL_TEAM" --arg ns "$ns" --arg uid "$uid" '[{team_id:$team,namespace:$ns,uid:$uid,secret_metadata:true,logs:true}]')
+  k create configmap rock-resource-policy --from-literal="namespaces.json=$policy" --dry-run=client -o json | k apply -f -
+fi
 if [[ -n $upgrade ]]; then
   h upgrade rock "$upgrade" --reset-values "${native[@]}" --set bootstrap.enabled=false
-else
+elif ((schema < 55)); then
   # Pick up the new projection without waiting for the kubelet sync interval.
   k rollout restart deployment/rock-server
   k rollout status deployment/rock-server --timeout=90s
 fi
-schema=53
+if ((schema >= 55)); then
+  export ROCK_DRILL_GRANTS=1
+  if [[ -z $upgrade ]]; then export ROCK_DRILL_ASSIGN=1; fi
+fi
 remove_reader
 [[ -z $(k get deployment,service,networkpolicy rock-headlamp --ignore-not-found -o name) ]]
 if [[ -n $(k get pod -l app.kubernetes.io/component=headlamp -o name) ]]; then
@@ -123,7 +132,8 @@ if [[ -z $oldServer ]]; then wait_fault; fi
 [[ $oldUID =~ ^[0-9a-f-]{36}$ ]]
 export ROCK_DRILL_NAMESPACE=$ns ROCK_DRILL_POD_UID=$oldUID ROCK_DRILL_POD_NAME=$oldName
 check rock-server 80 server
-adminID=$(sql "SELECT user_id FROM team_memberships WHERE team_id='$ROCK_DRILL_TEAM' AND source='bootstrap'")
+unset ROCK_DRILL_ASSIGN
+adminID=$(sql "SELECT user_id FROM team_memberships WHERE team_id='$ROCK_DRILL_TEAM' AND role='admin' AND status='active'")
 [[ $adminID =~ ^[0-9a-f-]{36}$ ]]
 audit_count() {
   sql "SELECT COUNT(*) FROM resource_log_access WHERE team_id='$ROCK_DRILL_TEAM' AND actor_id='$1'
@@ -136,14 +146,15 @@ check rock-server 80 server
 [[ $(audit_count "$adminID" "$newUID" read) -gt 0 ]]
 [[ $(audit_count "$adminID" "$oldUID" denied) -ge 2 ]]
 
-# Use the non-platform account registered by Chromium in this disposable DB only.
+# Use the non-platform test account created by check-web in this disposable DB only.
 actor=$(sql "SELECT id FROM users WHERE email='$ns@example.com'")
 other=$(sql "SELECT id FROM teams WHERE slug='drill-replay'")
 [[ $actor =~ ^[0-9a-f-]{36}$ && $other =~ ^[0-9a-f-]{36}$ && $actor != "$adminID" && $other != "$ROCK_DRILL_TEAM" ]]
 [[ $(kube get ns "$ns" -o jsonpath='{.metadata.uid}') == "$uid" ]]
 sql "INSERT INTO team_memberships (id,team_id,user_id,role,status,effective_at,source,created_at,updated_at)
   SELECT UUID(),id,'$actor','viewer','active',UTC_TIMESTAMP(6),'resource-drill',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
-  FROM teams WHERE id IN ('$ROCK_DRILL_TEAM','$other')"
+  FROM teams t WHERE id IN ('$ROCK_DRILL_TEAM','$other') AND NOT EXISTS
+  (SELECT 1 FROM team_memberships m WHERE m.user_id='$actor' AND m.team_id=t.id AND m.status='active')"
 member="user_id='$actor' AND team_id='$ROCK_DRILL_TEAM' AND source='resource-drill' AND status='active'"
 ip=$(k get svc rock-server -o jsonpath='{.spec.clusterIP}')
 role_probe() {

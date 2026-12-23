@@ -5,7 +5,7 @@ import { message, request, type Options } from '../api/client'
 const labels = {admin:'团队管理员', developer:'开发人员', release_manager:'发布负责人', viewer:'只读成员'}
 type Role = keyof typeof labels
 export interface Membership { role?: Role; roles?: Role[] }
-interface Team extends Membership { team_id: string; name: string }
+interface Team extends Membership { team_id: string; name: string; is_default?: boolean; platform?: boolean }
 interface User {
   id: string; display_name: string; email: string; platform_admin: boolean
   native_resources?: boolean; headlamp?: boolean; headlamp_unconfigured?: boolean
@@ -19,7 +19,7 @@ export function roles(member?: Membership) {
   const values = member?.roles?.length ? member.roles : [member?.role]
   return (Object.keys(labels) as Role[]).filter(role => values.includes(role))
 }
-export const roleText = (team: Team) => roles(team).map(role => labels[role]).join('、')
+export const roleText = (team: Team) => team.platform ? '平台管理员' : roles(team).map(role => labels[role]).join('、')
 
 export const useSession = defineStore('session', () => {
   const user = ref<User>()
@@ -28,7 +28,7 @@ export const useSession = defineStore('session', () => {
   const error = ref('')
   const denied = ref(false)
   const projects = ref<Project[]>([])
-  const admin = computed(() => roles(team.value).includes('admin'))
+  const admin = computed(() => !team.value?.platform && roles(team.value).includes('admin'))
   const publisher = computed(() => roles(team.value).includes('release_manager'))
   const key = () => 'rock.current-team.' + user.value?.id
   const generation = ref(0)
@@ -64,8 +64,12 @@ export const useSession = defineStore('session', () => {
         user.value = me
         teams.value = memberships || []
         let stored: string | null = null
-        try { stored = sessionStorage.getItem(key()) } catch { /* optional */ }
+        try {
+          if (!sessionStorage.getItem('rock.fresh-login')) stored = sessionStorage.getItem(key())
+          sessionStorage.removeItem('rock.fresh-login')
+        } catch { /* optional */ }
         if (linked === undefined && teams.value.some(t => t.team_id === stored)) linked = stored
+        if (linked === undefined) linked = teams.value.find(t => t.is_default)?.team_id
       } catch (cause) {
         if (!active.aborted) error.value = message(cause)
         return

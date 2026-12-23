@@ -2,6 +2,20 @@
 
 2026-12-23 · [REQ-16](product.md#需求目录) · 基线 [v0.4.0-rc.2](releases/v0.4.0-rc.2.md)。以下增量已通过[联合验收](evidence/R4-13.md)，随 [v0.4.0-rc.3](releases/v0.4.0-rc.3.md) 预发布。任务状态与依赖见 [backlog.json](backlog.json)。
 
+## 权限边界
+
+原生资源工作区采用共享服务身份，**不按 Rock 团队或用户创建 Kubernetes 身份、Role 或 RoleBinding**。两层授权回答不同问题：
+
+1. 集群管理员在安装或扩展平台能力时为 `rock-server` ServiceAccount 配置权限上限。只授予支持的资源和动作。可用自定义 ClusterRole 一次覆盖受管范围；若以 ClusterRoleBinding 绑定，则覆盖全体命名空间，需明确接受该信任边界。不要授予 `cluster-admin`、通配写权限、Secret 内容、exec 或 RBAC 管理权限。隔离要求更高的集群可把相同的读取能力限定在一组 Namespace。
+2. 平台管理员在 Rock 内分配资源范围；一个 Namespace UID 只属于一个团队，团队可有多个环境，每个环境可绑定多个 Namespace。团队管理员只管理本团队的成员和角色，不得扩大团队资源范围。成员、角色和已覆盖范围内的 Namespace 归属变化均不改集群 RBAC。
+3. 请求必须同时满足有效成员关系、角色允许该动作、资源属于当前团队、SA 允许访问。先在服务端授权，再按目标 Namespace 查询，不能先获取全量数据交给浏览器过滤。默认团队不授予权限。记录实际 Rock 用户、团队、动作、目标和结果，因为集群只看到共享 SA。
+
+**Schema 55（RC.4）：** `namespace_grants` 是当前集群的授权来源。名称和 UID 各自唯一，业务团队与环境通过复合外键匹配。授权变更与 `namespace_grant_events` 的操作人、时间、前后快照一起提交。启动时仅一次导入旧策略，见[升级说明](../../charts/rock/README.md#原生资源只读访问)。未分配、UID 变化、权限不足或存储读取失败时拒绝访问。该边界不适用于临时 Headlamp 代理，也不代表将构建或部署的写权限合并到读取 SA。
+
+- 平台管理员：`GET /v1/admin/namespaces` 发现 Active 命名空间，可传 `?name=demo` 精确查询；`GET /v1/admin/namespace-grants` 读取已有分配，不依赖集群在线。`PUT /v1/admin/namespace-grants/:namespace` 提交 `team_id`、`uid`、`logs`、`secret_metadata`。更新和 `DELETE` 撤销须提供当前 `revision`。转移或替换 UID 同时解除旧环境绑定。
+- 团队管理员：`GET /v1/teams/:team_id/namespace-grants` 只列本团队分配；`PUT /v1/teams/:team_id/namespace-grants/:namespace` 只接受 `revision` 与 `environment_id`（`null` 解绑）。不能更改归属、UID 或访问开关。绑定仅用于环境归类，不是读取前提，不改变交付环境的审批策略。
+- 四种固定角色均可看本团队资源及指标；Pod 日志需同时满足非只读成员、平台开放、SA 允许和审计可用。角色变化不触发任何 Kubernetes 写请求。
+
 ## 入口与布局
 
 用户从「运行环境 → 资源管理」进入 `/runtime/resources`，先选范围，再找资源，最后在原处排障。借鉴 Headlamp 的左侧资源目录，保留 Rock 的团队上下文、权限和交付记录。独立的 [Headlamp 兼容入口](headlamp.md) 不变。

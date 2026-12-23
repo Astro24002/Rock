@@ -3,7 +3,7 @@
   let serial=0,busy=false,invitee=null;
   let editingCredential=null;
   const current=selectedMembership;
-  const allowed=()=>Boolean(state.user&&RockRoles.has(current(),'admin'));
+  const allowed=()=>Boolean(state.user&&!current()?.platform&&RockRoles.has(current(),'admin'));
   const context=()=>state.authKey+'|'+($('#team-select').value||'');
   const grantRoles=membershipUI.picker({id:'team-member-role'});
   grantRoles.group.addEventListener('change',controls);

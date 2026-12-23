@@ -22,7 +22,8 @@ import (
 const browserCookie = "rock_session"
 
 type AccountQueries interface {
-	ListAccountUsers(context.Context, string, int) ([]persistence.AccountUser, error)
+	SetDefaultTeam(context.Context, uuid.UUID, uuid.UUID, time.Time) error
+	ListAccountUsers(context.Context, string, int, time.Time) ([]persistence.AccountUser, error)
 	ListAccountTeams(context.Context) ([]team.Team, error)
 	ListAccountMemberships(context.Context, uuid.UUID) ([]persistence.AccountMembership, error)
 }
@@ -89,6 +90,10 @@ func (h *loginHandlers) login(c *gin.Context) {
 }
 
 func (h handlers) finishLogin(c *gin.Context, value account.Session, raw string, err error) {
+	if errors.Is(err, account.ErrTeamRequired) {
+		writeError(c, 403, "TEAM_REQUIRED", "contact an administrator to assign a team")
+		return
+	}
 	if errors.Is(err, account.ErrInvalidCredentials) {
 		writeError(c, 401, "INVALID_CREDENTIALS", "email or password is incorrect")
 		return
@@ -107,40 +112,30 @@ func (h handlers) finishLogin(c *gin.Context, value account.Session, raw string,
 	writeSuccess(c, 200, gin.H{"session_id": value.ID, "expires_at": value.ExpiresAt})
 }
 
-func (h handlers) register(c *gin.Context) {
+func (h handlers) setDefaultTeam(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
-	if h.accounts == nil {
-		writeError(c, 503, "LOGIN_UNAVAILABLE", "registration is unavailable")
-		return
-	}
-	if !requireBrowserMutation(c, h.publicOrigin) {
+	if h.accountDirectory == nil {
+		writeError(c, 503, "ACCOUNTS_UNAVAILABLE", "account directory unavailable")
 		return
 	}
 	var input struct {
-		Email       string `json:"email"`
-		DisplayName string `json:"display_name"`
-		Password    string `json:"password"`
+		TeamID uuid.UUID `json:"team_id"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-	if decodeCommand(c, &input) != nil {
-		writeError(c, 400, "INVALID_COMMAND", "invalid registration input")
+	if decodeCommand(c, &input) != nil || input.TeamID == uuid.Nil {
+		writeError(c, 400, "INVALID_COMMAND", "team id required")
 		return
 	}
-	user, err := h.accounts.Register(c.Request.Context(), input.Email, input.DisplayName, input.Password)
-	input.Password = ""
-	if errors.Is(err, account.ErrInvalidInput) {
-		writeError(c, 400, "INVALID_COMMAND", "email, display name and a password of 6 to 72 bytes are required")
-		return
-	}
-	if errors.Is(err, account.ErrEmailExists) {
-		writeError(c, 409, "ACCOUNT_EXISTS", "email already registered")
+	err := h.accountDirectory.SetDefaultTeam(c.Request.Context(), sessionFrom(c).User.ID, input.TeamID, h.clock.Now().UTC())
+	if errors.Is(err, team.ErrAccessDenied) {
+		writeError(c, 403, "TEAM_ACCESS_DENIED", "active membership required")
 		return
 	}
 	if err != nil {
 		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
 		return
 	}
-	writeSuccess(c, http.StatusCreated, gin.H{"user_id": user.ID})
+	writeSuccess(c, 200, gin.H{"team_id": input.TeamID})
 }
 func (h handlers) browserSession(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
@@ -243,7 +238,7 @@ func (h handlers) listAccountUsers(c *gin.Context) {
 		writeError(c, 400, "INVALID_COMMAND", "query is too long")
 		return
 	}
-	values, err := h.accountDirectory.ListAccountUsers(c.Request.Context(), query, offset)
+	values, err := h.accountDirectory.ListAccountUsers(c.Request.Context(), query, offset, h.clock.Now().UTC())
 	if err != nil {
 		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
 		return
@@ -294,17 +289,27 @@ func (h handlers) createAccountUser(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Email            string `json:"email"`
-		DisplayName      string `json:"display_name"`
-		ResourceUsername string `json:"resource_username"`
-		Password         string `json:"password"`
+		TeamID           uuid.UUID   `json:"team_id"`
+		Roles            []team.Role `json:"roles"`
+		Role             team.Role   `json:"role"`
+		Email            string      `json:"email"`
+		DisplayName      string      `json:"display_name"`
+		ResourceUsername string      `json:"resource_username"`
+		Password         string      `json:"password"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if decodeCommand(c, &input) != nil {
 		writeError(c, 400, "INVALID_COMMAND", "invalid user input")
 		return
 	}
-	op, err := h.accountCommands.CreateUser(c.Request.Context(), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.CreateUser{Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername, Password: input.Password})
+	if input.Roles != nil && input.Role != "" {
+		writeError(c, 400, "INVALID_COMMAND", "specify roles only")
+		return
+	}
+	if input.Roles == nil {
+		input.Roles = []team.Role{input.Role}
+	}
+	op, err := h.accountCommands.CreateUser(c.Request.Context(), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.CreateUser{TeamID: input.TeamID, Role: team.Roles(input.Roles...), Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername, Password: input.Password})
 	input.Password = ""
 	if errors.Is(err, account.ErrEmailExists) {
 		writeError(c, 409, "ACCOUNT_EXISTS", "email or resource username already exists")

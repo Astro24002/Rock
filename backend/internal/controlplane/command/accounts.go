@@ -8,27 +8,33 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"rock/internal/controlplane/account"
 	"rock/internal/controlplane/identity"
 	"rock/internal/controlplane/operation"
 	"rock/internal/controlplane/outbox"
 	"rock/internal/controlplane/persistence"
+	"rock/internal/controlplane/team"
 )
 
 type CreateUser struct {
-	Email            string `json:"email"`
-	DisplayName      string `json:"display_name"`
-	ResourceUsername string `json:"resource_username"`
-	Password         string `json:"-"`
+	TeamID           uuid.UUID `json:"team_id"`
+	Role             team.Role `json:"role"`
+	Email            string    `json:"email"`
+	DisplayName      string    `json:"display_name"`
+	ResourceUsername string    `json:"resource_username"`
+	Password         string    `json:"-"`
 }
 
 var resourceUsernamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`)
 
 type userCreationAudit struct {
-	Email              string `json:"email"`
-	DisplayName        string `json:"display_name"`
-	ResourceUsername   string `json:"resource_username"`
-	PasswordCommitment string `json:"password_commitment"`
+	TeamID             uuid.UUID `json:"team_id"`
+	Role               team.Role `json:"role"`
+	Email              string    `json:"email"`
+	DisplayName        string    `json:"display_name"`
+	ResourceUsername   string    `json:"resource_username"`
+	PasswordCommitment string    `json:"password_commitment"`
 }
 
 func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input CreateUser) (operation.Operation, error) {
@@ -45,7 +51,10 @@ func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input
 	if err := s.authorizer.RequirePlatformAdmin(ctx, actor); err != nil {
 		return operation.Operation{}, err
 	}
-	audit := userCreationAudit{Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername}
+	if input.TeamID == uuid.Nil || !input.Role.Valid() {
+		return operation.Operation{}, ErrInvalidCommand
+	}
+	audit := userCreationAudit{TeamID: input.TeamID, Role: input.Role, Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername}
 	contextData, _ := json.Marshal(struct {
 		Actor uuid.UUID
 		Email string
@@ -75,6 +84,13 @@ func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input
 		_, err = prepareEnvironmentCommand(ctx, tx, actor, uuid.Nil, op.ID, now)
 		return err
 	}, func(tx persistence.CommandStore) error {
+		target, err := tx.FindTeam(ctx, input.TeamID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (target.Platform || target.Status != team.TeamStatusActive)) {
+			return ErrInvalidCommand
+		}
+		if err != nil {
+			return err
+		}
 		store, ok := tx.(interface {
 			CreateLoginUser(context.Context, identity.User, string) error
 		})
@@ -92,7 +108,11 @@ func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input
 			}
 			return err
 		}
-		if err := tx.UpdateOperationTargets(ctx, op.ID, nil, &user.ID, now); err != nil {
+		member := team.Membership{ID: uuid.New(), TeamID: target.ID, UserID: user.ID, Role: input.Role, Status: team.MembershipStatusActive, EffectiveAt: now, Source: "account-create", Version: 1, CreatedAt: now, UpdatedAt: now}
+		if err := tx.CreateMembership(ctx, member); err != nil {
+			return err
+		}
+		if err := tx.UpdateOperationTargets(ctx, op.ID, &target.ID, &user.ID, now); err != nil {
 			return err
 		}
 		if err := tx.CreateOutbox(ctx, newOutbox(op.ID, outbox.EventUserCreated, outbox.AggregateTypeUser, user.ID, now)); err != nil {

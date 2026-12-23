@@ -33,6 +33,31 @@ const (
 
 var testTeam = uuid.MustParse(teamID)
 
+func TestNamespaceDiscovery(t *testing.T) {
+	r := testReader(t, func(w http.ResponseWriter, req *http.Request) {
+		assert.Equal(t, "Bearer reader-only", req.Header.Get("Authorization"))
+		switch req.RequestURI {
+		case "/api/v1/namespaces?limit=100":
+			io.WriteString(w, `{"items":[`+activeNS+`],"metadata":{"continue":"a+b"}}`)
+		case "/api/v1/namespaces?limit=100&continue=a%2Bb":
+			io.WriteString(w, `{"items":[`+strings.Replace(activeNS, "Active", "Terminating", 1)+`]}`)
+		case nsPath:
+			io.WriteString(w, activeNS)
+		default:
+			w.WriteHeader(403)
+		}
+	})
+	for _, name := range []string{"", "dev"} {
+		rows, err := r.DiscoverNamespaces(t.Context(), name)
+		require.NoError(t, err)
+		require.Equal(t, []Namespace{{Name: "dev", UID: uuid.MustParse(nsUID)}}, rows)
+	}
+	_, err := r.DiscoverNamespaces(t.Context(), "prod")
+	require.ErrorIs(t, err, ErrRBAC)
+	_, err = r.DiscoverNamespaces(t.Context(), "../secrets")
+	require.ErrorIs(t, err, ErrKind)
+}
+
 func writeFixture(t *testing.T, path, data string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(path, []byte(data), 0600))

@@ -70,7 +70,7 @@ func (r *Reader) Topology(ctx context.Context, team uuid.UUID, ns, kind, name st
 	if kinds == nil {
 		return Topology{}, ErrKind
 	}
-	grants, err := r.grants(team)
+	grants, err := r.grants(ctx, team)
 	if err != nil {
 		return Topology{}, err
 	}
@@ -110,7 +110,7 @@ func (r *Reader) Topology(ctx context.Context, team uuid.UUID, ns, kind, name st
 	}
 	// Individual lists verify their namespace before and after paging. Also
 	// pin the grant across the whole fan-out, including queued collections.
-	current, err := r.grants(team)
+	current, err := r.grants(ctx, team)
 	if err != nil {
 		return Topology{}, err
 	}

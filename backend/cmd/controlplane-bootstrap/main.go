@@ -21,6 +21,7 @@ import (
 	"rock/internal/controlplane/bootstrap"
 	"rock/internal/controlplane/config"
 	"rock/internal/controlplane/persistence"
+	"rock/internal/controlplane/team"
 )
 
 type systemClock struct{}
@@ -112,7 +113,7 @@ func initialize(ctx context.Context, db *gorm.DB, manifestPath, passwordPath str
 		manifest := bootstrap.Manifest{PlatformAdmin: true, GrantReference: "initial-administrator"}
 		manifest.User.ID, manifest.Team.ID = uuid.New(), uuid.New()
 		manifest.User.Email, manifest.User.DisplayName, manifest.User.ResourceUsername = account.DefaultAdminEmail, "admin", "admin"
-		manifest.Team.Slug, manifest.Team.Name = "default", "默认团队"
+		manifest.Team.Slug, manifest.Team.Name = team.PlatformSlug, team.PlatformName
 		_, err := applyBootstrap(ctx, db, manifest, account.DefaultAdminHash)
 		return err
 	}

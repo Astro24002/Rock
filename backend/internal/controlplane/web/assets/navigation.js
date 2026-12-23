@@ -85,7 +85,7 @@
   function permitted(path) {
     if (path === '/runtime/headlamp') return state.user?.headlamp === true;
     if (path.startsWith('/team/')) {
-      return state.user && RockRoles.has(selectedMembership(), 'admin');
+      return state.user && !selectedMembership()?.platform && RockRoles.has(selectedMembership(), 'admin');
     }
     if (path === '/admin' || path.startsWith('/admin/')) return state.user?.platform_admin;
     return true;

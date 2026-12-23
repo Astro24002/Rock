@@ -32,5 +32,6 @@
   {"path":"/admin","entry":"legacy","group":"平台管理后台","access":"platform","label":"系统运行状态"},
   {"path":"/admin/teams","entry":"legacy","group":"平台管理后台","access":"platform","label":"团队管理"},
   {"path":"/admin/users","entry":"legacy","group":"平台管理后台","access":"platform","label":"用户管理"},
+  {"path":"/admin/namespaces","entry":"legacy","group":"平台管理后台","access":"platform","label":"命名空间"},
   {"path":"/admin/settings","entry":"legacy","group":"平台管理后台","access":"platform","label":"系统配置"}
 ]

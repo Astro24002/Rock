@@ -95,7 +95,7 @@ func (s *Service) CreateTeam(ctx context.Context, actor Actor, idempotencyKey st
 	if err := requireKey(idempotencyKey); err != nil {
 		return operation.Operation{}, err
 	}
-	if err := command.Normalize(); err != nil {
+	if err := command.Normalize(); err != nil || team.Reserved(command.Slug, command.Name) {
 		return operation.Operation{}, ErrInvalidCommand
 	}
 	if err := s.authorizer.RequirePlatformAdmin(ctx, actor); err != nil {
@@ -418,7 +418,7 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 	if err := s.authorizer.CanManageTeam(ctx, actor, command.TeamID); err != nil {
 		return operation.Operation{}, err
 	}
-	if actor.Scope.ScopeType == scope.ScopeTeam && command.Role.Privileged() {
+	if actor.Scope.ScopeType == scope.ScopeTeam && actor.UserID == command.UserID {
 		return operation.Operation{}, authorization.ErrPlatformRoleRequired
 	}
 	payload, hash, err := payloadAndHash(command)
@@ -441,7 +441,7 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 		if teamErr != nil && !teamInvalid {
 			return teamErr
 		}
-		if !teamInvalid && value.Status == team.TeamStatusActive {
+		if !teamInvalid && !value.Platform && value.Status == team.TeamStatusActive {
 			resolvedTeamID = &value.ID
 		} else {
 			teamInvalid = true
@@ -487,9 +487,6 @@ func (s *Service) GrantMembership(ctx context.Context, actor Actor, idempotencyK
 			}
 			if err != nil || m.ID != *command.MembershipID || m.Version != command.ExpectedVersion {
 				return expected(CodeConcurrentModification, ErrConcurrentModification)
-			}
-			if actor.Scope.ScopeType == scope.ScopeTeam && m.Role.Privileged() {
-				return authorization.ErrPlatformRoleRequired
 			}
 			if err = store.SetMembershipRoles(ctx, m.ID, m.Version, command.Role, now); err != nil {
 				return err
@@ -561,7 +558,7 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 		if err := tx.UpdateOperationTargets(ctx, op.ID, &value.ID, &membership.UserID, now); err != nil {
 			return err
 		}
-		if membership.TeamID != command.TeamID || membership.Status != team.MembershipStatusActive {
+		if value.Platform || membership.TeamID != command.TeamID || membership.Status != team.MembershipStatusActive {
 			return expected(CodeMembershipNotActive, ErrMembershipNotActive)
 		}
 		return nil
@@ -573,10 +570,13 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 		if membership.Version != command.ExpectedVersion {
 			return expected(CodeConcurrentModification, ErrConcurrentModification)
 		}
-		if actor.Scope.ScopeType == scope.ScopeTeam && membership.Role.Privileged() {
+		if actor.Scope.ScopeType == scope.ScopeTeam && membership.UserID == actor.UserID {
 			return authorization.ErrPlatformRoleRequired
 		}
 		revoked, err := tx.RevokeMembership(ctx, membership.ID, command.ExpectedVersion, now)
+		if errors.Is(err, team.ErrLastMembership) {
+			return expected("LAST_MEMBERSHIP", err)
+		}
 		if errors.Is(err, persistence.ErrMembershipVersionConflict) {
 			return expected(CodeConcurrentModification, ErrConcurrentModification)
 		}

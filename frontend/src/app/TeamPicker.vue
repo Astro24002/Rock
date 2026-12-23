@@ -49,7 +49,7 @@ function leave(event: FocusEvent) {
     <div ref="list" id="team-switch-list" class="team-switch-list" role="listbox" aria-label="切换团队" :hidden="!open" @keydown="move">
       <button v-for="t in session.teams" :key="t.team_id" :data-team-option="t.team_id" class="team-switch-option" tabindex="-1"
         role="option" :aria-selected="session.team?.team_id === t.team_id" :title="t.name" @click="close(); emit('pick', t.team_id)">
-        <span class="team-option-copy"><strong>{{ t.name }}</strong><small>{{ roleText(t) }}</small></span>
+        <span class="team-option-copy"><strong>{{ t.name }}</strong><span v-if="t.is_default" class="team-default-tag">默认</span><small>{{ roleText(t) }}</small></span>
         <Check v-if="session.team?.team_id === t.team_id" class="team-option-check" />
       </button>
     </div>

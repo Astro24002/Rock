@@ -151,7 +151,8 @@ builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2
 assert re.fullmatch(r'0\.[34]\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 if candidate.startswith('0.4.'):
     meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
-    assert meta['annotations']['rock.dev/database-schema'] == '53'
+    released = chart.endswith('.tgz') and candidate in ('0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.3')
+    assert meta['annotations']['rock.dev/database-schema'] == ('53' if released else '55')
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']

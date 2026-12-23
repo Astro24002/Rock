@@ -95,6 +95,8 @@ type Dependencies struct {
 	HeadlampDisabled               bool
 	Resources                      ResourceReader
 	ResourceStore                  ResourceStore
+	NamespaceStore                 NamespaceStore
+	NamespaceReader                NamespaceReader
 	HeadlampURL                    string
 	HeadlampTokenFile              string
 	RuntimeLogs                    bool
@@ -191,22 +193,20 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	router.POST("/v1/auth/initial-password", loginRateLimit(), login.initialPassword)
 	router.GET("/v1/auth/registration", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		writeSuccess(c, 200, gin.H{"enabled": !h.headlampEnabled})
+		writeSuccess(c, 200, gin.H{"enabled": false})
+	})
+	router.POST("/v1/auth/register", func(c *gin.Context) {
+		writeError(c, 403, "REGISTRATION_DISABLED", "registration is disabled")
 	})
 	if h.headlampEnabled {
-		// All signed-in users share the trial cluster identity. Never allow self-enrollment.
-		router.POST("/v1/auth/register", func(c *gin.Context) {
-			writeError(c, 403, "REGISTRATION_DISABLED", "registration is disabled")
-		})
 		registerHeadlamp(router, dependencies)
-	} else {
-		router.POST("/v1/auth/register", loginRateLimit(), h.register)
 	}
 	router.GET("/v1/auth/session", h.browserSession)
 	router.POST("/v1/auth/logout", h.logout)
 
 	authenticated := router.Group("/v1", authenticationMiddleware(dependencies.Authenticator, dependencies.Identity, dependencies.Accounts, dependencies.PublicOrigin))
 	authenticated.POST("/me/password", h.changePassword)
+	authenticated.PUT("/me/default-team", h.setDefaultTeam)
 	admin := authenticated.Group("/admin", h.requirePlatformAdmin)
 	admin.GET("/users", h.listAccountUsers)
 	admin.GET("/settings/argo", h.getSystemArgo)
@@ -224,6 +224,15 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	authenticated.GET("/me/ssh-keys", h.listSSHKeys)
 	authenticated.GET("/me/teams", h.myTeams)
 	teamScoped := authenticated.Group("/teams/:team_id", teamScopeMiddleware(dependencies.Scope))
+	if dependencies.NamespaceStore != nil && dependencies.NamespaceReader != nil {
+		manage := namespaceHandler(dependencies)
+		admin.GET("/namespaces", manage)
+		admin.GET("/namespace-grants", manage)
+		admin.PUT("/namespace-grants/:namespace", manage)
+		admin.DELETE("/namespace-grants/:namespace", manage)
+		teamScoped.GET("/namespace-grants", requireTeamAdmin, manage)
+		teamScoped.PUT("/namespace-grants/:namespace", requireTeamAdmin, manage)
+	}
 	teamScoped.GET("/applications", h.applications)
 	teamScoped.GET("/runtime", h.runtimeOverview)
 	if h.nativeResources {

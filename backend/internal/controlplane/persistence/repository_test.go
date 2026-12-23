@@ -52,6 +52,64 @@ func TestOutboxUniquenessAndForeignKeys(t *testing.T) {
 	require.Error(t, repo.CreateOutbox(context.Background(), badOperation))
 }
 
+func TestPlatformTeamUpgrade(t *testing.T) {
+	for _, scenario := range []string{"empty", "member", "namespace", "business", "policy-error"} {
+		t.Run(scenario, func(t *testing.T) {
+			db := newTestDB(t)
+			ctx, now := context.Background(), time.Now().UTC()
+			repo := NewRepository(db)
+			admin := seedUser(t, db, identity.UserStatusActive, "admin@example.com")
+			binding := seedPlatformRole(t, db, admin.ID, team.PlatformRoleAdmin)
+			old := seedTeam(t, db, "default", team.TeamStatusActive)
+			require.NoError(t, db.Model(&old).Update("name", "默认团队").Error)
+			m := seedMembership(t, db, admin.ID, old.ID, team.RoleAdmin, team.MembershipStatusActive, now, nil)
+			require.NoError(t, db.Model(&m).Update("source", "bootstrap").Error)
+			if scenario == "member" {
+				user := seedUser(t, db, identity.UserStatusActive, "user@example.com")
+				seedMembership(t, db, user.ID, old.ID, team.RoleViewer, team.MembershipStatusActive, now, nil)
+			}
+			if scenario == "business" {
+				op := testOperation(admin.ID, "legacy", now)
+				id := uuid.MustParse(old.ID)
+				op.TeamID = &id
+				require.NoError(t, repo.CreateOperation(ctx, op))
+			}
+			policy := func(id uuid.UUID) ([]string, error) {
+				require.Equal(t, old.ID, id.String())
+				if scenario == "namespace" {
+					return []string{"test"}, nil
+				}
+				if scenario == "policy-error" {
+					return nil, fmt.Errorf("unavailable")
+				}
+				return nil, nil
+			}
+			for range 2 {
+				require.NoError(t, repo.EnsurePlatformTeam(ctx, now, policy))
+			}
+			var platform teamRow
+			require.NoError(t, db.Where("platform_marker=1").Take(&platform).Error)
+			require.Equal(t, team.PlatformName, platform.Name)
+			require.Equal(t, scenario == "empty", platform.ID == old.ID)
+			business, err := repo.ListAccountTeams(ctx)
+			require.NoError(t, err)
+			if scenario == "empty" {
+				require.Empty(t, business)
+			} else {
+				require.Len(t, business, 1)
+				require.Equal(t, old.ID, business[0].ID.String())
+				require.Equal(t, "原业务团队", business[0].Name)
+			}
+			uid, tid := uuid.MustParse(admin.ID), uuid.MustParse(platform.ID)
+			_, err = repo.FindEffectiveMembership(ctx, uid, tid, now)
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&binding).Update("status", "revoked").Error)
+			_, err = repo.FindEffectiveMembership(ctx, uid, tid, now)
+			require.ErrorIs(t, err, team.ErrAccessDenied)
+		})
+	}
+}
+
 func TestMembershipRevokeRequiresExpectedVersion(t *testing.T) {
 	db := newTestDB(t)
 	user := seedUser(t, db, identity.UserStatusActive, "revoke@example.com")
@@ -65,6 +123,10 @@ func TestMembershipRevokeRequiresExpectedVersion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, team.MembershipStatusActive, got.Status)
 
+	_, err = repo.RevokeMembership(context.Background(), uuid.MustParse(membership.ID), 1, time.Now().UTC())
+	require.ErrorIs(t, err, team.ErrLastMembership)
+	other := seedTeam(t, db, "other", team.TeamStatusActive)
+	seedMembership(t, db, user.ID, other.ID, team.RoleViewer, team.MembershipStatusActive, time.Now().Add(-time.Hour), nil)
 	revoked, err := repo.RevokeMembership(context.Background(), uuid.MustParse(membership.ID), 1, time.Now().UTC())
 	require.NoError(t, err)
 	require.Equal(t, team.MembershipStatusRevoked, revoked.Status)

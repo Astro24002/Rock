@@ -60,7 +60,11 @@ v0.3.1 Chart 新装默认部署 MariaDB；使用自有数据库或**从 v0.3.0 �
 [v0.4.0-rc.3](docs/rock/releases/v0.4.0-rc.3.md) 新增固定的 Kubernetes 资源目录、按 UID 定位的 Namespace 事件筛选和按需加载的交付关联。主导航按用户记住展开状态。`publicOrigin` 默认留空，生产环境建议显式设置 HTTPS 地址。
 
 > [!WARNING]
-> 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。接入后 Rock 关闭自助注册，但**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
+Schema 54 起关闭自助注册。平台管理员属于「平台管理」，创建用户时指定首个业务团队及角色。团队管理员可以按邮箱添加已有用户。用户可以在「个人设置 → 我的团队」设置默认团队，默认值仅影响登录落点，不授予权限。
+
+[v0.4.0-rc.4](docs/rock/releases/v0.4.0-rc.4.md)（Schema 55）起，平台管理员在「平台管理后台 → 命名空间」分配 Namespace，团队管理员在「团队管理 → 环境管理」绑定环境。授权保存在 Rock 数据库，团队调整不修改 Kubernetes RBAC。已有授权首次升级时须保留[旧策略挂载](charts/rock/README.md#原生资源只读访问)。
+
+> 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。兼容模式下**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
 
 ## 可选的开发沙箱
 

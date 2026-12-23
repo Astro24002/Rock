@@ -130,7 +130,7 @@ onBeforeUnmount(() => { revision++ })
       <p v-else-if="loading" class="resource-state" role="status">正在读取 {{ loading === 'namespaces' ? 'Namespace' : kind.label }}…</p>
       <div v-else-if="!namespace" class="resource-state resource-grants" role="status">
         <strong>当前团队暂无已授权的 Namespace。</strong>
-        <span>请联系集群管理员，在 Rock 的 resourcePolicyConfigMap 中绑定团队与 Namespace，并配置只读 RBAC。</span>
+        <span>请联系平台管理员，在「平台管理后台 → 命名空间」为当前团队分配 Namespace。</span>
         <span>团队 ID：<code>{{ session.team.team_id }}</code></span>
       </div>
       <p v-if="missing" role="status">未找到对应 UID 的 {{ kind.label }}，资源可能已删除或重建。</p>

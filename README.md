@@ -32,7 +32,7 @@ make controlplane-dev-up
 ```
 
 1. Open [Rock on localhost](http://127.0.0.1:8090/login) in a desktop browser. Use the email in `.local/controlplane-dev/bootstrap.json` and the initial password in `.local/controlplane-dev/login-password.txt`.
-2. Select the initial team, open **工程项目** (Projects), and add a Git repository. Check its branches and recent commits. The console is currently in Chinese.
+2. Select the development team, open **工程项目** (Projects), and add a Git repository. Check its branches and recent commits. The console is currently in Chinese.
 3. To run CI, configure Argo in platform settings, add a [team workflow](dev/argo/README.md), and select it in the project's CI settings.
 
 Use `make controlplane-dev-status` or `make controlplane-dev-logs` to troubleshoot startup. `make controlplane-dev-down` stops the local stack and preserves the database and credentials. See [local development](dev/controlplane/README.md) for alternate ports and account settings.
@@ -60,7 +60,11 @@ The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.
 [v0.4.0-rc.3](docs/rock/releases/v0.4.0-rc.3.md) adds a fixed Kubernetes directory, filtered namespace events with UID-based navigation, and on-demand delivery links. The main navigation remembers each user's preference. `publicOrigin` now defaults to empty; set an explicit HTTPS origin for production.
 
 > [!WARNING]
-> Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. Connecting Headlamp disables self-registration, but **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
+With schema 54, self-registration is disabled. Platform admins belong to **平台管理** and create users with an initial business team and roles. Team admins can add existing users by email. Set your default team in **个人设置 → 我的团队**. It changes the login destination, not permissions.
+
+[v0.4.0-rc.4](docs/rock/releases/v0.4.0-rc.4.md) (schema 55): assign Kubernetes namespaces in **Platform Administration → Namespaces** and bind them to environments in **Team Management → Environments**. Rock stores grants in its database. Team changes never modify Kubernetes RBAC. Keep the [legacy policy mount](charts/rock/README.md#原生资源只读访问) for the first upgrade only.
+
+> Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. In compatibility mode **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 
 ## Optional development sandboxes
 

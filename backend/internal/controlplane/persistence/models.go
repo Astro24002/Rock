@@ -9,14 +9,15 @@ import (
 )
 
 type userRow struct {
-	ID               string    `gorm:"type:char(36);primaryKey"`
-	Email            string    `gorm:"type:varchar(320);not null;uniqueIndex:uk_users_email"`
-	DisplayName      string    `gorm:"type:varchar(200);not null"`
-	ResourceUsername string    `gorm:"type:varchar(32);not null;default:'';uniqueIndex:uk_users_resource_username"`
-	Status           string    `gorm:"type:varchar(20);not null;index;check:chk_users_status,status IN ('active','suspended','disabled')"`
-	ProfileVersion   int       `gorm:"not null;default:1;check:chk_users_profile_version,profile_version > 0"`
-	CreatedAt        time.Time `gorm:"not null"`
-	UpdatedAt        time.Time `gorm:"not null"`
+	DefaultMembershipID *uuid.UUID `gorm:"type:char(36)"`
+	ID                  string     `gorm:"type:char(36);primaryKey"`
+	Email               string     `gorm:"type:varchar(320);not null;uniqueIndex:uk_users_email"`
+	DisplayName         string     `gorm:"type:varchar(200);not null"`
+	ResourceUsername    string     `gorm:"type:varchar(32);not null;default:'';uniqueIndex:uk_users_resource_username"`
+	Status              string     `gorm:"type:varchar(20);not null;index;check:chk_users_status,status IN ('active','suspended','disabled')"`
+	ProfileVersion      int        `gorm:"not null;default:1;check:chk_users_profile_version,profile_version > 0"`
+	CreatedAt           time.Time  `gorm:"not null"`
+	UpdatedAt           time.Time  `gorm:"not null"`
 }
 
 func (userRow) TableName() string { return "users" }
@@ -33,13 +34,14 @@ func (row *userRow) BeforeCreate(*gorm.DB) error {
 }
 
 type teamRow struct {
-	ID            string    `gorm:"type:char(36);primaryKey"`
-	Slug          string    `gorm:"type:varchar(63);not null;uniqueIndex:uk_teams_slug"`
-	Name          string    `gorm:"type:varchar(200);not null"`
-	Status        string    `gorm:"type:varchar(20);not null;index;check:chk_teams_status,status IN ('active','suspended','disabled')"`
-	ConfigVersion int       `gorm:"not null;default:1;check:chk_teams_config_version,config_version > 0"`
-	CreatedAt     time.Time `gorm:"not null"`
-	UpdatedAt     time.Time `gorm:"not null"`
+	PlatformMarker *bool     `gorm:"uniqueIndex:uk_platform_team"`
+	ID             string    `gorm:"type:char(36);primaryKey"`
+	Slug           string    `gorm:"type:varchar(63);not null;uniqueIndex:uk_teams_slug"`
+	Name           string    `gorm:"type:varchar(200);not null"`
+	Status         string    `gorm:"type:varchar(20);not null;index;check:chk_teams_status,status IN ('active','suspended','disabled')"`
+	ConfigVersion  int       `gorm:"not null;default:1;check:chk_teams_config_version,config_version > 0"`
+	CreatedAt      time.Time `gorm:"not null"`
+	UpdatedAt      time.Time `gorm:"not null"`
 }
 
 func (teamRow) TableName() string { return "teams" }

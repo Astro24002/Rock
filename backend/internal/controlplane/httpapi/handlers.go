@@ -87,6 +87,8 @@ type userDTO struct {
 }
 
 type teamMembershipDTO struct {
+	IsDefault    bool        `json:"is_default"`
+	Platform     bool        `json:"platform,omitempty"`
 	TeamID       string      `json:"team_id"`
 	Slug         string      `json:"slug"`
 	Name         string      `json:"name"`
@@ -141,8 +143,22 @@ func (h handlers) myTeams(c *gin.Context) {
 		return
 	}
 	result := make([]teamMembershipDTO, 0, len(contexts))
+	preferred := currentSession.User.DefaultMembershipID
+	selected := 0
 	for i := range contexts {
 		result = append(result, membershipDTO(contexts[i]))
+		if contexts[i].Team.Platform || (!contexts[selected].Team.Platform && contexts[i].Membership.CreatedAt.Before(contexts[selected].Membership.CreatedAt)) {
+			selected = i
+		}
+	}
+	for i := range contexts {
+		if preferred != nil && contexts[i].Membership.ID == *preferred {
+			selected = i
+			break
+		}
+	}
+	if len(result) > 0 {
+		result[selected].IsDefault = true
 	}
 	writeSuccess(c, http.StatusOK, result)
 }
@@ -171,7 +187,8 @@ func (h handlers) teamContext(c *gin.Context) {
 
 func membershipDTO(context team.MembershipContext) teamMembershipDTO {
 	return teamMembershipDTO{
-		TeamID: context.Team.ID.String(), Slug: context.Team.Slug, Name: context.Team.Name,
+		Platform: context.Team.Platform,
+		TeamID:   context.Team.ID.String(), Slug: context.Team.Slug, Name: context.Team.Name,
 		Status: string(context.Team.Status), MembershipID: context.Membership.ID.String(), Role: string(context.Membership.Role.List()[0]), Roles: context.Membership.Role.List(),
 	}
 }
@@ -593,6 +610,8 @@ func writeCommandError(c *gin.Context, err error) bool {
 		writeError(c, http.StatusConflict, "WORKSPACE_STATE_CONFLICT", "workspace state does not allow this action")
 	case errors.Is(err, command.ErrMembershipAlreadyActive):
 		writeError(c, http.StatusConflict, "MEMBERSHIP_ALREADY_ACTIVE", "membership is already active")
+	case errors.Is(err, team.ErrLastMembership):
+		writeError(c, http.StatusConflict, "LAST_MEMBERSHIP", "assign another permanent team first")
 	case errors.Is(err, command.ErrMembershipNotActive):
 		writeError(c, http.StatusConflict, "MEMBERSHIP_NOT_ACTIVE", "membership is not active")
 	case errors.Is(err, command.ErrIdempotencyConflict):

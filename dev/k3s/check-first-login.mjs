@@ -77,4 +77,20 @@ if (process.env.ROCK_PLAYWRIGHT_MODULE && origin.startsWith('http://')) {
   assert.equal((await login({new_password:next})).status, 200)
 }
 assert.equal((await login()).status, 401)
+if (process.env.ROCK_DRILL_RESOURCES === '1') {
+  const session = await post('login', {email:'admin', password:next})
+  assert.equal(session.status, 200)
+  const headers = {origin, cookie:session.headers.get('set-cookie').split(';')[0], 'X-Rock-CSRF':'1', 'Content-Type':'application/json'}
+  async function api(path, body) {
+    const response = await fetch(base + '/v1/' + path, {method:body ? 'POST' : 'GET', redirect:'error',
+      headers:{...headers,'Idempotency-Key':`first-login-${path.replaceAll('/', '-')}`},body:JSON.stringify(body)})
+    assert.equal(response.status,200,path)
+    return (await response.json()).data
+  }
+  if ((await api('me/teams')).some(t => t.platform)) {
+    await api('teams',{slug:'drill-business',name:'Drill business'})
+    const team = (await api('admin/teams')).find(t => t.slug === 'drill-business')
+    await api(`teams/${team.id}/memberships`,{user_id:(await api('me')).id,role:'admin'})
+  }
+}
 console.log('First login: no session before change, initial password rejected after change')

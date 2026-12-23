@@ -84,7 +84,7 @@ func TestHeadlampProxy(t *testing.T) {
 	require.Equal(t, 404, request("GET", "/headlamp/", nil).Code)
 	requireJSONData(t, request("GET", "/v1/me", nil), "headlamp", true)
 	requireJSONData(t, request("GET", "/v1/me", nil), "headlamp_unconfigured", true)
-	requireJSONData(t, request("GET", "/v1/auth/registration", nil), "enabled", true)
+	requireJSONData(t, request("GET", "/v1/auth/registration", nil), "enabled", false)
 	d.HeadlampURL = upstream.URL
 	d.HeadlampDisabled = true
 	router = httpapi.NewRouter(d)

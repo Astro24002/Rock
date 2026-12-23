@@ -9,6 +9,10 @@ const stages = {unknown:'未指定', development:'开发', test:'测试', stagin
 const levels = {normal:'普通', protected:'受保护', approval:'审批'}
 interface Environment {id: string; name: string; protection: keyof typeof stages; access_level: keyof typeof levels}
 interface Catalogue {environments: Environment[]; targets: {environment_id:string}[]}
+interface Grant {namespace:string; revision:string; environment_id?:string; logs:boolean; secret_metadata:boolean}
+const grants = ref<Grant[]>([])
+const selected = ref<Record<string,string>>({})
+const grantStatus = ref('')
 const session = useSession()
 const signal = session.signal
 const catalogue = ref<Catalogue>()
@@ -32,15 +36,33 @@ async function load(note = '') {
   busy.value = true
   status.value = '正在读取…'
   catalogue.value = undefined
+  grants.value = []
+  grantStatus.value = ''
   try {
     const data = await session.api<Catalogue>('/delivery')
     catalogue.value = {environments:data.environments || [], targets:data.targets || []}
     uncertain.value = false
     status.value = note
+    try {
+      grants.value = await session.api<Grant[]>('/namespace-grants')
+      selected.value = Object.fromEntries(grants.value.map(g => [g.namespace, g.environment_id || '']))
+    } catch (e) { grantStatus.value = message(e) }
   } catch (e) { status.value = message(e) }
   finally { busy.value = false }
 }
 onMounted(() => load())
+
+async function bind(grant:Grant) {
+  if (disabled.value || !session.admin || signal.aborted || disposed) return
+  busy.value = true
+  try {
+    await session.api('/namespace-grants/' + encodeURIComponent(grant.namespace), {
+      method:'PUT', body:{revision:grant.revision, environment_id:selected.value[grant.namespace] || null},
+    })
+    await load(`${grant.namespace} 的环境绑定已更新。`)
+  } catch (e) { await load(message(e)) }
+  finally { busy.value = false }
+}
 
 function edit(env?: Environment) {
   if (disabled.value) return
@@ -98,7 +120,22 @@ function closePolicy(note?:string) {
         <div class="team-directory-actions">
           <button class="button" :disabled="disabled" @click="edit(env)">编辑</button>
           <button v-if="level(env) === 'approval'" class="button" :disabled="disabled" @click="policy = env">{{ env.protection === 'production' ? '生产审批' : '审批授权' }}</button>
-          <button class="button" :disabled="disabled" @click="remove(env)">删除</button>
+          <button class="button" :disabled="disabled || grants.some(g => g.environment_id === env.id)" :title="grants.some(g => g.environment_id === env.id) ? '请先解除命名空间绑定' : ''" @click="remove(env)">删除</button>
+        </div>
+      </article>
+    </div>
+    <div class="section-heading namespace-heading"><h2>命名空间绑定</h2></div>
+    <div class="project-list" id="environment-grants">
+      <p v-if="grantStatus" role="status">{{ grantStatus }}</p>
+      <p v-else-if="catalogue && !busy && !grants.length">当前团队暂无已分配的 Namespace。</p>
+      <article v-for="g in grants" :key="g.namespace" class="project-row team-directory-entry">
+        <div><strong>{{ g.namespace }}</strong><p>Kubernetes · 资源只读{{ g.logs ? ' · Pod 日志' : '' }}{{ g.secret_metadata ? ' · Secret 元数据' : '' }}</p></div>
+        <div class="team-directory-actions">
+          <select v-model="selected[g.namespace]" :aria-label="`${g.namespace} 绑定环境`" :disabled="disabled">
+            <option value="">未绑定环境</option>
+            <option v-for="env in catalogue?.environments" :key="env.id" :value="env.id">{{ env.name }}</option>
+          </select>
+          <button class="button" :disabled="disabled || selected[g.namespace] === (g.environment_id || '')" @click="bind(g)">保存</button>
         </div>
       </article>
     </div>

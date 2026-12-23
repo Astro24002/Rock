@@ -1,19 +1,19 @@
 'use strict';
 // Shared by the platform directory and team-administration.js.
 const membershipUI=(()=>{
-  const ordinary=['developer','viewer'];
   const errors={
+    LAST_MEMBERSHIP:'这是该用户最后一个长期有效的团队，请先为其分配其他团队。',
     MEMBERSHIP_ALREADY_ACTIVE:'该用户已是团队成员。',
     MEMBERSHIP_NOT_ACTIVE:'成员关系已失效，请刷新成员列表。',
     CONCURRENT_MODIFICATION:'成员信息已变更，请刷新成员列表后重试。'
   };
 
-  function picker({platform=false,selected=['developer'],id}){
+  function picker({selected=['developer'],id}){
     const group=document.createElement('fieldset'),legend=document.createElement('legend');
     group.className='choice-group';
     legend.textContent='团队角色';
     group.append(legend);
-    const options=platform?Object.keys(teamRoleNames):ordinary;
+    const options=Object.keys(teamRoleNames);
     const inputs=options.map(role=>{
       const label=document.createElement('label'),input=document.createElement('input');
       input.type='checkbox';
@@ -71,8 +71,7 @@ const membershipUI=(()=>{
     summary.append(badges);
     row.append(heading,detail,summary);
     if(!active||!roles.length||!Number.isInteger(value.version))return row;
-    // The legacy role can be developer even when release_manager is also present.
-    if(!platform&&(value.user_id===state.user.id||!roles.every(role=>ordinary.includes(role))))return row;
+    if(!platform&&value.user_id===state.user.id)return row;
 
     function button(text,action,style=''){
       const node=document.createElement('button');
@@ -85,7 +84,7 @@ const membershipUI=(()=>{
     const actions=document.createElement('div');
     actions.className='admin-actions';
     const edit=button('编辑角色',()=>{
-      const editor=picker({platform,selected:roles}),buttons=document.createElement('div');
+      const editor=picker({selected:roles}),buttons=document.createElement('div');
       buttons.className='admin-actions';
       const cancel=button('取消',()=>{
         summary.replaceChildren(badges,actions);
@@ -111,7 +110,10 @@ const membershipUI=(()=>{
 
 (() => {
   let offset=0,query='',generation=0,teamsGeneration=0,membersGeneration=0,lookupGeneration=0,identityKey='',busy=false,lookupBusy=false,selectedTeam='',teams=[];
-  const grantRoles=membershipUI.picker({platform:true,id:'account-role'});
+  const grantRoles=membershipUI.picker({id:'account-role'});
+  const firstRoles=membershipUI.picker({id:'account-first-roles'});
+  firstRoles.group.addEventListener('change',controls);
+  $('#account-first-team').addEventListener('change',controls);
   grantRoles.group.addEventListener('change',controls);
   const allowed=()=>Boolean(state.user?.platform_admin);
   const accountMenu=$('#account-menu');
@@ -126,7 +128,7 @@ const membershipUI=(()=>{
     $('#accounts-access').hidden=allowed();$('#accounts-content').hidden=!allowed();$('#refresh-accounts').disabled=!allowed()||busy;
     $('#teams-access').hidden=allowed();$('#teams-content').hidden=!allowed();$('#refresh-teams').disabled=!allowed()||busy;
     $('#open-create-account').disabled=!allowed()||busy;$('#open-create-team').disabled=!allowed()||busy;
-    $('#create-account').disabled=!allowed()||busy;$('#create-account-team').disabled=!allowed()||busy;
+    $('#create-account').disabled=!allowed()||busy||!$('#account-first-team').value||!firstRoles.read().length;$('#create-account-team').disabled=!allowed()||busy;
     for(const button of document.querySelectorAll('[data-close-admin-dialog],[data-manage-team],#close-team-detail'))button.disabled=busy;
     grantRoles.group.disabled=!allowed()||busy;
     $('#account-members-list').inert=busy;
@@ -153,7 +155,10 @@ const membershipUI=(()=>{
     if(!values.length){list.textContent='没有匹配的用户。';return;}
     for(const value of values){
       const row=document.createElement('article'),heading=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span'),email=document.createElement('p');
-      row.className='project-row';row.dataset.accountUser=value.id;heading.className='project-row-heading';name.textContent=value.display_name;status.className='badge '+(value.status==='active'?'success':'neutral');status.textContent=value.status==='active'?(value.can_login?'可登录':'未设置密码'):'已停用';heading.append(name,status);email.textContent=value.email;row.append(heading,email);list.append(row);
+      row.className='project-row';row.dataset.accountUser=value.id;heading.className='project-row-heading';name.textContent=value.display_name;
+      status.className='badge '+(value.can_login?'success':'neutral');
+      status.textContent=value.status!=='active'?'已停用':value.has_team===false?'待分配团队':value.can_login?'可登录':'未设置密码';
+      heading.append(name,status);email.textContent=value.email;row.append(heading,email);list.append(row);
     }
   }
   async function loadUsers(){
@@ -240,6 +245,7 @@ const membershipUI=(()=>{
   }
   $('#account-create-form').addEventListener('submit',async event=>{
     event.preventDefault();const form=event.currentTarget,body=Object.fromEntries(new FormData(form));$('#account-password').value='';
+    body.roles=firstRoles.read();
     try{await mutate($('#create-account'),()=>request('创建用户','POST','/v1/admin/users',{auth:true,command:true,body}),'用户已创建。',async()=>{form.reset();offset=0;query=body.email;$('#account-search').value=query;await loadUsers();});}finally{body.password='';}
   });
   $('#account-grant-form').addEventListener('submit',event=>{
@@ -266,6 +272,20 @@ const membershipUI=(()=>{
   $('#refresh-admin-health').addEventListener('click',checkHealth);
   $('#refresh-accounts').addEventListener('click',loadUsers);
   $('#refresh-teams').addEventListener('click',load);
+  async function loadFirstTeams(){
+    const key=state.authKey,serial=++teamsGeneration,select=$('#account-first-team');
+    select.replaceChildren(new Option('正在加载团队…',''));controls();
+    const result=await request('所属团队','GET','/v1/admin/teams',{auth:true});
+    if(key!==state.authKey||serial!==teamsGeneration||!allowed()||!$('#account-create-dialog').open)return;
+    select.replaceChildren(new Option('选择团队',''));
+    if(!result.ok)return feedback('#account-create-feedback',message(result),true);
+    const teams=result.payload.data;
+    if(!teams.length)return feedback('#account-create-feedback','请先在团队管理中创建业务团队。',true);
+    for(const team of teams)select.add(new Option(team.name+' / '+team.slug,team.id));
+    if(teams.length===1)select.value=teams[0].id;
+    controls();
+  }
+  $('#open-create-account').addEventListener('click',()=>{if(allowed()&&!busy)loadFirstTeams();});
   for(const [openSelector,dialogSelector,feedbackSelector] of [['#open-create-account','#account-create-dialog','#account-create-feedback'],['#open-create-team','#team-create-dialog','#team-create-feedback']]){
     const dialog=$(dialogSelector);$(openSelector).addEventListener('click',()=>{if(allowed()&&!busy){feedback(feedbackSelector,'');dialog.showModal();}});
     dialog.querySelector('[data-close-admin-dialog]').addEventListener('click',()=>{if(!busy)dialog.close();});

@@ -120,7 +120,7 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
 
 test('resource navigation, retry, safe restoration and registration', async t => {
   const requests = [], errors = []
-  let status = 503, registration = 200, signedIn = false, allowRegistration = false
+  let status = 503, signedIn = false
   const me = {id:'demo', display_name:'Test', email:'test@example.invalid'}
   const teams = [{team_id:'a', name:'A', role:'admin'}, {team_id:'b', name:'B', role:'viewer'}]
   const server = createServer((req, res) => {
@@ -141,7 +141,6 @@ test('resource navigation, retry, safe restoration and registration', async t =>
     if (origin !== base) { errors.push('unexpected origin'); return route.abort() }
     if (path.startsWith('/headlamp/')) return route.continue()
     const data = (data, status = 200) => route.fulfill({status, json:{data}})
-    if (path === '/v1/auth/registration') return data({enabled:allowRegistration}, registration)
     if (path === '/v1/auth/session') return data({session_id:'demo'}, signedIn ? 200 : 401)
     if (path === '/v1/auth/logout') { signedIn = false; return data({}) }
     if (path === '/v1/me') return data(me, signedIn ? 200 : 401)
@@ -154,14 +153,9 @@ test('resource navigation, retry, safe restoration and registration', async t =>
   await page.waitForURL(base + '/login')
   await page.waitForLoadState('networkidle')
   assert.equal(await page.locator('[href="/register"]').count(), 0)
-  registration = 503
   await page.reload()
-  await page.locator('[href="/register"]').waitFor()
-  registration = 200
-  allowRegistration = true
-  await page.click('[href="/register"]')
-  await page.locator('#register-form').waitFor()
-  allowRegistration = false
+  await page.locator('#login-form').waitFor()
+  assert.equal(await page.locator('#register-form,[href="/register"]').count(), 0)
 
   signedIn = true
   me.native_resources = true

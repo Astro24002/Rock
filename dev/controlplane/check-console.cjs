@@ -36,26 +36,24 @@ const labels = {admin:'团队管理员', developer:'开发人员', release_manag
       if (req.method() !== 'GET') writes.push(req);
     });
     await page.goto(base + '/register');
-    await page.fill('#register-name','Console check');
-    await page.fill('#register-email',email);
-    await page.fill('#register-password',secret);
-    await page.fill('#register-confirm',secret);
-    await page.click('#login-submit');
-    await page.getByText('注册成功，请使用邮箱和密码登录。').waitFor();
-    const person = (await (await admin.request.get(base + '/v1/admin/users?q=' + encodeURIComponent(email))).json()).data.items[0];
+    await page.waitForURL(base + '/login');
+    let person;
     const ids = {};
     for (const [role,name] of Object.entries(labels)) {
       const slug = `check-${role.replace('_','-')}-${suffix}`;
       await post('/v1/teams',{slug,name});
       const teams = (await (await admin.request.get(base + '/v1/admin/teams')).json()).data;
       const team = ids[role] = teams.find(t => t.slug === slug).id;
-      await post(`/v1/teams/${team}/memberships`,{user_id:person.id,role});
+      if (!person) {
+        await post('/v1/admin/users',{email,display_name:'Console check',password:secret,team_id:team,role});
+        person = (await (await admin.request.get(base + '/v1/admin/users?q=' + encodeURIComponent(email))).json()).data.items[0];
+      } else await post(`/v1/teams/${team}/memberships`,{user_id:person.id,role});
     }
     async function login() {
       await page.fill('#login-email',email);
       await page.fill('#login-password',secret);
       await page.click('#login-submit');
-      await page.waitForSelector('.wb-chooser');
+      await page.waitForSelector('.wb-layout');
     }
     await login();
     assert.equal(await page.locator('#admin-entry').count(),0);
@@ -175,6 +173,6 @@ const labels = {admin:'团队管理员', developer:'开发人员', release_manag
     await page.waitForSelector('#login-form');
     assert.equal(await page.evaluate(id => sessionStorage.getItem('rock.current-team.'+id), person.id),null);
     assert.deepEqual(errors,[]);
-    console.log('Console: registration, four roles, deep links, CRUD, CSRF, failures, team isolation, session expiry and logout passed.');
+    console.log('Console: managed accounts, four roles, deep links, CRUD, CSRF, failures, team isolation, session expiry and logout passed.');
   } finally { await browser.close(); }
 })().catch(e => {console.error(String(e.stack || e).replaceAll(password,'[redacted]').replaceAll(secret,'[redacted]')); process.exitCode=1;});

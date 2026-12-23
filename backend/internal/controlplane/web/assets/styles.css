@@ -48,6 +48,14 @@ a.team-overview-item:hover strong{color:var(--blue)}
 .team-directory-entry strong{font-size:12px;overflow-wrap:anywhere}
 .team-directory-entry p{margin-top:3px;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 .team-directory-actions{display:flex;align-items:center;gap:10px;flex-shrink:0}
+.namespace-heading{margin-top:28px}
+.namespace-heading h2{font-size:16px}
+#ns-search input,#ns-list select,#environment-grants select{width:200px;height:34px;padding:0 10px;color:var(--ink);background:white;border:1px solid var(--line);border-radius:5px;font:inherit;font-size:12px}
+#ns-list label{display:flex;align-items:center;gap:5px;font-size:12px;white-space:nowrap}
+#ns-list input[type=checkbox]{width:14px;height:14px;accent-color:var(--blue)}
+#ns-status{font-size:12px;color:var(--muted);margin:12px 0}
+#ns-list .team-directory-actions{flex-wrap:wrap;justify-content:flex-end;flex:0 1 auto}
+#ns-list .team-directory-entry>div:first-child{min-width:150px}
 .app-shell{
   --bar:64px;--side:208px;--gutter:28px;--accent:#076e60;--nav-rule:#e0e7e9;
   --nav-bg:#182f33;--nav-mint:#6ae0bf;
@@ -111,6 +119,10 @@ a.team-overview-item:hover strong{color:var(--blue)}
 .team-switch-option[aria-selected=true],.account-dropdown [aria-current]{background:#e6f5f0;color:var(--accent)}
 .team-option-copy{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;min-width:0;flex:1;overflow-wrap:anywhere}
 .team-option-copy small,#search-results small{color:#60717a;font-size:12px;margin-left:auto;flex:none}
+.team-default-tag{display:inline-flex;align-items:center;background:#e0f4ed;color:#15644e;font-size:12px;font-weight:600;line-height:20px;padding:0 7px;border-radius:4px;white-space:nowrap}
+#teams-list .team-row{grid-template-columns:minmax(0,1fr) auto auto;gap:12px;padding:14px 0}
+#teams-list .team-row strong{font-size:14px}
+#teams-list .team-row small{font-size:12px}
 .team-option-check{color:var(--accent);font-weight:700}
 #search-dialog{width:min(490px,94vw);padding:0;color:var(--ink);border:1px solid var(--nav-rule);border-radius:8px;box-shadow:0 14px 45px #172e3126}
 #search-dialog::backdrop{background:#152a3455}

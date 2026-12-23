@@ -55,7 +55,8 @@ mariadb:
                 app.kubernetes.io/instance: "{{ .Release.Name }}"
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
-# Optional grants for the native resource view. Empty means no Namespace access.
+# Legacy upgrade only: import namespaces.json once on the first schema 55 startup.
+# Manage grants in Rock afterwards; do not set this for new installations.
 resourcePolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.
 directDeployments: false

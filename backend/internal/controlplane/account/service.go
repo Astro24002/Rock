@@ -21,6 +21,7 @@ import (
 )
 
 var (
+	ErrTeamRequired           = errors.New("active team required")
 	ErrInvalidCredentials     = errors.New("invalid email or password")
 	ErrInvalidSession         = errors.New("invalid browser session")
 	ErrEmailExists            = errors.New("email already exists")
@@ -78,7 +79,6 @@ type Session struct {
 }
 
 type Store interface {
-	RegisterLoginUser(context.Context, identity.User, string) error
 	FindLoginCredential(context.Context, string) (Credential, error)
 	SaveBrowserSession(context.Context, Session) error
 	FindBrowserSession(context.Context, [32]byte, time.Time) (Session, error)
@@ -110,24 +110,6 @@ func HashPassword(password string) (string, error) {
 }
 
 func HashSession(raw string) [32]byte { return sha256.Sum256([]byte(raw)) }
-
-func (s *Service) Register(ctx context.Context, email, displayName, password string) (identity.User, error) {
-	email, err := NormalizeEmail(email)
-	displayName = strings.TrimSpace(displayName)
-	if err != nil || email == DefaultAdminEmail || displayName == "" || len(displayName) > 200 || !utf8.ValidString(displayName) {
-		return identity.User{}, ErrInvalidInput
-	}
-	hash, err := HashPassword(password)
-	if err != nil {
-		return identity.User{}, err
-	}
-	now, id := s.Clock.Now().UTC(), uuid.New()
-	user := identity.User{ID: id, Email: email, DisplayName: displayName, ResourceUsername: identity.ResourceUsernameForID(id), Status: identity.UserStatusActive, ProfileVersion: 1, CreatedAt: now, UpdatedAt: now}
-	if err := s.Store.RegisterLoginUser(ctx, user, hash); err != nil {
-		return identity.User{}, err
-	}
-	return user, nil
-}
 
 // InitialLogin is proof of the password check, not an authenticated session.
 type InitialLogin struct {

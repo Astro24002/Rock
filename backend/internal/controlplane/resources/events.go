@@ -121,7 +121,7 @@ func (e eventRecord) project() (Event, bool) {
 }
 
 func (r *Reader) ListEvents(ctx context.Context, team uuid.UUID, ns string) ([]Event, error) {
-	nsID, err := r.diagnosticGrant(team, ns, false, uuid.Nil)
+	nsID, err := r.diagnosticGrant(ctx, team, ns, false, uuid.Nil)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func (r *Reader) ListEvents(ctx context.Context, team uuid.UUID, ns string) ([]E
 	if err := c.verify(ctx, ns, nsID); err != nil {
 		return nil, err
 	}
-	if _, err := r.diagnosticGrant(team, ns, false, nsID); err != nil {
+	if _, err := r.diagnosticGrant(ctx, team, ns, false, nsID); err != nil {
 		return nil, err
 	}
 	return items, nil

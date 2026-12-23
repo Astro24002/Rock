@@ -9,9 +9,17 @@ import (
 )
 
 var (
+	ErrLastMembership       = errors.New("user needs at least one permanent team")
 	ErrAccessDenied         = errors.New("team access denied")
 	ErrPlatformRoleRequired = errors.New("platform role required")
 )
+
+const PlatformName = "平台管理"
+const PlatformSlug = "platform-management"
+
+func Reserved(slug, name string) bool {
+	return slug == PlatformSlug || slug == "default" || name == PlatformName || name == "默认团队"
+}
 
 type TeamStatus string
 
@@ -127,6 +135,7 @@ const PlatformScopePlatform PlatformScope = "platform"
 func (s PlatformScope) Valid() bool { return s == PlatformScopePlatform }
 
 type Team struct {
+	Platform      bool
 	ID            uuid.UUID
 	Slug          string
 	Name          string

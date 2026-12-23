@@ -8,7 +8,6 @@ k() { kubectl --request-timeout=15s -n rock-test "$@"; }
 reader() { k --as=system:serviceaccount:rock-test:rock-server get "$@" -o json; }
 [[ $(k get deployment rock-server -o jsonpath='{.spec.template.spec.serviceAccountName}') == rock-server ]]
 [[ $(reader ns rock-test | jq -er '.metadata.uid') == "$uid" ]]
-k get cm rock-resources -o json | jq -e --arg uid "$uid" '.data["namespaces.json"] | fromjson | any(.namespace=="rock-test" and .uid==$uid)' >/dev/null
 
 name=rock-event-$(openssl rand -hex 5)
 deployment=$(k create --dry-run=client -f dev/k3s/headlamp-fixture.yaml -o json |

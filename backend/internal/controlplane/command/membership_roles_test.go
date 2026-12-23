@@ -13,11 +13,9 @@ func TestMembershipRoleChangesStayWithinScope(t *testing.T) {
 	platform := systemArgoAdmin(t, f)
 	roles := team.Roles(team.RoleRelease, team.RoleDeveloper, team.RoleAdmin)
 	change := GrantMembership{MembershipID: f.owner.Scope.MembershipID, TeamID: f.teamID, UserID: f.owner.UserID, ExpectedVersion: 1, Role: roles}
-	_, err := f.service.GrantMembership(ctx, f.admin, "cannot-elevate", change)
-	require.ErrorIs(t, err, authorization.ErrPlatformRoleRequired)
-	op, err := f.service.GrantMembership(ctx, platform, "set-roles", change)
+	op, err := f.service.GrantMembership(ctx, f.admin, "set-roles", change)
 	require.NoError(t, err)
-	replay, err := f.service.GrantMembership(ctx, platform, "set-roles", change)
+	replay, err := f.service.GrantMembership(ctx, f.admin, "set-roles", change)
 	require.NoError(t, err)
 	require.Equal(t, op.ID, replay.ID)
 	_, err = f.service.GrantMembership(ctx, platform, "stale", change)
@@ -40,11 +38,9 @@ func TestMembershipRoleChangesStayWithinScope(t *testing.T) {
 	require.True(t, found)
 	change.ExpectedVersion = 2
 	change.Role = team.RoleViewer
-	_, err = f.service.GrantMembership(ctx, f.admin, "cannot-demote", change)
-	require.ErrorIs(t, err, authorization.ErrPlatformRoleRequired)
-	_, err = f.service.RevokeMembership(ctx, f.admin, "cannot-revoke", RevokeMembership{TeamID: f.teamID, MembershipID: m.Membership.ID, ExpectedVersion: 2})
-	require.ErrorIs(t, err, authorization.ErrPlatformRoleRequired)
-	_, err = f.service.GrantMembership(ctx, platform, "demote", change)
+	_, err = f.repo.FindEffectivePlatformAdmin(ctx, f.owner.UserID, f.now)
+	require.ErrorIs(t, err, team.ErrPlatformRoleRequired)
+	_, err = f.service.GrantMembership(ctx, f.admin, "demote", change)
 	require.NoError(t, err)
 	require.ErrorIs(t, f.service.authorizeDelivery(ctx, f.owner, f.teamID), authorization.ErrTeamDeveloperRequired)
 	change.ExpectedVersion = 3

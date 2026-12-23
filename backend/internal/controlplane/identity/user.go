@@ -21,14 +21,15 @@ const (
 // User stores the identity profile used by the control plane. Email is expected
 // to be normalized before a User is constructed.
 type User struct {
-	ID               uuid.UUID
-	Email            string
-	DisplayName      string
-	ResourceUsername string
-	Status           UserStatus
-	ProfileVersion   int
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	DefaultMembershipID *uuid.UUID
+	ID                  uuid.UUID
+	Email               string
+	DisplayName         string
+	ResourceUsername    string
+	Status              UserStatus
+	ProfileVersion      int
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 func (u User) IsActive() bool { return u.Status == UserStatusActive }

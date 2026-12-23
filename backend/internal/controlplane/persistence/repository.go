@@ -39,6 +39,12 @@ var bootstrapProcessLock sync.Mutex
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
 func AutoMigrateForTest(db *gorm.DB) error {
+	if err := db.AutoMigrate(&namespaceGrant{}, &namespaceGrantEvent{}, &namespacePolicyImport{}); err != nil {
+		return err
+	}
+	if err := db.FirstOrCreate(&namespacePolicyImport{ID: 1}).Error; err != nil {
+		return err
+	}
 	if err := db.AutoMigrate(&delivery.DiscoveryImport{}, &discoveryReceipt{}, &handoverRecord{}); err != nil {
 		return err
 	}
@@ -721,6 +727,27 @@ func (r *Repository) FindActiveMembershipByID(ctx context.Context, id uuid.UUID)
 }
 
 func (r *Repository) RevokeMembership(ctx context.Context, id uuid.UUID, expectedVersion int, at time.Time) (team.Membership, error) {
+	current, err := r.FindActiveOrAnyMembership(ctx, id)
+	if err != nil {
+		return team.Membership{}, err
+	}
+	if current.Version != expectedVersion || current.Status != team.MembershipStatusActive {
+		return team.Membership{}, ErrMembershipVersionConflict
+	}
+	// Lock the user's effective memberships together so concurrent removals cannot leave zero teams.
+	var members []membershipRow
+	if err := effectiveMembershipQuery(r.db.WithContext(ctx), current.UserID, at).Clauses(clause.Locking{Strength: "UPDATE"}).Find(&members).Error; err != nil {
+		return team.Membership{}, err
+	}
+	remaining := false
+	for _, m := range members {
+		if m.ID != id.String() && m.ExpiresAt == nil {
+			remaining = true
+		}
+	}
+	if !remaining {
+		return team.Membership{}, team.ErrLastMembership
+	}
 	result := r.db.WithContext(ctx).Model(&membershipRow{}).
 		Where("id = ? AND version = ? AND status = ?", id.String(), expectedVersion, string(team.MembershipStatusActive)).
 		Updates(map[string]any{"status": string(team.MembershipStatusRevoked), "version": expectedVersion + 1, "updated_at": at.UTC()})
@@ -830,11 +857,17 @@ func (r *Repository) ListWorkspaceOwners(ctx context.Context, teamID uuid.UUID, 
 }
 
 func effectiveMembershipQuery(db *gorm.DB, userID uuid.UUID, now time.Time) *gorm.DB {
+	return activeMemberships(db, now).Where("team_memberships.user_id = ?", userID.String())
+}
+
+func activeMemberships(db *gorm.DB, now time.Time) *gorm.DB {
 	return db.Model(&membershipRow{}).
 		Select("team_memberships.*").
 		Joins("JOIN users ON users.id = team_memberships.user_id").
 		Joins("JOIN teams ON teams.id = team_memberships.team_id").
-		Where("team_memberships.user_id = ?", userID.String()).
+		Where(`teams.platform_marker IS NULL OR EXISTS (SELECT 1 FROM platform_role_bindings b
+             WHERE b.user_id = team_memberships.user_id AND b.role='platform_admin' AND b.scope='platform'
+             AND b.status='active' AND b.effective_at <= ? AND (b.expires_at IS NULL OR b.expires_at > ?))`, now.UTC(), now.UTC()).
 		Where("users.status = ?", string(identity.UserStatusActive)).
 		Where("teams.status = ?", string(team.TeamStatusActive)).
 		Where("team_memberships.status = ?", string(team.MembershipStatusActive)).
@@ -848,7 +881,8 @@ func mapUser(row userRow) (identity.User, error) {
 		return identity.User{}, fmt.Errorf("invalid stored user id: %w", err)
 	}
 	return identity.User{
-		ID: id, Email: normalizeEmail(row.Email), DisplayName: row.DisplayName, ResourceUsername: row.ResourceUsername,
+		DefaultMembershipID: row.DefaultMembershipID,
+		ID:                  id, Email: normalizeEmail(row.Email), DisplayName: row.DisplayName, ResourceUsername: row.ResourceUsername,
 		Status: identity.UserStatus(row.Status), ProfileVersion: row.ProfileVersion,
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(),
 	}, nil
@@ -869,7 +903,8 @@ func mapMembershipContext(row membershipRow) (team.MembershipContext, error) {
 	}
 	return team.MembershipContext{
 		Team: team.Team{
-			ID: teamID, Slug: row.Team.Slug, Name: row.Team.Name, Status: team.TeamStatus(row.Team.Status),
+			Platform: row.Team.PlatformMarker != nil,
+			ID:       teamID, Slug: row.Team.Slug, Name: row.Team.Name, Status: team.TeamStatus(row.Team.Status),
 			ConfigVersion: row.Team.ConfigVersion, CreatedAt: row.Team.CreatedAt.UTC(), UpdatedAt: row.Team.UpdatedAt.UTC(),
 		},
 		Membership: team.Membership{
@@ -896,15 +931,21 @@ func rowFromUser(value identity.User) userRow {
 		resourceUsername = identity.ResourceUsernameForID(value.ID)
 	}
 	return userRow{
-		ID: value.ID.String(), Email: normalizeEmail(value.Email), DisplayName: value.DisplayName, ResourceUsername: resourceUsername,
+		DefaultMembershipID: value.DefaultMembershipID,
+		ID:                  value.ID.String(), Email: normalizeEmail(value.Email), DisplayName: value.DisplayName, ResourceUsername: resourceUsername,
 		Status: string(value.Status), ProfileVersion: value.ProfileVersion,
 		CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC(),
 	}
 }
 
 func rowFromTeam(value team.Team) teamRow {
+	var marker *bool
+	if value.Platform {
+		marker = &value.Platform
+	}
 	return teamRow{
-		ID: value.ID.String(), Slug: value.Slug, Name: value.Name, Status: string(value.Status),
+		PlatformMarker: marker,
+		ID:             value.ID.String(), Slug: value.Slug, Name: value.Name, Status: string(value.Status),
 		ConfigVersion: value.ConfigVersion, CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC(),
 	}
 }
@@ -986,7 +1027,7 @@ func mapTeam(row teamRow) (team.Team, error) {
 	if err != nil {
 		return team.Team{}, fmt.Errorf("invalid stored team id: %w", err)
 	}
-	return team.Team{ID: id, Slug: row.Slug, Name: row.Name, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC()}, nil
+	return team.Team{ID: id, Platform: row.PlatformMarker != nil, Slug: row.Slug, Name: row.Name, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC()}, nil
 }
 
 func mapProject(row projectRow) (project.Project, error) {

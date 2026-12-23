@@ -27,6 +27,7 @@
   <script src="/workbench.js" defer></script>
   <script src="/system-argo.js" defer></script>
   <script src="/project-quotas.js" defer></script>
+  <script src="/namespace-grants.js" defer></script>
   <script src="/environment-registry.js" defer></script>
   <script src="/ai-models.js" defer></script>
   <script src="/accounts.js" defer></script>
@@ -291,6 +292,7 @@
             <a href="/admin">系统运行状态</a>
             <a href="/admin/teams">团队管理</a>
             <a href="/admin/users">用户管理</a>
+            <a href="/admin/namespaces">命名空间</a>
             <a href="/admin/settings">系统配置</a>
           </nav>
         </div>
@@ -304,6 +306,29 @@
               <div class="health-item"><div class="health-label">数据库就绪</div><div class="health-value"><span id="admin-ready-dot" class="state-dot pending"></span><strong id="admin-ready-status">检查中</strong></div><div id="admin-ready-detail" class="health-detail">GET /readyz</div></div>
             </div>
           </div>
+        </section>
+
+        <section id="namespace-admin" class="content-section" data-page="/admin/namespaces" hidden>
+          <div class="section-heading"><h1>Kubernetes 命名空间</h1>
+            <form id="ns-search" class="team-directory-actions">
+              <input type="search" aria-label="Namespace 完整名称" placeholder="Namespace 完整名称" maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?">
+              <button class="button" type="submit">查询</button><button class="button" type="reset">刷新全部</button>
+            </form>
+          </div>
+          <p id="ns-status" role="status"></p>
+          <div id="ns-list" class="project-list"></div>
+          <template id="ns-row">
+            <article class="project-row team-directory-entry">
+              <div><strong></strong><p></p></div>
+              <div class="team-directory-actions">
+                <select aria-label="所属团队"></select>
+                <label><input type="checkbox" name="logs"> Pod 日志</label>
+                <label><input type="checkbox" name="secret_metadata"> Secret 元数据</label>
+                <button class="button primary" type="button" data-save>分配</button>
+                <button class="button" type="button" data-revoke>撤销</button>
+              </div>
+            </article>
+          </template>
         </section>
 
         <section id="system-config-section" class="content-section" data-page="/admin/settings" hidden>
@@ -363,6 +388,8 @@
                 <div class="field"><label for="account-name">显示名称</label><input id="account-name" name="display_name" required maxlength="200" autocomplete="off"></div>
                 <div class="field"><label for="account-username">资源用户名（可选）</label><input id="account-username" name="resource_username" maxlength="32" pattern="[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?" autocomplete="off"></div>
                 <div class="field"><label for="account-password">初始密码</label><input id="account-password" name="password" type="password" required minlength="6" maxlength="72" autocomplete="new-password"><span class="field-help">6 至 72 字节。用户可在登录后修改。</span></div>
+                <div class="field"><label for="account-first-team">所属团队</label><select id="account-first-team" name="team_id" required></select></div>
+                <div class="field"><div id="account-first-roles"></div></div>
                 <div id="account-create-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
                 <div class="dialog-actions"><button class="button" type="button" data-close-admin-dialog>取消</button><button id="create-account" class="button primary" type="submit">创建用户</button></div>
               </form>
@@ -432,7 +459,7 @@
         </section>
 
         <section id="identity-section" class="content-section" data-page="/settings/identity" hidden>
-          <div class="section-heading"><div><h1>身份与团队</h1><p>读取当前用户、有效团队成员关系和解析后的团队上下文。</p></div><button id="refresh-identity" class="button" type="button" disabled>重新查询</button></div>
+          <div class="section-heading"><div><h1>身份与团队</h1></div><button id="refresh-identity" class="button" type="button" disabled>刷新</button></div>
           <form id="password-change-form" class="project-form password-change-form" hidden>
             <h2>修改密码</h2>
             <div class="form-grid"><div class="field"><label for="password-current">当前密码</label><input id="password-current" type="password" required maxlength="72" autocomplete="current-password"></div><div class="field"><label for="password-next">新密码</label><input id="password-next" type="password" required minlength="6" maxlength="72" autocomplete="new-password"></div></div>
@@ -441,11 +468,12 @@
           </form>
           <div class="identity-grid">
             <article class="panel data-panel">
-              <div class="panel-heading"><div><h3>当前用户</h3><p>GET /v1/me</p></div><span id="user-state" class="badge neutral">未查询</span></div>
+              <div class="panel-heading"><div><h3>当前用户</h3></div><span id="user-state" class="badge neutral">未查询</span></div>
               <div id="user-content" class="empty-content">登录后查询用户身份。</div>
             </article>
             <article class="panel data-panel">
-              <div class="panel-heading"><div><h3>有效团队</h3><p>GET /v1/me/teams</p></div><span id="teams-count" class="count-badge">0</span></div>
+              <div class="panel-heading"><div><h3>我的团队</h3></div><span id="teams-count" class="count-badge">0</span></div>
+              <div id="default-team-feedback" class="inline-feedback" role="status" hidden></div>
               <button id="load-context" class="button context-query" type="button" disabled>查询上下文</button>
               <div id="teams-list" class="team-list"><div class="empty-content">登录后查询团队。</div></div>
               <div id="context-result" class="context-result" hidden></div>

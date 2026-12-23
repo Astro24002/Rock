@@ -62,9 +62,17 @@ func (r *Repository) CreateLoginUser(ctx context.Context, user identity.User, ha
 	return r.EnsureLoginAccount(ctx, user.ID, hash, user.CreatedAt)
 }
 
-func (r *Repository) RegisterLoginUser(ctx context.Context, user identity.User, hash string) error {
+func (r *Repository) SetDefaultTeam(ctx context.Context, userID, teamID uuid.UUID, now time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return NewRepository(tx).CreateLoginUser(ctx, user, hash)
+		var member membershipRow
+		err := effectiveMembershipQuery(tx, userID, now).Clauses(clause.Locking{Strength: "UPDATE"}).Where("team_memberships.team_id = ?", teamID.String()).Take(&member).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return team.ErrAccessDenied
+		}
+		if err != nil {
+			return err
+		}
+		return tx.Model(&userRow{}).Where("id = ?", userID.String()).UpdateColumn("default_membership_id", member.ID).Error
 	})
 }
 
@@ -75,6 +83,13 @@ func (r *Repository) EnsureLoginAccount(ctx context.Context, id uuid.UUID, hash 
 
 func (r *Repository) SaveBrowserSession(ctx context.Context, value account.Session) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := effectiveMembershipQuery(tx, value.UserID, value.CreatedAt).Select("team_memberships.id").Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return account.ErrTeamRequired
+		}
 		var credential loginAccountRow
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND version = ?", value.UserID.String(), value.CredentialVersion).Take(&credential).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -91,7 +106,9 @@ func (r *Repository) SaveBrowserSession(ctx context.Context, value account.Sessi
 
 func (r *Repository) FindBrowserSession(ctx context.Context, hash [32]byte, now time.Time) (account.Session, error) {
 	var row browserSessionRow
-	err := r.db.WithContext(ctx).Joins("JOIN users ON users.id = browser_sessions.user_id AND users.status = 'active'").Joins("JOIN login_accounts ON login_accounts.user_id = browser_sessions.user_id AND login_accounts.version = browser_sessions.credential_version").Where("browser_sessions.token_hash = ? AND browser_sessions.expires_at > ?", hash[:], now).Take(&row).Error
+	db := r.db.WithContext(ctx)
+	active := activeMemberships(db, now).Where("team_memberships.user_id = browser_sessions.user_id")
+	err := db.Joins("JOIN login_accounts ON login_accounts.user_id = browser_sessions.user_id AND login_accounts.version = browser_sessions.credential_version").Where("browser_sessions.token_hash = ? AND browser_sessions.expires_at > ? AND EXISTS (?)", hash[:], now, active).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return account.Session{}, account.ErrInvalidSession
 	}
@@ -118,6 +135,7 @@ func (r *Repository) ChangeLoginPassword(ctx context.Context, id uuid.UUID, vers
 }
 
 type AccountUser struct {
+	HasTeam          bool   `json:"has_team"`
 	ID               string `json:"id"`
 	Email            string `json:"email"`
 	DisplayName      string `json:"display_name"`
@@ -126,19 +144,23 @@ type AccountUser struct {
 	CanLogin         bool   `json:"can_login"`
 }
 
-func (r *Repository) ListAccountUsers(ctx context.Context, query string, offset int) ([]AccountUser, error) {
+func (r *Repository) ListAccountUsers(ctx context.Context, query string, offset int, now time.Time) ([]AccountUser, error) {
 	var result []AccountUser
-	db := r.db.WithContext(ctx).Table("users").Select("users.id, users.email, users.display_name, users.resource_username, users.status, login_accounts.user_id IS NOT NULL AS can_login").Joins("LEFT JOIN login_accounts ON login_accounts.user_id = users.id")
+	active := activeMemberships(r.db.WithContext(ctx), now).Where("team_memberships.user_id = u.id")
+	db := r.db.WithContext(ctx).Table("users u").Select("u.id, u.email, u.display_name, u.resource_username, u.status, login_accounts.user_id IS NOT NULL AS can_login, EXISTS (?) AS has_team", active).Joins("LEFT JOIN login_accounts ON login_accounts.user_id = u.id")
 	if query != "" {
 		pattern := "%" + strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(query, "!", "!!"), "%", "!%"), "_", "!_") + "%"
-		db = db.Where("users.email LIKE ? ESCAPE '!' OR users.display_name LIKE ? ESCAPE '!'", pattern, pattern)
+		db = db.Where("u.email LIKE ? ESCAPE '!' OR u.display_name LIKE ? ESCAPE '!'", pattern, pattern)
 	}
-	err := db.Order("users.created_at, users.id").Offset(offset).Limit(51).Scan(&result).Error
+	err := db.Order("u.created_at, u.id").Offset(offset).Limit(51).Scan(&result).Error
+	for i := range result {
+		result[i].CanLogin = result[i].CanLogin && result[i].HasTeam
+	}
 	return result, err
 }
 func (r *Repository) ListAccountTeams(ctx context.Context) ([]team.Team, error) {
 	var rows []teamRow
-	if err := r.db.WithContext(ctx).Where("status = ?", "active").Order("created_at, id").Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("status = ? AND platform_marker IS NULL", "active").Order("created_at, id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	result := make([]team.Team, 0, len(rows))

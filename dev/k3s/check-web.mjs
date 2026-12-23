@@ -73,7 +73,9 @@ assert.equal(session.includes('; Secure'), tls, 'Secure cookie flag')
 const cookie = session.split(';')[0]
 const me = (await (await request('/v1/me', 200, {headers:{cookie}})).json()).data
 assert.equal(me.email, username === 'admin' ? 'admin@rock.invalid' : username)
-assert.ok((await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data.some(t => t.team_id === teamID))
+const memberships = (await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data
+assert.ok(memberships.some(t => t.team_id === teamID))
+const managed = memberships.some(t => t.is_default)
 // Submit the identical command on every revision, including the restored old server.
 const replay = await request('/v1/teams', 200, {method:'POST',
   headers:{...headers, cookie, 'Idempotency-Key':'helm-drill-replay'},
@@ -144,18 +146,26 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
         assert.fail(`${path} returned ${response.status()}: ${code || 'unknown error'}`)
       }
     }
-    await page.goto(`${origin}/register`)
-    await page.fill('#register-name', 'Rock drill')
     const roleFixture = nativeNS && process.env.ROCK_DRILL_OLD_UID && !process.env.ROCK_DRILL_REVOKED
-    await page.fill('#register-email', roleFixture ? `${nativeNS}@example.com` : `drill-${Date.now()}@example.com`)
-    await page.fill('#register-password', password)
-    await page.fill('#register-confirm', 'different')
-    await page.click('#login-submit')
-    await page.getByText('两次输入的密码不一致。').waitFor()
-    await page.fill('#register-confirm', password)
-    await submitAuth('register', 201)
+    await page.goto(`${origin}/register`)
+    if (managed) {
+      await request('/v1/auth/register', 403, {method:'POST',headers,body:'{}'})
+      if (roleFixture) {
+        const teams = (await (await request('/v1/admin/teams',200,{headers:{cookie}})).json()).data
+        const other = teams.find(t => t.slug === 'drill-replay')
+        await request('/v1/admin/users',200,{method:'POST',headers:{...headers,cookie,'Idempotency-Key':'drill-role-user'},
+          body:JSON.stringify({email:`${nativeNS}@example.com`,display_name:'Rock drill',password,team_id:other.id,role:'viewer'})})
+      }
+    } else {
+      // Released baselines still have a registration page.
+      await page.fill('#register-name', 'Rock drill')
+      await page.fill('#register-email', roleFixture ? `${nativeNS}@example.com` : `drill-${Date.now()}@example.com`)
+      await page.fill('#register-password', password)
+      await page.fill('#register-confirm', password)
+      await submitAuth('register', 201)
+    }
     await page.waitForURL(`${origin}/login`)
-    await page.getByText('注册成功，请使用邮箱和密码登录。').waitFor()
+    if (managed) assert.equal(await page.locator('[href="/register"]').count(),0)
     assert.equal(await page.locator('.app-shell,.sidebar,.topbar').count(), 0)
     assert.equal(await page.locator('#login-password').getAttribute('autocomplete'), 'current-password')
     await page.fill('#login-email', username)
@@ -185,6 +195,18 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     const auth = (await page.context().cookies(origin)).find(c => c.name === 'rock_session')
     assert.ok(auth && auth.httpOnly && auth.sameSite === 'Strict' && auth.secure === tls)
     if (nativeNS) {
+      if (process.env.ROCK_DRILL_ASSIGN === '1') {
+        assert.match(nativeNS, /^rock-helm-drill-[a-z0-9]{5}$/)
+        await page.goto(`${origin}/admin/namespaces`)
+        await page.fill('#ns-search input', nativeNS)
+        await page.click('#ns-search [type=submit]')
+        await page.selectOption('#ns-list select', teamID)
+        await page.check('#ns-list [name=logs]')
+        await page.check('#ns-list [name=secret_metadata]')
+        await page.click('#ns-list [data-save]')
+        await page.locator('#ns-status').filter({hasText:'已保存'}).waitFor()
+        console.log('Namespace assigned in Rock with get-only Kubernetes discovery')
+      }
       const { checkResources } = await import('./check-resources.mjs')
       await checkResources(page, me, origin, teamID, nativeNS)
     }
@@ -192,7 +214,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     await page.reload()
     await page.locator('#account-display-name').waitFor()
     assert.deepEqual(failures, [])
-    console.log('Browser: registration, validation, login, legacy console and refresh OK')
+    console.log('Browser: account policy, login, legacy console and refresh OK')
   } finally {
     await browser.close()
   }

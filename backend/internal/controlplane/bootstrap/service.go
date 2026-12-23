@@ -61,7 +61,8 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 	if !resourceUsernamePattern.MatchString(resourceUsername) {
 		return Seed{}, fmt.Errorf("%w: resource username is invalid", ErrInvalidManifest)
 	}
-	if !slugPattern.MatchString(slug) {
+	platform := manifest.PlatformAdmin && slug == team.PlatformSlug && teamName == team.PlatformName
+	if !slugPattern.MatchString(slug) || (!platform && team.Reserved(slug,teamName)) {
 		return Seed{}, fmt.Errorf("%w: team slug is invalid", ErrInvalidManifest)
 	}
 	if grantReference == "" {
@@ -74,6 +75,7 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 			ProfileVersion: 1, CreatedAt: now, UpdatedAt: now,
 		},
 		Team: team.Team{
+			Platform: platform,
 			ID: manifest.Team.ID, Slug: slug, Name: teamName, Status: team.TeamStatusActive,
 			ConfigVersion: 1, CreatedAt: now, UpdatedAt: now,
 		},

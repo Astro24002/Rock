@@ -134,7 +134,9 @@ function openTeamList(){
   for(const team of state.teams){
     const option=document.createElement('button'),copy=document.createElement('span'),name=document.createElement('strong'),role=document.createElement('small');
     option.type='button';option.className='team-switch-option';option.setAttribute('role','option');option.setAttribute('aria-selected',String(team.team_id===select.value));option.tabIndex=-1;option.dataset.teamOption=team.team_id;option.title=team.name;
-    copy.className='team-option-copy';name.textContent=team.name;role.textContent=RockRoles.labels(team);copy.append(name,role);option.append(copy);
+    copy.className='team-option-copy';name.textContent=team.name;role.textContent=team.platform?'平台管理员':RockRoles.labels(team);copy.append(name);
+    if(team.is_default){const tag=document.createElement('span');tag.className='team-default-tag';tag.textContent='默认';copy.append(tag);}
+    copy.append(role);option.append(copy);
     if(team.team_id===select.value){const check=document.createElement('span');check.className='team-option-check';check.textContent='✓';check.setAttribute('aria-hidden','true');option.append(check);}
     option.addEventListener('click',()=>{const changed=select.value!==team.team_id;closeTeamList(true);if(changed){select.value=team.team_id;select.dispatchEvent(new Event('change',{bubbles:true}));}});
     list.append(option);
@@ -153,7 +155,7 @@ function updateTeamSelects(){
     select.disabled=!state.authKey||!state.teams.length;
   }
   const current=selectedMembership();
-  const name=current?.name||(state.teams.length?'选择团队':'暂无可用团队'),role=RockRoles.labels(current)||'尚未选择';
+  const name=current?.name||(state.teams.length?'选择团队':'暂无可用团队'),role=current?.platform?'平台管理员':RockRoles.labels(current)||'尚未选择';
   $('#team-switch-name').textContent=name;
   $('#team-switch-role').textContent=role;
   $('#team-select').title=current?current.name+' / '+role:name;$('#team-switch-trigger').title=$('#team-select').title;$('#team-switch-trigger').disabled=$('#team-select').disabled;
@@ -194,9 +196,26 @@ function renderIdentity(){
   const list=$('#teams-list');list.replaceChildren();
   if(!state.teams.length){const empty=document.createElement('div');empty.className='empty-content';empty.textContent=state.authKey?'尚未分配团队，请联系管理员。':'登录后查询团队。';list.append(empty);}
   else for(const team of state.teams){
-    const row=document.createElement('div'),summary=document.createElement('div'),name=document.createElement('strong'),id=document.createElement('small'),role=document.createElement('span');row.className='team-row';summary.append(name,id);name.textContent=team.name;id.textContent=team.slug+' / '+team.team_id;role.className='badge '+(RockRoles.has(team,'admin')?'warning':'neutral');role.textContent=RockRoles.labels(team);row.append(summary,role);list.append(row);
+    const row=document.createElement('div'),summary=document.createElement('div'),name=document.createElement('strong'),id=document.createElement('small'),role=document.createElement('span');
+    row.className='team-row';summary.append(name,id);name.textContent=team.name;id.textContent=team.slug;role.className='badge neutral';role.textContent=team.platform?'平台管理员':RockRoles.labels(team);row.append(summary,role);list.append(row);
+    const action=document.createElement(team.is_default?'span':'button');
+    action.className=team.is_default?'team-default-tag':'button';action.textContent=team.is_default?'默认团队':'设为默认';row.append(action);
+    if(!team.is_default){action.type='button';action.addEventListener('click',()=>setDefaultTeam(team));}
   }
   updateTeamSelects();
+}
+
+async function setDefaultTeam(team){
+  const key=state.authKey,list=$('#teams-list'),feedback=$('#default-team-feedback');
+  if(list.inert)return;
+  list.inert=true;
+  try{
+    const result=await request('设置默认团队','PUT','/v1/me/default-team',{auth:true,body:{team_id:team.team_id}});
+    if(key!==state.authKey)return;
+    if(result.ok){for(const item of state.teams)item.is_default=item.team_id===team.team_id;renderIdentity();}
+    feedback.hidden=false;feedback.className='inline-feedback '+(result.ok?'success':'error');
+    feedback.textContent=result.ok?'下次登录将进入「'+team.name+'」。':authMessage(result);
+  }finally{list.inert=false;}
 }
 
 function rememberTeam(){
@@ -227,7 +246,7 @@ async function loadIdentity(){
       let rememberedTeam;
       try { rememberedTeam = sessionStorage.getItem('rock.current-team.' + state.user.id); } catch {}
       const requested = linkedTeam || rememberedTeam;
-      const teamID = state.teams.some(team => team.team_id === requested) ? requested : null;
+      const teamID = state.teams.some(team => team.team_id === requested) ? requested : linkedTeam ? null : state.teams.find(team=>team.is_default)?.team_id;
       if (linkedTeam && !teamID) showFeedback('链接中的团队不可用，请重新选择。','error');
       if (teamID) {
         select.value = teamID;

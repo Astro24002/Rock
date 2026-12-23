@@ -40,7 +40,7 @@ if [[ $resources == 1 ]]; then
   target=$("$helm" show chart "${upgrade:-$chart}")
   grep -Fxq 'name: rock' <<<"$target"
   grep -Eq '^version: 0\.4\.0(-rc\.[1-9][0-9]*)?$' <<<"$target"
-  grep -Eq '^  rock\.dev/database-schema: "?53"?$' <<<"$target"
+  grep -Eq '^  rock\.dev/database-schema: "?5[345]"?$' <<<"$target"
   if [[ -n $oldServer ]]; then
     [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
   elif [[ -n $upgrade ]]; then
@@ -262,7 +262,7 @@ manual_login() {
   printf '%s\n%s' "$initial" "$password" | node dev/k3s/check-first-login.mjs "http://$ip:80"
   unset initial
   if [[ -n ${pf:-} ]]; then kill "$pf"; wait "$pf" || true; unset pf; fi
-  ROCK_DRILL_TEAM=$(sql "SELECT id FROM teams WHERE slug='default'")
+  ROCK_DRILL_TEAM=$(sql "SELECT id FROM teams WHERE slug IN ('default','drill-business','platform-management') ORDER BY slug LIMIT 1")
   [[ $ROCK_DRILL_TEAM =~ ^[0-9a-f-]{36}$ ]]
 }
 first_login() {
@@ -278,7 +278,9 @@ first_login() {
 schema=52
 use_chart_schema() {
   # Helm rollback restores the old image, not the migrated database.
-  if "$helm" show chart "$1" | grep -Eq '^  rock\.dev/database-schema: "?53"?$'; then schema=53; fi
+  local version
+  version=$("$helm" show chart "$1" | awk '/rock.dev\/database-schema:/ {gsub(/"/, "", $2); print $2}')
+  if [[ $version =~ ^5[345]$ ]] && ((version > schema)); then schema=$version; fi
 }
 check_replay() {
   [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == "$schema" ]]

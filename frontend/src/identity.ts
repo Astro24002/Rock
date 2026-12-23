@@ -13,6 +13,6 @@ const destination = legacy.get(location.hash.slice(1))
 if (destination) {
   location.replace(destination)
 } else {
-  if (location.pathname === '/') history.replaceState(null, '', '/login')
-  createApp(Identity, { registering: location.pathname === '/register' }).mount('#identity')
+  if (location.pathname !== '/login') history.replaceState(null, '', '/login')
+  createApp(Identity).mount('#identity')
 }

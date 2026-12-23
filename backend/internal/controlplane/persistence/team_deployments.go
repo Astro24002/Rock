@@ -77,6 +77,13 @@ func (s *ProjectCIStore) WriteEnvironment(ctx context.Context, team, id uuid.UUI
 			if targets > 0 {
 				return credential.ErrDeploymentConflict
 			}
+			var grants int64
+			if err := tx.Model(&namespaceGrant{}).Where("team_id=? AND environment_id=?", team, id).Count(&grants).Error; err != nil {
+				return err
+			}
+			if grants != 0 {
+				return credential.ErrDeploymentConflict
+			}
 			return tx.Delete(&env).Error
 		}
 		current := env.EffectiveAccess()

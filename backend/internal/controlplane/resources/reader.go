@@ -32,6 +32,7 @@ var (
 )
 
 type Reader struct {
+	source         GrantSource
 	policy         string
 	endpoint       string
 	serviceAccount string
@@ -41,32 +42,68 @@ func New(policy string) *Reader {
 	return &Reader{policy: policy, endpoint: "https://kubernetes.default.svc", serviceAccount: "/var/run/secrets/kubernetes.io/serviceaccount"}
 }
 
-type grant struct {
-	Team           uuid.UUID `json:"team_id"`
-	Namespace      string    `json:"namespace"`
-	UID            uuid.UUID `json:"uid"`
-	SecretMetadata bool      `json:"secret_metadata"`
-	Logs           bool      `json:"logs"`
+type GrantSource interface {
+	NamespaceGrants(context.Context, uuid.UUID) ([]Grant, error)
 }
 
-// Reopen projected files on each request so rotations and revocations are observed.
-func (r *Reader) grants(team uuid.UUID) (map[string]grant, error) {
-	// An unconfigured installation has no grants. A configured but unreadable file is an error.
+func NewManaged(source GrantSource) *Reader {
+	r := New("")
+	r.source = source
+	return r
+}
+
+type Grant struct {
+	Team           uuid.UUID  `json:"team_id" gorm:"column:team_id"`
+	Namespace      string     `json:"namespace" gorm:"primaryKey"`
+	UID            uuid.UUID  `json:"uid" gorm:"uniqueIndex"`
+	SecretMetadata bool       `json:"secret_metadata"`
+	Logs           bool       `json:"logs"`
+	Environment    *uuid.UUID `json:"environment_id,omitempty" gorm:"column:environment_id"`
+	Revision       uuid.UUID  `json:"revision"`
+}
+
+func (r *Reader) LegacyGrants() ([]Grant, error) {
 	if r.policy == "" {
-		return map[string]grant{}, nil
+		return []Grant{}, nil
 	}
 	raw, err := os.ReadFile(r.policy)
 	if err != nil || len(raw) > 1<<20 {
 		return nil, ErrUnavailable
 	}
-	var grants []grant
+	var grants []Grant
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&grants) != nil || grants == nil || d.Decode(new(any)) != io.EOF {
 		return nil, ErrUnavailable
 	}
+	if _, err := filterGrants(grants, uuid.Nil); err != nil {
+		return nil, err
+	}
+	for _, g := range grants {
+		if g.Environment != nil || g.Revision != uuid.Nil {
+			return nil, ErrUnavailable
+		}
+	}
+	return grants, nil
+}
+
+func (r *Reader) grants(ctx context.Context, team uuid.UUID) (map[string]Grant, error) {
+	var grants []Grant
+	var err error
+	if r.source != nil {
+		grants, err = r.source.NamespaceGrants(ctx, team)
+	} else {
+		grants, err = r.LegacyGrants()
+	}
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	return filterGrants(grants, team)
+}
+
+func filterGrants(grants []Grant, team uuid.UUID) (map[string]Grant, error) {
 	seen := map[string]bool{}
-	out := map[string]grant{}
+	out := map[string]Grant{}
 	for _, g := range grants {
 		if g.Team == uuid.Nil || g.UID == uuid.Nil || len(g.Namespace) > 63 || !namespaceName.MatchString(g.Namespace) || seen[g.Namespace] {
 			return nil, ErrUnavailable
@@ -80,7 +117,9 @@ func (r *Reader) grants(team uuid.UUID) (map[string]grant, error) {
 }
 
 func (r *Reader) Namespaces(team uuid.UUID) ([]string, error) {
-	grants, err := r.grants(team)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	grants, err := r.grants(ctx, team)
 	if err != nil {
 		return nil, err
 	}
@@ -150,15 +189,17 @@ func (c *connection) get(ctx context.Context, path, accept string, out any) erro
 	return nil
 }
 
-func (c *connection) verify(ctx context.Context, ns string, uid uuid.UUID) error {
-	var namespace struct {
-		Metadata struct {
-			Name              string
-			UID               uuid.UUID
-			DeletionTimestamp *string
-		}
-		Status struct{ Phase string }
+type namespaceObject struct {
+	Metadata struct {
+		Name              string
+		UID               uuid.UUID
+		DeletionTimestamp *string
 	}
+	Status struct{ Phase string }
+}
+
+func (c *connection) verify(ctx context.Context, ns string, uid uuid.UUID) error {
+	var namespace namespaceObject
 	if err := c.get(ctx, "/api/v1/namespaces/"+ns, "application/json", &namespace); err != nil {
 		return err
 	}
@@ -191,7 +232,7 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 	if group == "" {
 		return nil, ErrKind
 	}
-	grants, err := r.grants(team)
+	grants, err := r.grants(ctx, team)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +297,7 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 	if err := c.verify(ctx, ns, access.UID); err != nil {
 		return nil, err
 	}
-	current, err := r.grants(team)
+	current, err := r.grants(ctx, team)
 	if err != nil {
 		return nil, err
 	}

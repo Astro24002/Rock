@@ -27,6 +27,11 @@ assert.equal(me.platform_admin, false)
 const teams = await read('/v1/me/teams')
 const membership = teams.find(t => t.team_id === team)
 const root = id => `/v1/teams/${id}/resources/namespaces`
+if (process.env.ROCK_DRILL_GRANTS === '1') {
+  await read('/v1/admin/namespace-grants',403)
+  await read('/v1/admin/namespaces',403)
+  await read(`/v1/teams/${team}/namespace-grants`,role === 'admin' ? 200 : 403)
+}
 const pods = `/${ns}/pods`
 if (process.env.ROCK_DRILL_WORKSPACE === '1') {
   const events = `/${ns}/events`

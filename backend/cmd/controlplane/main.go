@@ -85,6 +85,13 @@ func run(level *slog.LevelVar) error {
 
 	clock := systemClock{}
 	repository := persistence.NewRepository(db)
+	legacy := resources.New(os.Getenv("ROCK_RESOURCE_POLICY_FILE"))
+	if err := repository.EnsurePlatformTeam(context.Background(), clock.Now().UTC(), legacy.Namespaces); err != nil {
+		return fmt.Errorf("initialize platform team: %w", err)
+	}
+	if err := repository.ImportNamespacePolicy(context.Background(), legacy.LegacyGrants); err != nil {
+		return fmt.Errorf("import legacy namespace policy: %w", err)
+	}
 	repository.VerificationPolicies, err = verification.LoadPolicies(os.Getenv("ROCK_VERIFICATION_POLICIES_FILE"))
 	if err != nil {
 		return fmt.Errorf("load project verification policies: %w", err)
@@ -202,8 +209,11 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	}
 	projectStore := persistence.NewProjectCIStore(repository, vault)
 	argo := projectci.NewArgoClient(nil)
+	reader := resources.NewManaged(repository)
 	return httpapi.NewRouter(httpapi.Dependencies{
-		Resources:           resources.New(os.Getenv("ROCK_RESOURCE_POLICY_FILE")),
+		Resources:           reader,
+		NamespaceReader:     reader,
+		NamespaceStore:      repository,
 		ResourceStore:       projectStore,
 		HeadlampDisabled:    os.Getenv("ROCK_HEADLAMP_ENABLED") == "false",
 		HeadlampURL:         os.Getenv("ROCK_HEADLAMP_URL"),

@@ -131,10 +131,22 @@ def main():
         origin = 'http://127.0.0.1:18094'
     check(re.fullmatch('sha256:[a-f0-9]{64}', digest), 'Invalid image digest')
     print('Deploying', ns, chart, repo, digest)
+    # Preserve the old mount across the first upgrade only. A fresh managed
+    # installation must not acquire a policy from a leftover ConfigMap.
+    schema = re.search(r'rock\.dev/database-schema:\s*"?(\d+)', output('helm', 'show', 'chart', chart))
+    legacy = ['--set', 'resourcePolicyConfigMap=rock-resources']
+    if schema and int(schema[1]) >= 55:
+        legacy = []
+        if previous:
+            values = json.loads(output(*helm, 'get', 'values', 'rock', '-o', 'json')) or {}
+            imported = rows[0]['status'] == 'deployed' and values.get('namespacePolicyImported')
+            if values.get('resourcePolicyConfigMap') and not imported:
+                check(values['resourcePolicyConfigMap'] == 'rock-resources', 'Unexpected legacy policy')
+                legacy = ['--set', 'resourcePolicyConfigMap=rock-resources,namespacePolicyImported=true']
     subprocess.run([*helm, 'upgrade', '--install', 'rock', chart, '--reset-values',
                     '--wait', '--timeout', '7m', '--history-max', '10',
                     '--set-string', f'publicOrigin={origin},image.repository={repo},image.digest={digest}',
-                    '--set', 'resourcePolicyConfigMap=rock-resources',
+                    *legacy,
                     '--set', 'bootstrap.enabled=' + ('false' if previous else 'true')], check=True)
     for attempt in range(6):
         try:

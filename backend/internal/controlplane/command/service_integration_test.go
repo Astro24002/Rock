@@ -191,6 +191,7 @@ func TestRepositoryBackedMembershipTargetsResolveInsideTransaction(t *testing.T)
 
 	var membershipID string
 	require.NoError(t, db.Table("team_memberships").Select("id").Scan(&membershipID).Error)
+	seedOtherMembership(t, db, repo, targetID, now)
 	revoked, err := service.RevokeMembership(context.Background(), actor, "transaction-revoke", RevokeMembership{TeamID: teamID, MembershipID: uuid.MustParse(membershipID), ExpectedVersion: 1})
 	require.NoError(t, err)
 	require.Equal(t, operation.StatusSucceeded, revoked.Status)
@@ -210,6 +211,11 @@ func TestRepositoryBackedGrantRejectsExpiryAtResolvedEffectiveAt(t *testing.T) {
 	require.Equal(t, int64(0), commandTableCount(t, db, "operations"))
 }
 
+func seedOtherMembership(t *testing.T, db *gorm.DB, repo *persistence.Repository, user uuid.UUID, now time.Time) {
+	t.Helper()
+	require.NoError(t, repo.CreateMembership(context.Background(), team.Membership{ID: uuid.New(), TeamID: seedCommandTeam(t, db, "other"), UserID: user, Role: team.RoleViewer, Status: team.MembershipStatusActive, EffectiveAt: now, Source: "test", Version: 1, CreatedAt: now, UpdatedAt: now}))
+}
+
 func TestRepositoryBackedRevokePreservesHistoryAndWritesCanonicalEvent(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	db, repo := newCommandDB(t)
@@ -218,6 +224,7 @@ func TestRepositoryBackedRevokePreservesHistoryAndWritesCanonicalEvent(t *testin
 	require.NoError(t, db.Exec("INSERT INTO team_memberships (id, team_id, user_id, role, status, effective_at, source, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", membershipID.String(), teamID.String(), targetID.String(), string(team.RoleViewer), string(team.MembershipStatusActive), now.Add(-time.Hour), "test", 1, now, now).Error)
 	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
 
+	seedOtherMembership(t, db, repo, targetID, now)
 	got, err := service.RevokeMembership(context.Background(), platformActor(actorID, "request-revoke"), "revoke-key", RevokeMembership{TeamID: teamID, MembershipID: membershipID, ExpectedVersion: 1})
 	require.NoError(t, err)
 	require.Equal(t, operation.StatusSucceeded, got.Status)
