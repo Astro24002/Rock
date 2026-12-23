@@ -1,6 +1,6 @@
 # R4 原生资源工作区实施设计
 
-2026-12-23 · [REQ-16](product.md#需求目录) · 基线 [v0.4.0-rc.2](releases/v0.4.0-rc.2.md)。以下增量已在开发版实现并[联合验收](evidence/R4-13.md)，不属于已发布的 RC.2。任务状态与依赖见 [backlog.json](backlog.json)。
+2026-12-23 · [REQ-16](product.md#需求目录) · 基线 [v0.4.0-rc.2](releases/v0.4.0-rc.2.md)。以下增量已通过[联合验收](evidence/R4-13.md)，随 [v0.4.0-rc.3](releases/v0.4.0-rc.3.md) 预发布。任务状态与依赖见 [backlog.json](backlog.json)。
 
 ## 入口与布局
 

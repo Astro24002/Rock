@@ -126,3 +126,18 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 
 - 发布前：开发环境 `rock-test-5xcb4` 升级通过。另在两个隔离命名空间用浏览器分别验证原生 SA 读资源、故障恢复、四角色、撤权和审计，以及 Headlamp 临时只读凭证、故障定位、登出、停机和移除。临时命名空间已清理。离线验证镜像检查 DEBUG 探针、INFO 启停、WARN 阈值和 ERROR 启动失败。
 - 发布后：本机 Argo `rock-staging-k7r9p` 核对发布附件、GHCR 镜像配置和 OCI Chart，以公开包从 RC.1 升至 RC.2（revision 2）。服务及数据库均就绪，schema 53 干净，PVC、密钥、授权 ConfigMap 和用户及团队数量保持。健康、就绪、4 个页面、34 个静态资源和匿名 401 检查通过。另核对两个资源入口返回 HTTP 200，主容器输出带时间的 INFO 和 WARN 日志。常驻实例未挂载 Headlamp 共享凭证。
+
+### v0.4.0-rc.3
+
+2026-12-23 UTC，`061bf7e` 的[只读验证](https://github.com/Astro24002/Rock/actions/runs/51259580151)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51260745033)通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.3)保留 Latest 为 v0.3.1。升级注意事项见[版本说明](v0.4.0-rc.3.md)。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| OCI Chart 清单 | `8790579c6dbdf016e95a21f1cc8003686104a170786e36640366292d4a221380` |
+| `rock-0.4.0-rc.3.tgz` | `522dbce0b608bea3f2521740c497ed9437685ee3ffd83b41096a0eb4cc76c4ef` |
+| `rock-server:0.4.0-rc.3` 镜像清单 | `e159264e0028b15109f2060603029d967990f203368fba9adcfab0954e9a4bf6` |
+| `rock-server-0.4.0-rc.3-linux-amd64.tar.gz` | `8c076693465df79a538d440b0433807169fe2018ccd9314aafb874e04538dce6` |
+
+- 发布前：[R4-13](../evidence/R4-13.md) 记录开发版原生资源、Headlamp、四角色与新装升级的隔离演练。只读构建的两个附件通过校验，平台地址专项测试通过。
+- 发布后：公开 OCI 包通过 Chart 契约检查。Argo `rock-staging-n8stv` 校验 Release 附件、GHCR 镜像配置和提交后，将 `rock-staging` 从 RC.2 升级至 RC.3（revision 3）。实际 Pod 镜像摘要匹配，服务和 MariaDB 都就绪、零重启。schema 53 未标脏，用户及团队数量、PVC、两个业务 Secret、授权 ConfigMap 不变。
+- 健康、就绪、4 个页面、34 个资产和匿名 401 通过。两个资源入口均为 HTTP 200；使用无效 JSON 验证 `localhost:18095` 通过来源检查并进入参数校验，替换为 `127.0.0.1:18095` 则返回 403 `INVALID_ORIGIN`。未在常驻环境改密或创建测试账号。
