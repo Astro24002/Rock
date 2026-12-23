@@ -9,7 +9,7 @@ const stages = {unknown:'未指定', development:'开发', test:'测试', stagin
 const levels = {normal:'普通', protected:'受保护', approval:'审批'}
 interface Environment {id: string; name: string; protection: keyof typeof stages; access_level: keyof typeof levels}
 interface Catalogue {environments: Environment[]; targets: {environment_id:string}[]}
-interface Grant {namespace:string; revision:string; environment_id?:string; logs:boolean; secret_metadata:boolean}
+interface Grant {namespace:string; revision:string; environment_id?:string}
 const grants = ref<Grant[]>([])
 const selected = ref<Record<string,string>>({})
 const grantStatus = ref('')
@@ -129,7 +129,7 @@ function closePolicy(note?:string) {
       <p v-if="grantStatus" role="status">{{ grantStatus }}</p>
       <p v-else-if="catalogue && !busy && !grants.length">当前团队暂无已分配的 Namespace。</p>
       <article v-for="g in grants" :key="g.namespace" class="project-row team-directory-entry">
-        <div><strong>{{ g.namespace }}</strong><p>Kubernetes · 资源只读{{ g.logs ? ' · Pod 日志' : '' }}{{ g.secret_metadata ? ' · Secret 元数据' : '' }}</p></div>
+        <div><strong>{{ g.namespace }}</strong><p>Kubernetes</p></div>
         <div class="team-directory-actions">
           <select v-model="selected[g.namespace]" :aria-label="`${g.namespace} 绑定环境`" :disabled="disabled">
             <option value="">未绑定环境</option>

@@ -21,6 +21,7 @@ import (
 	"rock/internal/controlplane/operation"
 	"rock/internal/controlplane/outbox"
 	"rock/internal/controlplane/project"
+	"rock/internal/controlplane/resources"
 	"rock/internal/controlplane/team"
 	"rock/internal/controlplane/verification"
 	"rock/internal/controlplane/workspace"
@@ -39,7 +40,7 @@ var bootstrapProcessLock sync.Mutex
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
 func AutoMigrateForTest(db *gorm.DB) error {
-	if err := db.AutoMigrate(&namespaceGrant{}, &namespaceGrantEvent{}, &namespacePolicyImport{}); err != nil {
+	if err := db.AutoMigrate(&namespaceGrant{}, &namespaceGrantEvent{}, &namespacePolicyImport{}, &resources.ResourceSubmission{}); err != nil {
 		return err
 	}
 	if err := db.FirstOrCreate(&namespacePolicyImport{ID: 1}).Error; err != nil {

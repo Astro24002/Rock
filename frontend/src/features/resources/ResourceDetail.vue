@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, type ShallowRef } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { ApiError, message } from '../../api/client'
-import { roles, useSession } from '../../app/session'
+import { useSession } from '../../app/session'
 import type { ResourceKind, ResourceMetadata } from './catalog'
 import { workloadKinds, type Workload } from './workload'
 import ResourceTopology, { type Topology } from './ResourceTopology.vue'
@@ -15,7 +15,6 @@ type Detail = {yaml:string} | {logs:string; truncated:boolean} |
 
 const props = defineProps<{kind: ResourceKind; namespace: string; item: ResourceMetadata | Workload}>()
 const session = useSession()
-const canReadLogs = computed(() => roles(session.team).some(role => role !== 'viewer'))
 const containers = computed(() => 'containers' in props.item ? props.item.containers : [])
 const workload = computed(() => workloadKinds.some(kind => kind.path === props.kind.path))
 const resourcePath = computed(() => '/resources/namespaces/' +
@@ -23,10 +22,7 @@ const resourcePath = computed(() => '/resources/namespaces/' +
 const tabs = computed(() => {
   const actions: Action[] = ['overview']
   if (workload.value) actions.push('events')
-  if (props.kind.path === 'pods') {
-    if (canReadLogs.value) actions.push('logs')
-    actions.push('metrics')
-  }
+  if (props.kind.path === 'pods') actions.push('logs','metrics')
   actions.push('yaml')
   if (workload.value) actions.push('topology')
   return actions
@@ -81,9 +77,6 @@ function load() {
   read(diagnostic, action)
 }
 
-watch(canReadLogs, allowed => {
-  if (!allowed && active.value === 'logs') select('overview')
-})
 onBeforeUnmount(() => {
   diagnostic.value = undefined
   graph.value = undefined
@@ -117,7 +110,7 @@ onBeforeUnmount(() => {
     <template v-else-if="'logs' in detail">
       <span v-if="detail.truncated" class="badge warning">日志已截断</span>
       <pre v-if="detail.logs" class="resource-output" tabindex="0">{{ detail.logs }}</pre>
-      <p v-else>暂无日志。</p>
+      <p v-else>当前容器最近 15 分钟没有日志输出。</p>
     </template>
     <template v-else-if="'events' in detail">
       <ul v-if="detail.events?.length" class="resource-events">

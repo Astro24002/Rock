@@ -10,10 +10,14 @@
     "build": "vue-tsc --noEmit && vite build && node validate.mjs && node --test validate.test.mjs"
   },
   "dependencies": {
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/json": "^1.0.3",
+    "@lezer/yaml": "^1.1.0",
     "@lucide/vue": "^1.0.0",
     "pinia": "^3.0.4",
     "vue": "^3.5.0",
-    "vue-router": "^4.6.5"
+    "vue-router": "^4.6.5",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

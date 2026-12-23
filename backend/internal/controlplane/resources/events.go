@@ -84,7 +84,7 @@ func (c *connection) readEvents(ctx context.Context, ns string, q url.Values, vi
 	return ErrLimit
 }
 
-// Secret references stay excluded even when Secret metadata is granted.
+// Secret references stay excluded from the event feed for all roles.
 var eventKinds = map[string]struct{ version, path string }{
 	"Pod":                   {"v1", "pods"},
 	"Deployment":            {"apps/v1", "deployments"},
@@ -121,7 +121,7 @@ func (e eventRecord) project() (Event, bool) {
 }
 
 func (r *Reader) ListEvents(ctx context.Context, team uuid.UUID, ns string) ([]Event, error) {
-	nsID, err := r.diagnosticGrant(ctx, team, ns, false, uuid.Nil)
+	nsID, err := r.diagnosticGrant(ctx, team, ns, uuid.Nil)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +154,7 @@ func (r *Reader) ListEvents(ctx context.Context, team uuid.UUID, ns string) ([]E
 	if err := c.verify(ctx, ns, nsID); err != nil {
 		return nil, err
 	}
-	if _, err := r.diagnosticGrant(ctx, team, ns, false, nsID); err != nil {
+	if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
 		return nil, err
 	}
 	return items, nil

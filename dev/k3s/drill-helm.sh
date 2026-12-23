@@ -40,7 +40,7 @@ if [[ $resources == 1 ]]; then
   target=$("$helm" show chart "${upgrade:-$chart}")
   grep -Fxq 'name: rock' <<<"$target"
   grep -Eq '^version: 0\.4\.0(-rc\.[1-9][0-9]*)?$' <<<"$target"
-  grep -Eq '^  rock\.dev/database-schema: "?5[345]"?$' <<<"$target"
+  grep -Eq '^  rock\.dev/database-schema: "?5[3456]"?$' <<<"$target"
   if [[ -n $oldServer ]]; then
     [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
   elif [[ -n $upgrade ]]; then
@@ -210,6 +210,8 @@ YAML
     --set-string 'ingress.annotations.traefik\.ingress\.kubernetes\.io/router\.entrypoints=websecure')
 fi
 candidate=(--set-string "image.repository=$registry/rock-server,image.digest=${ROCK_SERVER_DIGEST:-}")
+# The native resource drill grants and revokes its own restricted reader.
+if [[ $resources == 1 ]]; then candidate+=(--set rbac.create=false); fi
 if [[ -n $bundled ]]; then
   # The drill mirrors the pinned upstream image into the local, single-platform registry.
   candidate+=(--set-string "mariadb.image.registry=localhost:15002,mariadb.image.digest=$bundled" --set global.security.allowInsecureImages=true)
@@ -280,7 +282,7 @@ use_chart_schema() {
   # Helm rollback restores the old image, not the migrated database.
   local version
   version=$("$helm" show chart "$1" | awk '/rock.dev\/database-schema:/ {gsub(/"/, "", $2); print $2}')
-  if [[ $version =~ ^5[345]$ ]] && ((version > schema)); then schema=$version; fi
+  if [[ $version =~ ^5[3456]$ ]] && ((version > schema)); then schema=$version; fi
 }
 check_replay() {
   [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == "$schema" ]]

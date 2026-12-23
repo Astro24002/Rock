@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronRight, RefreshCw, Users } from '@lucide/vue'
+import { ChevronRight, Plus, RefreshCw, Users } from '@lucide/vue'
 import { message } from '../api/client'
 import { roleText, useSession } from '../app/session'
 import { groups, kinds, menuLabel } from './resources/catalog'
+import ResourceCreate from './resources/ResourceCreate.vue'
 
 interface Snapshot { items: unknown[]; observed_at: string }
 
@@ -16,6 +17,8 @@ const focus = ref('')
 const missing = ref(false)
 const namespaces = ref<string[]>([])
 const namespace = ref('')
+const creating = computed(() => session.canCreateResources && route.query.create === '1')
+const visibleGroups = computed(() => session.canReadConfiguration ? groups : groups.filter(g => !g.kinds.some(k => k.path === 'secrets' || k.path === 'configmaps')))
 const kind = shallowRef(groups[0].kinds[0])
 const group = computed(() => groups.find(g => g.kinds.includes(kind.value))!)
 const snapshot = shallowRef<Snapshot>()
@@ -43,7 +46,7 @@ async function load(refreshGrants = false) {
   missing.value = false
   snapshot.value = undefined
   loading.value = ''
-  const selected = kinds.find(k => k.path === (query.kind === undefined ? 'pods' : query.kind))
+  const selected = visibleGroups.value.flatMap(g => g.kinds).find(k => k.path === (query.kind === undefined ? 'pods' : query.kind))
   const uid = query.pod_uid ?? query.resource_uid
   const invalid = !selected || (query.namespace !== undefined && (!query.namespace || typeof query.namespace !== 'string')) ||
     (query.pod_uid !== undefined && (selected.path !== 'pods' || !query.pod_uid)) ||
@@ -63,7 +66,7 @@ async function load(refreshGrants = false) {
       error.value = invalid ? '资源链接无效，请重新选择资源。' : '目标 Namespace 未授权，或不在当前集群。'
       return
     }
-    if (!namespace.value) return
+    if (!namespace.value || creating.value) return
     loading.value = 'items'
     const path = `/resources/namespaces/${encodeURIComponent(namespace.value)}/${kind.value.path}`
     const result = await session.api<Snapshot>(path)
@@ -92,7 +95,7 @@ onBeforeUnmount(() => { revision++ })
 <template>
   <section data-page="/runtime/resources" class="resource-workspace wide-page">
     <nav v-if="session.team" aria-label="资源类型" class="resource-nav">
-      <div v-for="g in groups" :key="g.name" role="group" :aria-label="g.name">
+      <div v-for="g in visibleGroups" :key="g.name" role="group" :aria-label="g.name">
         <h2>{{ g.name }}</h2>
         <button v-for="k in g.kinds" :key="k.path" :aria-current="kind === k ? 'page' : undefined"
           :aria-label="menuLabel(k)" :title="menuLabel(k)" :data-kind="k.path"
@@ -102,6 +105,9 @@ onBeforeUnmount(() => { revision++ })
       </div>
     </nav>
     <div class="resource-content">
+    <ResourceCreate v-if="creating && namespace && !error" :key="`${namespace}/${kind.path}`"
+      :namespaces="namespaces" :namespace="namespace" :kind="kind" @locate="navigate" />
+    <template v-else>
     <header class="resource-heading">
       <h1>资源管理</h1>
       <template v-if="session.team">
@@ -115,6 +121,8 @@ onBeforeUnmount(() => { revision++ })
           更新于 {{ new Date(snapshot.observed_at).toLocaleTimeString('zh-CN') }}
         </time>
         <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="!!loading" @click="load(true)"><RefreshCw :size="16" /></button>
+        <button v-if="session.canCreateResources && namespace" class="button primary resource-add" :disabled="!!loading"
+          @click="router.push({query:{team:session.team.team_id, namespace, kind:kind.path, create:'1'}})"><Plus :size="16" />新增资源</button>
       </template>
     </header>
     <div v-if="!session.team" class="wb-chooser">
@@ -136,6 +144,7 @@ onBeforeUnmount(() => { revision++ })
       <p v-if="missing" role="status">未找到对应 UID 的 {{ kind.label }}，资源可能已删除或重建。</p>
       <component :is="group.view" v-if="snapshot" :key="`${namespace}/${kind.path}`"
         :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot.items" @locate="navigate" />
+    </template>
     </template>
     </div>
   </section>

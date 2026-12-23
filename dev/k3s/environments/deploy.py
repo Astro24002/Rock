@@ -146,7 +146,8 @@ def main():
     subprocess.run([*helm, 'upgrade', '--install', 'rock', chart, '--reset-values',
                     '--wait', '--timeout', '7m', '--history-max', '10',
                     '--set-string', f'publicOrigin={origin},image.repository={repo},image.digest={digest}',
-                    *legacy,
+                    # This restricted installer cannot bind admin. grant.sh owns its test reader.
+                    '--set', 'rbac.create=false', *legacy,
                     '--set', 'bootstrap.enabled=' + ('false' if previous else 'true')], check=True)
     for attempt in range(6):
         try:

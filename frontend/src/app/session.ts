@@ -29,6 +29,8 @@ export const useSession = defineStore('session', () => {
   const denied = ref(false)
   const projects = ref<Project[]>([])
   const admin = computed(() => !team.value?.platform && roles(team.value).includes('admin'))
+  const canCreateResources = computed(() => !team.value?.platform && roles(team.value).some(r => r === 'admin' || r === 'developer'))
+  const canReadConfiguration = computed(() => !team.value?.platform && roles(team.value).some(r => r !== 'viewer'))
   const publisher = computed(() => roles(team.value).includes('release_manager'))
   const key = () => 'rock.current-team.' + user.value?.id
   const generation = ref(0)
@@ -96,6 +98,6 @@ export const useSession = defineStore('session', () => {
     const result = await api<Project[]>('/projects')
     if (!active.aborted) projects.value = result || []
   }
-  return {user, teams, team, error, denied, admin, publisher, projects, generation, signal,
+  return {user, teams, team, error, denied, admin, publisher, canCreateResources, canReadConfiguration, projects, generation, signal,
     initialize, select, login, api, loadProjects, reset}
 })

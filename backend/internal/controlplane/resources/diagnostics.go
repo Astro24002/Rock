@@ -35,7 +35,7 @@ type DiagnosticLog struct {
 	Truncated bool   `json:"truncated"`
 }
 
-func (r *Reader) diagnosticGrant(ctx context.Context, team uuid.UUID, ns string, logs bool, expected uuid.UUID) (uuid.UUID, error) {
+func (r *Reader) diagnosticGrant(ctx context.Context, team uuid.UUID, ns string, expected uuid.UUID) (uuid.UUID, error) {
 	grants, err := r.grants(ctx, team)
 	if err != nil {
 		return uuid.Nil, err
@@ -43,9 +43,6 @@ func (r *Reader) diagnosticGrant(ctx context.Context, team uuid.UUID, ns string,
 	g, ok := grants[ns]
 	if !ok || (expected != uuid.Nil && g.UID != expected) {
 		return uuid.Nil, ErrDenied
-	}
-	if logs && !g.Logs {
-		return uuid.Nil, ErrLogsDisabled
 	}
 	return g.UID, nil
 }
@@ -80,7 +77,7 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 	if (logs && (len(container) > 63 || !namespaceName.MatchString(container))) || (!logs && container != "") {
 		return Diagnostic{}, ErrKind
 	}
-	nsID, err := r.diagnosticGrant(ctx, team, ns, logs, uuid.Nil)
+	nsID, err := r.diagnosticGrant(ctx, team, ns, uuid.Nil)
 	if err != nil {
 		return Diagnostic{}, err
 	}
@@ -119,7 +116,7 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 	case "metrics":
 		result, err = c.metrics(ctx, target)
 	case "logs":
-		if _, err := r.diagnosticGrant(ctx, team, ns, true, nsID); err != nil {
+		if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
 			return Diagnostic{}, err
 		}
 		result.DiagnosticLog, err = c.logs(ctx, path, container)
@@ -133,7 +130,7 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 	if err := c.verify(ctx, ns, nsID); err != nil {
 		return Diagnostic{}, err
 	}
-	if _, err := r.diagnosticGrant(ctx, team, ns, logs, nsID); err != nil {
+	if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
 		return Diagnostic{}, err
 	}
 	return result, nil

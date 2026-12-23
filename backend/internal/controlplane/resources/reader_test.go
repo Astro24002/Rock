@@ -58,6 +58,32 @@ func TestNamespaceDiscovery(t *testing.T) {
 	require.ErrorIs(t, err, ErrKind)
 }
 
+func TestNamespaceDiscoveryWithLocalAdmin(t *testing.T) {
+	var localReads atomic.Int32
+	r := testReader(t, func(w http.ResponseWriter, req *http.Request) {
+		switch req.RequestURI {
+		case "/api/v1/namespaces?limit=100", "/api/v1/namespaces/prod":
+			w.WriteHeader(403)
+		case nsPath:
+			localReads.Add(1)
+			io.WriteString(w, activeNS)
+		default:
+			t.Errorf("unexpected namespace lookup: %s", req.RequestURI)
+		}
+	})
+	path := filepath.Join(r.serviceAccount, "namespace")
+	writeFixture(t, path, "../dev")
+	_, err := r.DiscoverNamespaces(t.Context(), "")
+	require.ErrorIs(t, err, ErrRBAC)
+	writeFixture(t, path, "dev\n")
+	rows, err := r.DiscoverNamespaces(t.Context(), "")
+	require.NoError(t, err)
+	require.Equal(t, []Namespace{{Name: "dev", UID: uuid.MustParse(nsUID)}}, rows)
+	_, err = r.DiscoverNamespaces(t.Context(), "prod")
+	require.ErrorIs(t, err, ErrRBAC)
+	require.EqualValues(t, 1, localReads.Load())
+}
+
 func writeFixture(t *testing.T, path, data string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(path, []byte(data), 0600))
@@ -65,18 +91,25 @@ func writeFixture(t *testing.T, path, data string) {
 
 func testReader(t *testing.T, handler http.HandlerFunc) *Reader {
 	t.Helper()
-	dir := t.TempDir()
-	r := New(filepath.Join(dir, "grants.json"))
-	r.serviceAccount = dir
-	writeFixture(t, r.policy, policyJSON)
-	writeFixture(t, filepath.Join(dir, "token"), "reader-only\n")
-	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return testAPIReader(t, func(w http.ResponseWriter, req *http.Request) {
 		assert.Equal(t, http.MethodGet, req.Method)
 		accept := "application/json"
 		if strings.HasSuffix(req.URL.Path, "/secrets") || strings.HasSuffix(req.URL.Path, "/configmaps") {
 			accept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
 		}
 		assert.Equal(t, accept, req.Header.Get("Accept"))
+		handler(w, req)
+	})
+}
+
+func testAPIReader(t *testing.T, handler http.HandlerFunc) *Reader {
+	t.Helper()
+	dir := t.TempDir()
+	r := New(filepath.Join(dir, "grants.json"))
+	r.serviceAccount = dir
+	writeFixture(t, r.policy, policyJSON)
+	writeFixture(t, filepath.Join(dir, "token"), "reader-only\n")
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		handler(w, req)
 	}))

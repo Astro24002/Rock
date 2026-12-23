@@ -34,7 +34,9 @@ func (c *connection) logs(ctx context.Context, podPath, container string) (*Diag
 	}
 	defer res.Body.Close()
 	switch res.StatusCode {
-	case 401, 403:
+	case 403:
+		return nil, ErrLogRBAC
+	case 401:
 		return nil, ErrRBAC
 	case 404, 410:
 		return nil, ErrChanged

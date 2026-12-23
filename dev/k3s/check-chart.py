@@ -37,8 +37,21 @@ def render(chart, *values, name='rock', reject=False):
         assert key not in objects, key
         if key[1].endswith('-headlamp'):
             assert doc['metadata']['namespace'] == 'trial'
-        objects[key] = doc.get('spec', {})
+        assert doc['kind'] != 'ClusterRoleBinding', key
+        objects[key] = doc if key[0] == 'RoleBinding' else doc.get('spec', {})
     return objects
+
+
+def check_server_binding(objects, server='rock-server'):
+    key = ('RoleBinding', f'{server}-admin')
+    assert {k for k in objects if k[0].endswith(('Role', 'RoleBinding'))} == {key}
+    binding = objects[key]
+    assert binding['metadata']['namespace'] == 'trial'
+    assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'ClusterRole', 'name': 'admin'}
+    assert binding['subjects'] == [{'kind': 'ServiceAccount', 'name': server, 'namespace': 'trial'}]
+    assert ('ServiceAccount', server) in objects
+    assert objects['Deployment', server]['template']['spec']['serviceAccountName'] == server
+    return key
 
 
 def workload(objects, name, port, secret, image):
@@ -147,12 +160,14 @@ def check_resource_policy(chart):
 chart = sys.argv[1]
 candidate = version(chart)
 builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2')
+managed_rbac = not chart.endswith('.tgz') or 'rbac' in yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
 # Keep the documented v0.2.0 packaged release drill reproducible.
 assert re.fullmatch(r'0\.[34]\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 if candidate.startswith('0.4.'):
     meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
     released = chart.endswith('.tgz') and candidate in ('0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.3')
-    assert meta['annotations']['rock.dev/database-schema'] == ('53' if released else '55')
+    schema = '53' if released else ('56' if managed_rbac else '55')
+    assert meta['annotations']['rock.dev/database-schema'] == schema
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
@@ -174,6 +189,15 @@ if builtin:
     assert job['containers'][0]['args'] == ['-default-admin'] and 'volumes' not in job
     custom = render(chart, 'serviceAccountName=existing,bootstrap.enabled=false')
     assert ('ServiceAccount', 'rock-server') not in custom
+    assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in custom)
+    if managed_rbac:
+        binding = check_server_binding(fresh)
+        expected.add(binding)
+        assert render(chart, *external, 'rbac.create=false') == {k: v for k, v in fresh.items() if k != binding}
+        check_server_binding(render(chart, 'compatibility.legacyApi=true,service.port=8090'), server='rock-api')
+        check_server_binding(render(chart, name='42'), 'rock-42-server')
+        for bad in ('rbac.create=yes', 'rbac.create=null', 'rbac.clusterAdmin=true'):
+            render(chart, bad, reject=True)
     custom_pod = custom['Deployment', 'rock-server']['template']['spec']
     assert custom_pod['serviceAccountName'] == 'existing'
     if not chart.endswith('.tgz') or candidate != '0.3.2-rc.3':
@@ -216,7 +240,10 @@ if external:
             assert sources[0]['serviceAccountToken'] == {'path': 'token', 'expirationSeconds': 3600}
             assert sources[1]['configMap']['name'] == 'kube-root-ca.crt'
             assert sources[2]['downwardAPI']['items'][0]['fieldRef']['fieldPath'] == 'metadata.namespace'
-            assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in objects)
+            if managed_rbac:
+                check_server_binding(objects)
+            else:
+                assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in objects)
         assert 'mariadb-root-password' not in str(pod) and 'database-dsn' not in str(pod)
         for c in pod['initContainers'] + pod['containers']:
             assert c['image'] == server_image
@@ -236,6 +263,7 @@ if external:
         restored = render(chart, 'bootstrap.enabled=false,databaseRestore=true',
                           'mariadb.metrics.enabled=true,mariadb.volumePermissions.enabled=true')
         assert restored['Deployment', 'rock-server']['replicas'] == 0
+        assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in restored)
         db = restored['StatefulSet', 'rock-mariadb']
         assert db['volumeClaimTemplates'][0]['metadata']['annotations']['rock.dev/mariadb-version'] == '12.3.2'
         pod = db['template']['spec']

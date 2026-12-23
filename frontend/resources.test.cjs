@@ -13,6 +13,182 @@ function assets(route, path) {
   return route.fulfill({path:__dirname + dir + file, headers:{'Content-Security-Policy':"default-src 'self'"}})
 }
 
+test('manifest editor checks target, invalidates a changed plan and hides writes from viewers', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test'})
+  page.setDefaultTimeout(5000)
+  const writes = [], errors = []
+  page.on('pageerror', err => errors.push(err.message))
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = data => route.fulfill({json:{data}})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Test',native_resources:true})
+    if (path === '/v1/me/teams') return data([{team_id:'a',name:'A',role:'admin'},{team_id:'b',name:'B',role:'viewer'}])
+    if (path.endsWith('/resources/namespaces')) return data(['dev','qa'])
+    if (route.request().method() === 'POST') {
+      writes.push(path)
+      return data({plan_id:'plan',items:[{status:'checked'}]})
+    }
+    if (path.endsWith('/deployments')) return data({items:[]})
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route, path)
+  })
+  await page.goto('/runtime/resources?team=a&kind=deployments')
+  await page.getByRole('link',{name:'新增 Deployment'}).click()
+  const editor = page.getByLabel('资源清单'), create = page.getByRole('button',{name:'创建资源'})
+  const mode = name => page.getByRole('button',{name,exact:true}).click()
+  const check = async () => {
+    assert.equal(await create.isEnabled(),false)
+    await mode('预检查')
+    await page.getByText(/5 分钟内有效/).waitFor()
+    assert.equal(await create.isEnabled(),true)
+  }
+  assert.equal(await page.getByRole('button',{name:'Form'}).getAttribute('aria-pressed'),'true')
+  if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/form.png`})
+  await check()
+  await page.getByLabel('资源名称').fill('sample')
+  assert.equal(await create.isEnabled(),false)
+  await page.getByLabel('容器镜像').fill('example.invalid/test:1')
+  await page.getByText('环境变量',{exact:true}).click()
+  await mode('添加环境变量')
+  await page.getByLabel('变量名',{exact:true}).fill('APP')
+  await page.getByLabel('值',{exact:true}).fill('100')
+  await mode('JSON')
+  const doc = JSON.parse(await editor.inputValue())
+  assert.equal(doc.spec.selector.matchLabels.app,'sample')
+  assert.equal(doc.spec.template.spec.containers[0].env[0].value,'100')
+  await check()
+  doc.spec.minReadySeconds = 12
+  await editor.fill(JSON.stringify(doc))
+  assert.equal(await create.isEnabled(),false)
+  await mode('Form')
+  await page.getByLabel('副本数量').fill('3')
+  await mode('JSON')
+  doc.spec.replicas = 3
+  assert.deepEqual(JSON.parse(await editor.inputValue()),doc)
+  await editor.fill(JSON.stringify([doc,{apiVersion:'v1',kind:'ConfigMap',metadata:{name:'old'}}]))
+  await mode('Form')
+  await page.getByLabel('当前资源').selectOption('1')
+  await page.getByLabel('资源名称').fill('new')
+  await mode('JSON')
+  assert.deepEqual(JSON.parse(await editor.inputValue()),[doc,{apiVersion:'v1',kind:'ConfigMap',metadata:{name:'new'}}])
+  await editor.fill(JSON.stringify(doc))
+  await mode('Form')
+  await page.getByLabel('副本数量').fill('1')
+  await mode('YAML')
+  const source = await editor.inputValue()
+  assert.match(source,/kind: Deployment/)
+  await editor.fill(source+'kind: Secret\n')
+  await page.getByText(/字段重复/).waitFor()
+  await editor.fill(source.replace('metadata:', 'metadata:\n  namespace: dev'))
+  await page.getByRole('button',{name:'预检查'}).click()
+  await page.getByText(/5 分钟内有效/).waitFor()
+  assert.equal(await create.isEnabled(),true)
+  await page.getByLabel('Namespace').selectOption('qa')
+  await page.getByText(/与所选 Namespace 不一致/).waitFor()
+  assert.equal(await create.isEnabled(),false)
+  await editor.fill(source)
+  await page.getByRole('button',{name:'预检查'}).click()
+  await page.getByText(/5 分钟内有效/).waitFor()
+  await editor.fill(source.replace('replicas: 1','replicas: 2'))
+  assert.equal(await create.isEnabled(),false)
+  await mode('JSON')
+  const unsupported = JSON.stringify({apiVersion:'v1',kind:'Service',metadata:{name:'outside'},spec:{type:'ExternalName'}})
+  await editor.fill(unsupported)
+  await mode('Form')
+  await page.getByText(/不支持表单编辑/).waitFor()
+  assert.equal(await editor.inputValue(),unsupported)
+  assert.deepEqual(writes,['dev','dev','dev','qa'].map(ns=>`/v1/teams/a/resources/namespaces/${ns}/preflight`))
+  assert.deepEqual(errors,[])
+  await page.goto('/runtime/resources?team=b&kind=deployments&create=1')
+  await page.locator('.resource-heading h1').filter({hasText:'资源管理'}).waitFor()
+  assert.equal(await page.locator('.resource-add,.resource-create').count(),0)
+})
+
+test('all resource forms round-trip and a failed batch never enables create', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test'})
+  const errors = []
+  page.setDefaultTimeout(4000)
+  page.on('pageerror', err => errors.push(err.message))
+  page.on('dialog', d => d.accept())
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = data => route.fulfill({json:{data}})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Test',native_resources:true})
+    if (path === '/v1/me/teams') return data([{team_id:'a',name:'A',role:'admin'}])
+    if (path.endsWith('/resources/namespaces')) return data(['dev'])
+    if (path.endsWith('/preflight')) return data({plan_id:'invalid',items:[{status:'failed',message:'not permitted'}]})
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route,path)
+  })
+  await page.goto('/runtime/resources?team=a&create=1')
+  const select = page.getByRole('combobox',{name:'资源类型'})
+  const mode = name => page.getByRole('button',{name,exact:true}).click()
+  await select.waitFor()
+  const kinds = await select.locator('option').evaluateAll(options=>options.map(x=>x.value))
+  assert.equal(kinds.length,10)
+  for (const kind of kinds) {
+    await select.selectOption(kind)
+    assert.equal(await select.inputValue(),kind)
+    if (kind === 'Service') {
+      await mode('添加端口')
+      assert.equal(await page.getByLabel('服务端口').nth(1).inputValue(),'81')
+    }
+    if (kind === 'Secret') {
+      await mode('添加密钥')
+      assert.equal(await page.getByLabel('密钥值 1').getAttribute('type'),'password')
+    }
+    await page.getByLabel('资源名称').fill('round-trip')
+    await mode('预检查')
+    await page.getByText('not permitted').waitFor()
+    assert.equal(await page.getByRole('button',{name:'创建资源'}).isEnabled(),false)
+    await mode('YAML')
+    await mode('JSON')
+    const doc = JSON.parse(await page.getByLabel('资源清单').inputValue())
+    assert.equal(doc.kind,kind)
+    assert.equal(doc.metadata.name,'round-trip')
+    await mode('Form')
+    assert.equal(await select.inputValue(),kind)
+  }
+  assert.deepEqual(errors,[])
+})
+
+test('native resource menus and Pod logs follow the active team role', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test'})
+  page.setDefaultTimeout(5000)
+  const teams = ['admin','developer','release_manager','viewer'].map(role => ({team_id:role, name:role, role}))
+  const pod = {name:'api-7d8',uid:'current',status:'Running',containers:[{name:'api',ready:true}]}
+  const configurationReads = []
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = data => route.fulfill({json:{data}})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Test',native_resources:true})
+    if (path === '/v1/me/teams') return data(teams)
+    if (path.endsWith('/resources/namespaces')) return data(['dev'])
+    if (path.endsWith('/pods')) return data({items:[pod]})
+    if (path.endsWith('/logs/api')) return data({logs:'role-log',truncated:false})
+    if (/\/(secrets|configmaps)/.test(path)) configurationReads.push(path)
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route,path)
+  })
+  for (const {role} of teams) {
+    await page.goto(`/runtime/resources?team=${role}&kind=pods`)
+    await page.getByText(pod.name).click()
+    assert.equal(await page.locator('[data-kind="secrets"],[data-kind="configmaps"]').count(),role === 'viewer' ? 0 : 2)
+    assert.equal(await page.locator('.resource-add').count(),Number(role === 'admin' || role === 'developer'))
+    await page.getByRole('button',{name:'日志',exact:true}).click()
+    await page.getByText('role-log').waitFor()
+  }
+  await page.goto('/runtime/resources?team=viewer&kind=secrets')
+  await page.getByText(/资源链接无效/).waitFor()
+  assert.deepEqual(configurationReads,[])
+})
+
 test('native workspace uses scoped lists, event UIDs and observed delivery links', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
@@ -27,6 +203,7 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   const events = ['current','old'].map((uid, i) => ({uid:'event-'+i, object:{uid, kind:'pods', name:pod.name},
     at, count:1, type:i ? 'Warning' : 'Normal', reason:i ? 'BackOff' : 'Started'}))
   let release, denied = false, topology = 0, grants = ['dev','qa']
+  let logs = null
   const delay = new Promise(resolve => {release = resolve})
   await page.route('**/*', async route => {
     const {pathname:path,search} = new URL(route.request().url())
@@ -39,6 +216,10 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
     assert.equal(route.request().headers()['x-active-team-id'], team)
     if (!ns) return data(team === 'a' ? grants : [])
     reads.push(`${ns}/${kind}`)
+    if (kind === 'pods/api-7d8/current/logs/api') {
+      if (logs === null) return route.fulfill({status:403,json:{error:{message:'请检查 get pods/log 权限'}}})
+      return data({logs, truncated:false})
+    }
     if (kind === 'jobs') await delay
     if (kind === 'secrets' || (denied && kind.endsWith('/topology'))) {
       return route.fulfill({status:403,json:{error:{message:'访问已拒绝'}}})
@@ -101,6 +282,14 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   await page.getByLabel('刷新交付关联').click()
   await page.getByText(/交付关联查询失败/).waitFor()
   assert.equal(await page.locator('.resource-binding').count(), 0)
+  await page.getByRole('button', {name:'日志',exact:true}).click()
+  await page.getByText(/请检查 get pods\/log 权限/).waitFor()
+  logs = ''
+  await page.getByRole('button', {name:'重试',exact:true}).click()
+  await page.getByText(/最近 15 分钟没有日志输出/).waitFor()
+  logs = 'api ready'
+  await page.getByLabel('刷新日志').click()
+  await page.getByText('api ready').waitFor()
   await select('events')
   await page.locator('.resource-heading select').selectOption('qa')
   await page.waitForURL(/namespace=qa&kind=events/)
@@ -111,6 +300,11 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   await page.getByText(/目标 Namespace 未授权/).waitFor()
   assert.equal(await page.locator('table').count(), 0)
   await page.click('#team-switch-trigger')
+  const selected = page.locator('#team-switch-list [aria-selected=true]')
+  assert.equal(await selected.getAttribute('data-team-option'), 'a')
+  assert.equal(await selected.locator('svg, .team-option-check').count(), 0)
+  assert.notEqual(await selected.evaluate(n => getComputedStyle(n).backgroundColor),
+    await page.locator('[data-team-option="b"]').evaluate(n => getComputedStyle(n).backgroundColor))
   await page.click('[data-team-option="b"]')
   await page.locator('.resource-grants').waitFor()
   assert.equal(new URL(page.url()).search, '')

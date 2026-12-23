@@ -35,6 +35,7 @@ elif ((schema < 55)); then
 fi
 if ((schema >= 55)); then
   export ROCK_DRILL_GRANTS=1
+  if ((schema >= 56)); then export ROCK_DRILL_ROLE_ACCESS=1; fi
   if [[ -z $upgrade ]]; then export ROCK_DRILL_ASSIGN=1; fi
 fi
 remove_reader
@@ -67,6 +68,11 @@ rules:
   - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [get]}
 YAML
 k create rolebinding workload-reader --role=workload-reader --serviceaccount="$ns:rock-server"
+if ((schema >= 56)) && [[ -z $upgrade ]]; then
+  k create role drill-create --verb=create --resource=configmaps,services,secrets,persistentvolumeclaims,ingresses.networking.k8s.io,deployments.apps,statefulsets.apps,daemonsets.apps,jobs.batch,cronjobs.batch
+  k create rolebinding drill-create --role=drill-create --serviceaccount="$ns:rock-server"
+  export ROCK_DRILL_CREATE=1 ROCK_DRILL_ROLE_CREATE=1
+fi
 k create deployment external-demo --image=example.invalid/demo:v1 --replicas=0 --dry-run=client -o json |
   jq '.spec.template.spec.containers[0].env=[{name:"DEMO",value:"private-drill-marker"}]' | k create -f -
 # Exercise YAML for otherwise empty kinds without launching any additional Pods.
@@ -132,6 +138,13 @@ if [[ -z $oldServer ]]; then wait_fault; fi
 [[ $oldUID =~ ^[0-9a-f-]{36}$ ]]
 export ROCK_DRILL_NAMESPACE=$ns ROCK_DRILL_POD_UID=$oldUID ROCK_DRILL_POD_NAME=$oldName
 check rock-server 80 server
+if [[ ${ROCK_DRILL_CREATE:-0} == 1 ]]; then
+  [[ $(k get configmap rock-create-demo -o jsonpath='{.data.message}') == original ]]
+  [[ $(k get configmap rock-form-demo -o jsonpath='{.data.message}') == form ]]
+  [[ $(k get configmap rock-json-demo -o jsonpath='{.data.message}') == json ]]
+  [[ $(sql "SELECT COUNT(*) FROM resource_submissions WHERE status='created' AND namespace='$ns' AND items NOT LIKE '%original%'") == 3 ]]
+  unset ROCK_DRILL_CREATE
+fi
 unset ROCK_DRILL_ASSIGN
 adminID=$(sql "SELECT user_id FROM team_memberships WHERE team_id='$ROCK_DRILL_TEAM' AND role='admin' AND status='active'")
 [[ $adminID =~ ^[0-9a-f-]{36}$ ]]
@@ -163,12 +176,18 @@ role_probe() {
 for role in admin developer release_manager viewer; do
   sql "UPDATE team_memberships SET role='$role',version=version+1 WHERE $member"
   outcome=read
-  if [[ $role == viewer ]]; then outcome=denied; fi
+  if [[ $role == viewer && ${ROCK_DRILL_ROLE_ACCESS:-0} != 1 ]]; then outcome=denied; fi
   before=$(audit_count "$actor" "$newUID" "$outcome")
   role_probe "$role"
   [[ $(audit_count "$actor" "$newUID" "$outcome") -eq $((before+1)) ]]
   echo "Audit: $role $outcome on $newUID"
 done
+if [[ ${ROCK_DRILL_ROLE_CREATE:-0} == 1 ]]; then
+  for role in admin developer; do k get configmap "role-$role" -o name; done
+  [[ -z $(k get configmap role-release-manager role-viewer --ignore-not-found -o name) ]]
+  k delete rolebinding drill-create
+  k delete role drill-create
+fi
 sql "UPDATE team_memberships SET status='revoked',version=version+1 WHERE $member"
 role_probe revoked
 before=$(audit_count "$adminID" "$newUID" denied)

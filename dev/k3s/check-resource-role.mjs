@@ -55,6 +55,39 @@ if (role === 'revoked') {
   const pod = items.find(item => item.uid === uid)
   assert.ok(pod?.name.startsWith('rock-fault-'))
   const path = `${pods}/${pod.name}/${uid}/logs/demo`
-  const logs = await read(root(team) + path, role === 'viewer' ? 403 : 200)
-  if (role !== 'viewer') assert.ok(logs.logs.includes('rock-drill-recovered'))
+  const fixed = process.env.ROCK_DRILL_ROLE_ACCESS === '1'
+  const logs = await read(root(team) + path, fixed || role !== 'viewer' ? 200 : 403)
+  if (fixed || role !== 'viewer') assert.ok(logs.logs.includes('rock-drill-recovered'))
+  const endpoint = `${root(team)}/${ns}`
+  if (fixed) {
+    const status = role === 'viewer' ? 403 : 200
+    for (const [kind, name] of [['secrets','drill-secret'],['configmaps','drill-config']]) {
+      const list = await read(`${endpoint}/${kind}`, status)
+      const item = list?.items.find(item => item.name === name)
+      if (status === 200) assert.ok(item?.uid)
+      const view = await read(`${endpoint}/${kind}/${name}/${item?.uid || uid}/yaml`, status)
+      if (status === 200) {
+        assert.ok(view.yaml.includes(name))
+        assert.ok(!JSON.stringify([list, view]).includes('private-drill-'))
+      }
+    }
+  }
+  if (process.env.ROCK_DRILL_ROLE_CREATE === '1') {
+    const allowed = role === 'admin' || role === 'developer'
+    const documents = [{apiVersion:'v1',kind:'ConfigMap',metadata:{name:`role-${role.replace('_','-')}`}}]
+    async function submit(action, plan_id) {
+      const response = await fetch(`${base}${endpoint}/${action}`, {
+        method:'POST', redirect:'error', signal:AbortSignal.timeout(30000),
+        headers:{cookie,origin,'X-Active-Team-Id':team,'X-Rock-CSRF':'1','Content-Type':'application/json'},
+        body:JSON.stringify({documents, plan_id}),
+      })
+      assert.equal(response.status, allowed ? 200 : 403, `${role}: ${action}`)
+      return (await response.json()).data
+    }
+    const plan = await submit('preflight')
+    if (allowed) assert.ok(plan?.plan_id)
+    const result = await submit('create', allowed ? plan.plan_id : uid)
+    if (allowed) assert.equal(result.items[0].status, 'created')
+    console.log(`Resources: ${role} configuration=${role !== 'viewer'} create=${allowed}`)
+  }
 }

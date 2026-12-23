@@ -137,7 +137,6 @@ function openTeamList(){
     copy.className='team-option-copy';name.textContent=team.name;role.textContent=team.platform?'平台管理员':RockRoles.labels(team);copy.append(name);
     if(team.is_default){const tag=document.createElement('span');tag.className='team-default-tag';tag.textContent='默认';copy.append(tag);}
     copy.append(role);option.append(copy);
-    if(team.team_id===select.value){const check=document.createElement('span');check.className='team-option-check';check.textContent='✓';check.setAttribute('aria-hidden','true');option.append(check);}
     option.addEventListener('click',()=>{const changed=select.value!==team.team_id;closeTeamList(true);if(changed){select.value=team.team_id;select.dispatchEvent(new Event('change',{bubbles:true}));}});
     list.append(option);
   }

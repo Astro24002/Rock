@@ -212,6 +212,7 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	reader := resources.NewManaged(repository)
 	return httpapi.NewRouter(httpapi.Dependencies{
 		Resources:           reader,
+		ResourceCreator:     &resources.Creator{Reader: reader, Store: repository},
 		NamespaceReader:     reader,
 		NamespaceStore:      repository,
 		ResourceStore:       projectStore,

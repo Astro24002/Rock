@@ -64,6 +64,8 @@ With schema 54, self-registration is disabled. Platform admins belong to **平�
 
 [v0.4.0-rc.4](docs/rock/releases/v0.4.0-rc.4.md) (schema 55): assign Kubernetes namespaces in **Platform Administration → Namespaces** and bind them to environments in **Team Management → Environments**. Rock stores grants in its database. Team changes never modify Kubernetes RBAC. Keep the [legacy policy mount](charts/rock/README.md#原生资源只读访问) for the first upgrade only.
 
+**[v0.4.0-rc.5](docs/rock/releases/v0.4.0-rc.5.md):** [Team roles](docs/rock/resource-workspace.md#权限边界) replace per-namespace switches for existing and new grants. All four roles can view Pod logs. Viewers cannot access Secrets or ConfigMaps; other roles see metadata only. Only admins and developers can preflight and create resources. Review namespace assignments and ServiceAccount permissions before upgrading.
+
 > Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. In compatibility mode **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 
 ## Optional development sandboxes

@@ -95,6 +95,7 @@ type Dependencies struct {
 	HeadlampDisabled               bool
 	Resources                      ResourceReader
 	ResourceStore                  ResourceStore
+	ResourceCreator                ResourceCreator
 	NamespaceStore                 NamespaceStore
 	NamespaceReader                NamespaceReader
 	HeadlampURL                    string
@@ -241,6 +242,10 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 		teamScoped.GET("/resources/namespaces/:namespace/:kind", read)
 		teamScoped.GET("/resources/namespaces/:namespace/:kind/:name/:uid/:action", read)
 		teamScoped.GET("/resources/namespaces/:namespace/:kind/:name/:uid/:action/:container", read)
+		if dependencies.ResourceCreator != nil {
+			teamScoped.POST("/resources/namespaces/:namespace/preflight", requireDevelopment, createResources(dependencies, true))
+			teamScoped.POST("/resources/namespaces/:namespace/create", requireDevelopment, createResources(dependencies, false))
+		}
 	}
 	discovery := teamScoped.Group("/discovery", requireTeamAdmin)
 	discovery.GET("/targets/:target_id", h.discovery("preview"))

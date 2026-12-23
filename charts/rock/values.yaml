@@ -81,8 +81,12 @@ bootstrap:
   # Install only. The initial administrator must change the password before access.
   enabled: true
 
-# Empty creates a dedicated account without RBAC grants. Set to reuse an existing SA.
+# Existing accounts are externally managed and never receive the binding below.
 serviceAccountName: ""
+# Bind the dedicated server SA to admin only in the release namespace.
+# Disable for externally managed RBAC. No binding is created during DB restore.
+rbac:
+  create: true
 resources:
   requests:
     cpu: 100m

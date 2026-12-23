@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Check, ChevronDown } from '@lucide/vue'
+import { ChevronDown } from '@lucide/vue'
 import { roleText, useSession } from './session'
 
 const session = useSession()
@@ -50,7 +50,6 @@ function leave(event: FocusEvent) {
       <button v-for="t in session.teams" :key="t.team_id" :data-team-option="t.team_id" class="team-switch-option" tabindex="-1"
         role="option" :aria-selected="session.team?.team_id === t.team_id" :title="t.name" @click="close(); emit('pick', t.team_id)">
         <span class="team-option-copy"><strong>{{ t.name }}</strong><span v-if="t.is_default" class="team-default-tag">默认</span><small>{{ roleText(t) }}</small></span>
-        <Check v-if="session.team?.team_id === t.team_id" class="team-option-check" />
       </button>
     </div>
   </div>

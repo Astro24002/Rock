@@ -28,6 +28,14 @@ kubectl -n rock-staging port-forward --address 127.0.0.1 svc/rock-server 18095:8
 
 Use `http://127.0.0.1:18094` for test and `http://localhost:18095` for staging. These are intentionally different cookie hosts. Never expose the ports to the LAN. The disposable drills below are separate from these installations.
 
+On fresh schema 56+ disposable resource drills, `ROCK_DRILL_RESOURCES=1 ROCK_DRILL_WORKSPACE=1` also exercises creation. The drill temporarily grants `create` on the ten supported types within the disposable namespace. All ten Form templates must pass Kubernetes dry-run. Only ConfigMaps and a Service are persisted via Form, JSON and YAML. The drill checks missing, changed and replayed receipts, conflict handling and UID navigation. Admin and developer each create a ConfigMap; release manager and viewer must receive 403 on both endpoints. The drill removes its extra binding before revocation checks.
+
+### External grants on the development host
+
+The restricted Argo installer uses `rbac.create=false`. On this development K3s only, a platform administrator separately granted the `rock-server` SAs in `rock-test` and `rock-staging` full cluster control. This includes Secrets and writes outside those namespaces. Treat anyone able to modify these workloads or start Pods under these SAs as a cluster administrator. These grants are **not** prerequisites for tests, and the Rock namespace and log policies still apply.
+
+Helm, Argo and the test scripts do not manage these grants. Before reusing a namespace or removing the exception, verify the binding subjects and revoke with `kubectl delete clusterrolebinding rock-test-server-cluster-admin rock-staging-server-cluster-admin`. Uninstalling a release alone does not revoke access. Never grant these privileges to `default`, the test runner or a disposable drill.
+
 ## Development identities
 
 ```bash
@@ -117,14 +125,14 @@ For builds **after** RC.2 set `ROCK_DRILL_WORKSPACE=1` to require the Events dir
 ```bash
 export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...
 export ROCK_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright
-candidate=rock-0.4.0-rc.4.tgz
+candidate=rock-0.4.0-rc.5.tgz
 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_030_DIGEST=sha256:... ROCK_HEADLAMP_DIGEST=sha256:... bash dev/k3s/drill-helm.sh rock-0.3.0.tgz "$candidate"
 ROCK_RC2_DIGEST=sha256:... ROCK_DRILL_REQUIRE_METRICS=1 bash dev/k3s/drill-helm.sh rock-0.3.2-rc.2.tgz "$candidate"
 unset ROCK_DRILL_RESOURCES
 ```
 
-Requires permission to create a temporary ClusterRole and ClusterRoleBinding restricted to `get` on the generated Namespace by name. Both have that Namespace as their owner. A temporary namespaced Role grants list access to 12 resource types, including Secrets **only in this disposable namespace**, events, workload reads, Pod logs and metrics. This exercises `secret_metadata`, `logs`, four roles, audit outcomes, UID replacement and revocation. Do not reuse this Role on real data. The optional RC2 check above requires metrics-server with live samples. Run `bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"` separately for the complete delivery regression.
+Requires permission to create a temporary ClusterRole and ClusterRoleBinding restricted to `get` on the generated Namespace by name. Both have that Namespace as their owner. A temporary namespaced Role grants list access to 12 resource types, including Secrets **only in this disposable namespace**, events, workload reads, Pod logs and metrics. Schema 56 checks audited Pod logs for all four roles, viewer denial for ConfigMap and Secret lists and YAML, redaction, UID replacement and revocation. Older releases still exercise the legacy switches. Do not reuse this Role on real data. The optional RC2 check above requires metrics-server with live samples. Run `bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"` separately for the complete delivery regression.
 
 The drill checks seven workload APIs, a non-Rock Deployment, Pod details, Service ports, Ingress routes, ConfigMap and Secret metadata redaction, a Pending PVC, browser navigation and revoking all 12 list permissions. The synthetic Service has no selector. Ingress and PVC use nonexistent classes to avoid real routing or provisioning. `ROCK_DRILL_SCREENSHOT` and `ROCK_DRILL_NETWORK_SCREENSHOT` optionally save Pod and Ingress detail screenshots. On interruption inspect the printed namespace and both `<namespace>-uid` objects before cleanup; verify the UID and owner references before deleting anything.
 

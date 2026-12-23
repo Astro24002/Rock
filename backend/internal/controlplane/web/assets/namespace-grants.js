@@ -20,8 +20,7 @@
 
   function entry(name, live, current, teams) {
     const row = $('#ns-row').content.firstElementChild.cloneNode(true);
-    const team = row.querySelector('select'), logs = row.querySelector('[name=logs]');
-    const secrets = row.querySelector('[name=secret_metadata]');
+    const team = row.querySelector('select');
     const save = row.querySelector('[data-save]'), revoke = row.querySelector('[data-revoke]');
     const replaced = live && current && live.uid !== current.uid;
     const owner = teams.find(t => t.id === current?.team_id)?.name || current?.team_id;
@@ -32,17 +31,13 @@
     team.add(new Option('选择业务团队', ''));
     for (const t of teams) team.add(new Option(t.name, t.id));
     team.value = current?.team_id || '';
-    logs.checked = Boolean(current?.logs);
-    secrets.checked = Boolean(current?.secret_metadata);
-    team.disabled = logs.disabled = secrets.disabled = !live;
+    team.disabled = !live;
     const update = () => {
       const transfer = current && current.team_id !== team.value;
       save.textContent = !current ? '分配' : replaced ? '重新授权' : transfer ? '转移' : '保存';
-      save.disabled = !live || !team.value || (current && !transfer && !replaced &&
-        logs.checked === current.logs && secrets.checked === current.secret_metadata);
+      save.disabled = !live || !team.value || (current && !transfer && !replaced);
     };
-    team.onchange = () => { logs.checked = secrets.checked = false; update(); };
-    logs.onchange = secrets.onchange = update;
+    team.onchange = update;
     update();
     revoke.hidden = !current;
     revoke.onclick = () => {
@@ -51,7 +46,7 @@
     save.onclick = () => {
       if (current && (replaced || current.team_id !== team.value) &&
           !confirm(`将 ${name} 授权给「${team.selectedOptions[0].text}」？原授权和环境绑定将失效。`)) return;
-      write(name, {team_id:team.value, uid:live.uid, logs:logs.checked, secret_metadata:secrets.checked, revision:current?.revision}, false);
+      write(name, {team_id:team.value, uid:live.uid, revision:current?.revision}, false);
     };
     return row;
   }

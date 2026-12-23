@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -25,6 +27,42 @@ type ResourceStore interface {
 	BeginResourceLog(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID, string, string) (uuid.UUID, error)
 	FinishResourceLog(context.Context, uuid.UUID, bool) error
 	LinkResourceApplications(context.Context, uuid.UUID, string, *resources.Topology) error
+}
+
+type ResourceCreator interface {
+	Submit(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, resources.CreationRequest, func() error) (resources.CreationResult, error)
+}
+
+func createResources(d Dependencies, dry bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		s := scopeFrom(c)
+		if s.MembershipID == nil || s.ActiveTeamID == nil {
+			writeError(c, 403, "TEAM_ACCESS_DENIED", "团队身份无效")
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
+		var input resources.CreationRequest
+		if c.Request.URL.RawQuery != "" || decodeCommand(c, &input) != nil || (input.PlanID == nil) != dry || (!dry && *input.PlanID == uuid.Nil) {
+			writeError(c, 400, "INVALID_MANIFEST", "请检查资源清单、大小和预检查凭证")
+			return
+		}
+		out, err := d.ResourceCreator.Submit(c.Request.Context(), *s.ActiveTeamID, s.ActorUserID, *s.MembershipID, c.Param("namespace"), input, func() error { return recheckResourceScope(c, d, s) })
+		switch {
+		case err == nil:
+			writeSuccess(c, 200, out)
+		case errors.Is(err, resources.ErrKind):
+			writeError(c, 400, "INVALID_MANIFEST", "请在指定命名空间提交 1 至 10 个资源")
+		case errors.Is(err, resources.ErrCreationProtected):
+			writeError(c, 403, "RESOURCE_CREATE_PROTECTED", "该命名空间绑定的环境不允许直接创建资源。请选择允许直接创建的开发、测试或预发环境。")
+		case errors.Is(err, resources.ErrDenied):
+			writeError(c, 403, "RESOURCE_CREATE_DENIED", "当前团队无权在此命名空间创建资源。请刷新授权范围，选择已分配的业务命名空间。")
+		case errors.Is(err, resources.ErrPlan):
+			writeError(c, 409, "RESOURCE_PLAN_CHANGED", "预检查已过期、已使用或内容发生变化，请核对资源并重新预检查。")
+		default:
+			writeError(c, 503, "RESOURCE_SUBMISSION_UNAVAILABLE", "操作结果未确认，请刷新资源列表核对后重试。")
+		}
+	}
 }
 
 var (
@@ -55,16 +93,14 @@ func resourceHandler(d Dependencies) gin.HandlerFunc {
 				writeError(c, 403, "TEAM_ACCESS_DENIED", "当前团队权限不足或已变更")
 			case errors.Is(err, errResourceAudit):
 				writeError(c, 503, "RESOURCE_AUDIT_UNAVAILABLE", "日志审计不可用，未返回日志")
-			case errors.Is(err, resources.ErrLogsDisabled):
-				writeError(c, 403, "RESOURCE_LOGS_DISABLED", "当前命名空间未开放日志访问")
+			case errors.Is(err, resources.ErrLogRBAC):
+				writeError(c, 403, "RESOURCE_READER_DENIED", "Kubernetes 拒绝读取 Pod 日志，请联系集群管理员检查 Rock 服务账号在当前命名空间的 get pods/log 权限。")
 			case errors.Is(err, resources.ErrMetricsUnavailable):
 				writeError(c, 503, "RESOURCE_METRICS_UNAVAILABLE", "暂时无法获取该实例的指标")
 			case errors.Is(err, resources.ErrKind):
 				writeError(c, 400, "INVALID_RESOURCE_KIND", "不支持的资源类型")
 			case errors.Is(err, resources.ErrDenied):
 				writeError(c, 403, "RESOURCE_ACCESS_DENIED", "当前团队无权访问此命名空间")
-			case errors.Is(err, resources.ErrSecretMetadata):
-				writeError(c, 403, "SECRET_METADATA_DISABLED", "当前命名空间未开放 Secret 元数据访问")
 			case errors.Is(err, resources.ErrRBAC):
 				writeError(c, 403, "RESOURCE_READER_DENIED", "集群未授予服务账号所需的读取权限")
 			case errors.Is(err, resources.ErrChanged):
@@ -83,6 +119,12 @@ func resourceHandler(d Dependencies) gin.HandlerFunc {
 func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data any, err error) {
 	ctx, team := c.Request.Context(), *s.ActiveTeamID
 	ns, kind, action, container := c.Param("namespace"), c.Param("kind"), c.Param("action"), c.Param("container")
+	canRead := func(kind string) bool {
+		return kind != "configmaps" && kind != "secrets" || s.MembershipRole.CanDeliver()
+	}
+	if !canRead(kind) {
+		return nil, errResourceRole
+	}
 	var uid uuid.UUID
 	if action != "" {
 		if kind == "events" {
@@ -113,9 +155,6 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 				data, err = nil, errResourceAudit
 			}
 		}()
-		if !s.MembershipRole.CanDeliver() {
-			return nil, errResourceRole
-		}
 		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, container)
 		if err == nil {
 			err = recheckResourceScope(c, d, s)
@@ -143,7 +182,9 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 			var items any
 			switch {
 			case kind == "events":
-				items, err = d.Resources.ListEvents(ctx, team, ns)
+				var events []resources.Event
+				events, err = d.Resources.ListEvents(ctx, team, ns)
+				items = slices.DeleteFunc(events, func(e resources.Event) bool { return !canRead(e.Object.Kind) })
 			case resources.IsInfrastructure(kind):
 				items, err = d.Resources.ListInfrastructure(ctx, team, ns, kind)
 			default:

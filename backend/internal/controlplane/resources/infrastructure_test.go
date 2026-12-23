@@ -52,7 +52,7 @@ func TestInfrastructureDenyBeforeContact(t *testing.T) {
 		ns, kind string
 		err      error
 	}{
-		{"dev", "secrets", ErrSecretMetadata}, {"dev", "secrets/item", ErrKind},
+		{"dev", "secrets/item", ErrKind},
 		{"dev", "endpoints", ErrKind}, {"dev", "persistentvolumes", ErrKind}, {"dev", "services?watch=true", ErrKind},
 		{"prod", "ingresses", ErrDenied}, {"prod", "secrets", ErrDenied},
 	} {
@@ -106,7 +106,7 @@ func TestRevokeSecretMetadataDuringPagination(t *testing.T) {
 			io.WriteString(w, strings.Replace(configPage, `"items":`, `"metadata":{"continue":"next"},"items":`, 1))
 			return
 		}
-		assert.NoError(t, os.WriteFile(path, []byte(policyJSON), 0600))
+		assert.NoError(t, os.WriteFile(path, []byte(`[]`), 0600))
 		io.WriteString(w, configPage)
 	})
 	path = r.policy

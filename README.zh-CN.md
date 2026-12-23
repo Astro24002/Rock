@@ -64,6 +64,8 @@ Schema 54 起关闭自助注册。平台管理员属于「平台管理」，创�
 
 [v0.4.0-rc.4](docs/rock/releases/v0.4.0-rc.4.md)（Schema 55）起，平台管理员在「平台管理后台 → 命名空间」分配 Namespace，团队管理员在「团队管理 → 环境管理」绑定环境。授权保存在 Rock 数据库，团队调整不修改 Kubernetes RBAC。已有授权首次升级时须保留[旧策略挂载](charts/rock/README.md#原生资源只读访问)。
 
+**[v0.4.0-rc.5](docs/rock/releases/v0.4.0-rc.5.md)：** 新旧分配均按[团队角色](docs/rock/resource-workspace.md#权限边界)生效，取消命名空间操作开关。四种角色均可查看 Pod 日志。只读成员不能访问 Secret 和 ConfigMap，其他角色仅可读元数据。只有团队管理员和开发人员可预检、创建资源。升级前请复核命名空间归属与服务账号权限。
+
 > 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。兼容模式下**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
 
 ## 可选的开发沙箱

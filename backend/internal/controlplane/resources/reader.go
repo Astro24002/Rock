@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,10 +21,9 @@ import (
 
 var (
 	ErrDenied             = errors.New("namespace not granted")
-	ErrSecretMetadata     = errors.New("secret metadata not granted")
-	ErrLogsDisabled       = errors.New("pod logs not granted")
 	ErrMetricsUnavailable = errors.New("pod metrics unavailable")
 	ErrRBAC               = errors.New("resource reader denied")
+	ErrLogRBAC            = fmt.Errorf("pods/log: %w", ErrRBAC)
 	ErrChanged            = errors.New("namespace replaced")
 	ErrKind               = errors.New("unsupported resource kind")
 	ErrUnavailable        = errors.New("resource reader unavailable")
@@ -53,13 +53,11 @@ func NewManaged(source GrantSource) *Reader {
 }
 
 type Grant struct {
-	Team           uuid.UUID  `json:"team_id" gorm:"column:team_id"`
-	Namespace      string     `json:"namespace" gorm:"primaryKey"`
-	UID            uuid.UUID  `json:"uid" gorm:"uniqueIndex"`
-	SecretMetadata bool       `json:"secret_metadata"`
-	Logs           bool       `json:"logs"`
-	Environment    *uuid.UUID `json:"environment_id,omitempty" gorm:"column:environment_id"`
-	Revision       uuid.UUID  `json:"revision"`
+	Team        uuid.UUID  `json:"team_id" gorm:"column:team_id"`
+	Namespace   string     `json:"namespace" gorm:"primaryKey"`
+	UID         uuid.UUID  `json:"uid" gorm:"uniqueIndex"`
+	Environment *uuid.UUID `json:"environment_id,omitempty" gorm:"column:environment_id"`
+	Revision    uuid.UUID  `json:"revision"`
 }
 
 func (r *Reader) LegacyGrants() ([]Grant, error) {
@@ -70,19 +68,26 @@ func (r *Reader) LegacyGrants() ([]Grant, error) {
 	if err != nil || len(raw) > 1<<20 {
 		return nil, ErrUnavailable
 	}
-	var grants []Grant
+	// Legacy files can still carry old switches. Import scope only; roles decide actions.
+	var legacy []struct {
+		Grant
+		Logs           bool `json:"logs"`
+		SecretMetadata bool `json:"secret_metadata"`
+	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if d.Decode(&grants) != nil || grants == nil || d.Decode(new(any)) != io.EOF {
+	if d.Decode(&legacy) != nil || legacy == nil || d.Decode(new(any)) != io.EOF {
 		return nil, ErrUnavailable
 	}
-	if _, err := filterGrants(grants, uuid.Nil); err != nil {
-		return nil, err
-	}
-	for _, g := range grants {
+	grants := make([]Grant, len(legacy))
+	for i, g := range legacy {
 		if g.Environment != nil || g.Revision != uuid.Nil {
 			return nil, ErrUnavailable
 		}
+		grants[i] = g.Grant
+	}
+	if _, err := filterGrants(grants, uuid.Nil); err != nil {
+		return nil, err
 	}
 	return grants, nil
 }
@@ -240,9 +245,6 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 	if !ok {
 		return nil, ErrDenied
 	}
-	if kind == "secrets" && !access.SecretMetadata {
-		return nil, ErrSecretMetadata
-	}
 	accept := "application/json"
 	if kind == "configmaps" || kind == "secrets" {
 		accept = metadataList
@@ -301,7 +303,7 @@ func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind
 	if err != nil {
 		return nil, err
 	}
-	if current[ns].UID != access.UID || (kind == "secrets" && !current[ns].SecretMetadata) {
+	if current[ns].UID != access.UID {
 		return nil, ErrDenied
 	}
 	return items, nil

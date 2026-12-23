@@ -28,6 +28,65 @@ type resourceStub struct {
 	afterRead           func()
 }
 
+func (r *resourceStub) Submit(_ context.Context, id, actor, member uuid.UUID, ns string, input resources.CreationRequest, check func() error) (resources.CreationResult, error) {
+	r.calls++
+	require.Equal(r.t, httpTeamID, id)
+	require.NotEqual(r.t, uuid.Nil, actor)
+	require.NotEqual(r.t, uuid.Nil, member)
+	require.Equal(r.t, "dev", ns)
+	require.NoError(r.t, check())
+	return resources.CreationResult{}, r.err
+}
+
+func TestResourceCreationAccess(t *testing.T) {
+	const body = `{"documents":[{}]}`
+	const checked = `{"documents":[{}],"plan_id":"afa24ef2-86e5-43ac-9700-48bb753ca24c"}`
+	for _, tc := range []struct {
+		role          team.Role
+		path, payload string
+		status, calls int
+	}{
+		{team.RoleDeveloper, "preflight", body, 200, 1},
+		{team.RoleDeveloper, "create", checked, 200, 1},
+		{team.RoleRelease, "preflight", body, 403, 0},
+		{team.RoleViewer, "preflight", body, 403, 0},
+		{team.RoleRelease, "create", checked, 403, 0},
+		{team.RoleViewer, "create", checked, 403, 0},
+		{team.RoleAdmin, "create", body, 400, 0},
+		{team.RoleAdmin, "preflight", checked, 400, 0},
+		{team.RoleAdmin, "create?force=true", checked, 400, 0},
+		{team.RoleAdmin, "preflight", body, 200, 1},
+		{team.RoleAdmin, "create", checked, 200, 1},
+	} {
+		stub := &resourceStub{t: t}
+		r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
+			d.Resources, d.ResourceStore, d.ResourceCreator = stub, stub, stub
+			reader.membership.Membership.Role = tc.role
+		}})
+		path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/" + tc.path
+		w := performJSONRequest(r, "POST", path, tc.payload, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+		require.Equal(t, tc.status, w.Code, "%s %s: %s", tc.role, tc.path, w.Body.String())
+		require.Equal(t, tc.calls, stub.calls)
+	}
+}
+
+func TestResourceCreationDenialReasons(t *testing.T) {
+	for cause, code := range map[error]string{
+		resources.ErrCreationProtected: "RESOURCE_CREATE_PROTECTED",
+		resources.ErrDenied:            "RESOURCE_CREATE_DENIED",
+	} {
+		stub := &resourceStub{t: t, err: cause}
+		r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
+			d.Resources, d.ResourceStore, d.ResourceCreator = stub, stub, stub
+			reader.membership.Membership.Role = team.RoleAdmin
+		}})
+		path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/preflight"
+		w := performJSONRequest(r, "POST", path, `{"documents":[{}]}`, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+		require.Equal(t, 403, w.Code)
+		require.Contains(t, w.Body.String(), code)
+	}
+}
+
 func (r *resourceStub) Namespaces(id uuid.UUID) ([]string, error) {
 	r.calls++
 	require.Equal(r.t, httpTeamID, id)
@@ -49,7 +108,7 @@ func (r *resourceStub) ListInfrastructure(_ context.Context, id uuid.UUID, ns, k
 	r.calls++
 	require.Equal(r.t, httpTeamID, id)
 	require.Equal(r.t, "dev", ns)
-	require.Equal(r.t, "secrets", kind)
+	require.Contains(r.t, []string{"secrets", "configmaps"}, kind)
 	if r.afterRead != nil {
 		r.afterRead()
 	}
@@ -66,6 +125,8 @@ func (r *resourceStub) ListEvents(_ context.Context, id uuid.UUID, ns string) ([
 	return []resources.Event{{
 		UID: r.uid, DiagnosticEvent: resources.DiagnosticEvent{Type: "Warning", Reason: "BackOff", Count: 2, At: "2026-01-01T00:00:00Z"},
 		Object: resources.EventObject{Kind: "pods", Name: "private-pod", UID: httpMemberID},
+	}, {
+		UID: uuid.New(), Object: resources.EventObject{Kind: "configmaps", Name: "private-config", UID: uuid.New()},
 	}}, r.err
 }
 
@@ -104,11 +165,13 @@ func TestResourceLogAudit(t *testing.T) {
 		finished            []bool
 	}{
 		{"ok", team.RoleDeveloper, nil, nil, nil, false, 200, 1, []bool{true}},
-		{"viewer", team.RoleViewer, nil, nil, nil, false, 403, 0, []bool{false}},
+		{"viewer", team.RoleViewer, nil, nil, nil, false, 200, 1, []bool{true}},
+		{"release", team.RoleRelease, nil, nil, nil, false, 200, 1, []bool{true}},
 		{"begin", team.RoleRelease, failure, nil, nil, false, 503, 0, nil},
 		{"finish", team.RoleAdmin, nil, nil, failure, false, 503, 1, []bool{true}},
 		{"revoked", team.RoleAdmin, nil, nil, nil, true, 403, 1, []bool{false}},
-		{"disabled", team.RoleDeveloper, nil, resources.ErrLogsDisabled, nil, false, 403, 1, []bool{false}},
+		{"log rbac", team.RoleAdmin, nil, resources.ErrLogRBAC, nil, false, 403, 1, []bool{false}},
+		{"other rbac", team.RoleAdmin, nil, resources.ErrRBAC, nil, false, 403, 1, []bool{false}},
 		{"changed", team.RoleRelease, nil, resources.ErrChanged, nil, false, 409, 1, []bool{false}},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
@@ -126,6 +189,12 @@ func TestResourceLogAudit(t *testing.T) {
 			require.Equal(t, tc.calls, stub.calls)
 			require.Equal(t, tc.finished, stub.finished)
 			require.NotContains(t, w.Body.String(), "private-failure")
+			switch tc.read {
+			case resources.ErrLogRBAC:
+				require.Contains(t, w.Body.String(), "get pods/log")
+			case resources.ErrRBAC:
+				require.NotContains(t, w.Body.String(), "get pods/log")
+			}
 			if tc.status != 200 {
 				require.NotContains(t, w.Body.String(), "hidden-output")
 			}
@@ -155,6 +224,32 @@ func TestResourceView(t *testing.T) {
 	require.Contains(t, get("pods/x/"+uid+"/metrics", 503), "RESOURCE_METRICS_UNAVAILABLE")
 }
 
+func TestResourceConfigurationRoles(t *testing.T) {
+	for _, role := range []team.Role{team.RoleViewer, team.RoleDeveloper, team.RoleRelease, team.RoleAdmin} {
+		t.Run(string(role), func(t *testing.T) {
+			stub := &resourceStub{t: t, uid: uuid.New()}
+			r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
+				reader.membership.Membership.Role = role
+				d.Resources = stub
+			}})
+			path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/"
+			for _, kind := range []string{"configmaps", "secrets"} {
+				for _, suffix := range []string{"", "/private-secret/" + stub.uid.String() + "/yaml"} {
+					w := performRequest(r, "GET", path+kind+suffix, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+					if role == team.RoleViewer {
+						require.Equal(t, 403, w.Code)
+						require.Zero(t, stub.calls)
+						require.NotContains(t, w.Body.String(), "private-secret")
+					} else {
+						require.Equal(t, 200, w.Code)
+						require.Contains(t, w.Body.String(), "private-secret")
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestInfrastructureResponses(t *testing.T) {
 	stub := &resourceStub{t: t}
 	r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
@@ -173,8 +268,8 @@ func TestInfrastructureResponses(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	stub.err = resources.ErrSecretMetadata
-	require.Contains(t, get(403), "SECRET_METADATA_DISABLED")
+	stub.err = resources.ErrRBAC
+	require.Contains(t, get(403), "RESOURCE_READER_DENIED")
 	stub.err = nil
 	require.Contains(t, get(200), "private-secret")
 	require.Contains(t, get(403), "TEAM_ACCESS_DENIED")
@@ -268,10 +363,17 @@ func TestResourceNamespaceEvents(t *testing.T) {
 			require.Len(t, data, 2)
 			_, err := time.Parse(time.RFC3339, data["observed_at"].(string))
 			require.NoError(t, err)
-			require.Equal(t, []any{map[string]any{
+			items := data["items"].([]any)
+			if role == team.RoleViewer {
+				require.Len(t, items, 1)
+				require.NotContains(t, w.Body.String(), "private-config")
+			} else {
+				require.Len(t, items, 2)
+			}
+			require.Equal(t, map[string]any{
 				"uid": stub.uid.String(), "at": "2026-01-01T00:00:00Z", "type": "Warning", "reason": "BackOff", "count": float64(2),
 				"object": map[string]any{"kind": "pods", "name": "private-pod", "uid": httpMemberID.String()},
-			}}, data["items"])
+			}, items[0])
 			for range 2 {
 				w = performRequest(r, "GET", path, token, headers)
 				require.Equal(t, 403, w.Code)

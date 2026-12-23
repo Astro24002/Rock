@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends ResourceMetadata">
 import { computed, nextTick, ref, watch } from 'vue'
-import { ChevronRight, Search } from '@lucide/vue'
+import { ChevronRight, Plus, Search } from '@lucide/vue'
+import { useSession } from '../../app/session'
 import type { ResourceMetadata, ResourceViewProps } from './catalog'
 import ResourceDetail from './ResourceDetail.vue'
 
@@ -11,6 +12,7 @@ const props = defineProps<ResourceViewProps<T> & {
   statusOf?: (item: T) => string
 }>()
 const query = ref('')
+const session = useSession()
 const status = ref('')
 const expanded = ref('')
 const root = ref<HTMLElement>()
@@ -39,6 +41,10 @@ watch(filtered, rows => {
   <section ref="root" class="workloads" :aria-label="kind.label">
     <header class="resource-filters">
       <h2>{{ kind.label }} <span class="count-badge">{{ filtered.length }}<template v-if="filtered.length !== items.length"> / {{ items.length }}</template></span></h2>
+      <RouterLink v-if="session.canCreateResources && !['pods','replicasets'].includes(kind.path)" class="button resource-add"
+        :to="{query:{team:session.team?.team_id, namespace, kind:kind.path, create:'1', example:'1'}}">
+        <Plus :size="15" />新增 {{ kind.label }}
+      </RouterLink>
       <label><Search :size="15" aria-hidden="true" />
         <input v-model="query" type="search" aria-label="搜索资源" :placeholder="placeholder || '搜索资源名称'" autocomplete="off">
       </label>

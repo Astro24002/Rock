@@ -3,6 +3,8 @@ package resources
 import (
 	"context"
 	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,6 +36,19 @@ func (r *Reader) DiscoverNamespaces(ctx context.Context, name string) ([]Namespa
 			Metadata struct{ Continue string }
 			Items    []namespaceObject
 		}
+		if name == "" {
+			if err := c.get(ctx, next, "application/json", &list); err != nil {
+				// A namespaced admin binding permits GET on its own namespace, not a cluster list.
+				if err != ErrRBAC || page != 0 {
+					return nil, err
+				}
+				local, readErr := os.ReadFile(r.serviceAccount + "/namespace")
+				name = strings.TrimSpace(string(local))
+				if readErr != nil || len(name) > 63 || !namespaceName.MatchString(name) {
+					return nil, err
+				}
+			}
+		}
 		if name != "" {
 			var item namespaceObject
 			if err := c.get(ctx, "/api/v1/namespaces/"+name, "application/json", &item); err != nil {
@@ -43,8 +58,6 @@ func (r *Reader) DiscoverNamespaces(ctx context.Context, name string) ([]Namespa
 				return nil, ErrChanged
 			}
 			list.Items = []namespaceObject{item}
-		} else if err := c.get(ctx, next, "application/json", &list); err != nil {
-			return nil, err
 		}
 		if list.Items == nil || len(list.Items) > 100 {
 			return nil, ErrUnavailable

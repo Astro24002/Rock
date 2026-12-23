@@ -201,11 +201,76 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
         await page.fill('#ns-search input', nativeNS)
         await page.click('#ns-search [type=submit]')
         await page.selectOption('#ns-list select', teamID)
-        await page.check('#ns-list [name=logs]')
-        await page.check('#ns-list [name=secret_metadata]')
+        if (process.env.ROCK_DRILL_ROLE_ACCESS === '1') {
+          assert.equal(await page.locator('#ns-list input[type=checkbox]').count(), 0)
+        } else {
+          await page.check('#ns-list [name=logs]')
+          await page.check('#ns-list [name=secret_metadata]')
+        }
         await page.click('#ns-list [data-save]')
         await page.locator('#ns-status').filter({hasText:'已保存'}).waitFor()
         console.log('Namespace assigned in Rock with get-only Kubernetes discovery')
+        if (process.env.ROCK_DRILL_CREATE === '1') {
+          const endpoint = `${origin}/v1/teams/${teamID}/resources/namespaces/${nativeNS}`
+          const headers = {'X-Active-Team-Id':teamID, 'X-Rock-CSRF':'1', origin}
+          const docs = [{apiVersion:'v1',kind:'ConfigMap',metadata:{name:'rock-create-demo'},data:{message:'original'}},
+            {apiVersion:'v1',kind:'Service',metadata:{name:'rock-create-demo'},spec:{ports:[{port:80}]}}]
+          await page.goto(`${origin}/runtime/resources?team=${teamID}&namespace=${nativeNS}`)
+          await page.getByRole('button',{name:'新增资源'}).click()
+          const create = page.getByRole('button',{name:'创建资源',exact:true})
+          const verify = async () => {
+            assert.ok(await create.isDisabled())
+            const response = page.waitForResponse(r => r.url() === `${endpoint}/preflight`)
+            await page.getByRole('button',{name:'预检查',exact:true}).click()
+            const result = (await (await response).json()).data
+            assert.ok(result?.plan_id,JSON.stringify(result?.items))
+            await page.getByText(/5 分钟内有效/).waitFor()
+          }
+          const select = page.getByRole('combobox',{name:'资源类型'})
+          await select.waitFor()
+          if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/deployment-form.png`})
+          const kinds = await select.locator('option').evaluateAll(options => options.map(o=>o.value))
+          assert.equal(kinds.length,10)
+          for (const kind of kinds) {
+            await select.selectOption(kind)
+            assert.equal(await select.inputValue(),kind)
+            await verify()
+          }
+          await select.selectOption('ConfigMap')
+          await page.getByLabel('资源名称').fill('rock-form-demo')
+          await page.getByLabel('配置项值 1').fill('form')
+          await verify()
+          await create.click()
+          await page.getByText('已创建',{exact:true}).waitFor()
+          await page.getByRole('button',{name:'JSON',exact:true}).click()
+          await page.getByLabel('资源清单').fill(JSON.stringify({...docs[0],metadata:{name:'rock-json-demo'},data:{message:'json'}}))
+          await verify()
+          await create.click()
+          await page.getByText('已创建',{exact:true}).waitFor()
+          assert.equal((await page.request.post(`${endpoint}/create`,{headers,data:{documents:docs}})).status(),400)
+          console.log('Creation: ten Form templates passed dry run, Form and JSON writes checked, no-plan request rejected')
+          await page.getByLabel('资源文件').setInputFiles({name:'batch.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(docs))})
+          await page.getByRole('button',{name:'YAML',exact:true}).click()
+          const preflight = page.waitForResponse(r => r.url() === `${endpoint}/preflight`)
+          await page.getByRole('button',{name:'预检查',exact:true}).click()
+          const plan = (await (await preflight).json()).data
+          assert.ok(plan?.plan_id, JSON.stringify(plan?.items.map(item => item.message)))
+          const list = async () => (await (await page.request.get(`${endpoint}/configmaps`,{headers})).json()).data.items
+          assert.ok(!(await list()).some(r => r.name === 'rock-create-demo'))
+          if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/create.png`})
+          const submit = documents => page.request.post(`${endpoint}/create`,{headers,data:{documents,plan_id:plan.plan_id}})
+          assert.equal((await submit(docs.slice(1))).status(),409)
+          await page.getByRole('button',{name:'创建资源',exact:true}).click()
+          await page.getByText('已创建',{exact:true}).nth(1).waitFor()
+          assert.equal((await submit(docs)).status(),409)
+          assert.ok((await list()).some(r => r.name === 'rock-create-demo'))
+          const again = await page.request.post(`${endpoint}/preflight`,{headers,data:{documents:docs}})
+          const duplicate = (await again.json()).data
+          assert.ok(!duplicate.plan_id && duplicate.items.every(i => i.status === 'failed'))
+          await page.getByRole('button',{name:'查看资源'}).first().click()
+          await page.locator('.workload-row.expanded').filter({hasText:'rock-create-demo'}).waitFor()
+          console.log('Creation: JSON import, YAML, dry run, two objects, changed and reused plans rejected, duplicate denied, UID located')
+        }
       }
       const { checkResources } = await import('./check-resources.mjs')
       await checkResources(page, me, origin, teamID, nativeNS)

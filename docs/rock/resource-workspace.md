@@ -6,15 +6,39 @@
 
 原生资源工作区采用共享服务身份，**不按 Rock 团队或用户创建 Kubernetes 身份、Role 或 RoleBinding**。两层授权回答不同问题：
 
-1. 集群管理员在安装或扩展平台能力时为 `rock-server` ServiceAccount 配置权限上限。只授予支持的资源和动作。可用自定义 ClusterRole 一次覆盖受管范围；若以 ClusterRoleBinding 绑定，则覆盖全体命名空间，需明确接受该信任边界。不要授予 `cluster-admin`、通配写权限、Secret 内容、exec 或 RBAC 管理权限。隔离要求更高的集群可把相同的读取能力限定在一组 Namespace。
+1. [RC.5](releases/v0.4.0-rc.5.md) Chart 默认只为专用 `rock-server` ServiceAccount 在安装所在 Namespace 创建 `RoleBinding`，引用内置 `admin`。该角色包含本命名空间内写权限及 Secret 读取权限，不等同于只读。设 `rbac.create=false` 或指定已有服务账号时，管理员自行配置 RBAC。Chart 不提供集群级绑定。扩展受管范围由管理员在安装流程外操作，优先按实际资源、操作和命名空间授权。仅本机常驻开发环境有[临时例外与回收说明](../../dev/k3s/README.md#external-grants-on-the-development-host)，不作为测试或产品依赖。
 2. 平台管理员在 Rock 内分配资源范围；一个 Namespace UID 只属于一个团队，团队可有多个环境，每个环境可绑定多个 Namespace。团队管理员只管理本团队的成员和角色，不得扩大团队资源范围。成员、角色和已覆盖范围内的 Namespace 归属变化均不改集群 RBAC。
 3. 请求必须同时满足有效成员关系、角色允许该动作、资源属于当前团队、SA 允许访问。先在服务端授权，再按目标 Namespace 查询，不能先获取全量数据交给浏览器过滤。默认团队不授予权限。记录实际 Rock 用户、团队、动作、目标和结果，因为集群只看到共享 SA。
 
 **Schema 55（RC.4）：** `namespace_grants` 是当前集群的授权来源。名称和 UID 各自唯一，业务团队与环境通过复合外键匹配。授权变更与 `namespace_grant_events` 的操作人、时间、前后快照一起提交。启动时仅一次导入旧策略，见[升级说明](../../charts/rock/README.md#原生资源只读访问)。未分配、UID 变化、权限不足或存储读取失败时拒绝访问。该边界不适用于临时 Headlamp 代理，也不代表将构建或部署的写权限合并到读取 SA。
 
-- 平台管理员：`GET /v1/admin/namespaces` 发现 Active 命名空间，可传 `?name=demo` 精确查询；`GET /v1/admin/namespace-grants` 读取已有分配，不依赖集群在线。`PUT /v1/admin/namespace-grants/:namespace` 提交 `team_id`、`uid`、`logs`、`secret_metadata`。更新和 `DELETE` 撤销须提供当前 `revision`。转移或替换 UID 同时解除旧环境绑定。
-- 团队管理员：`GET /v1/teams/:team_id/namespace-grants` 只列本团队分配；`PUT /v1/teams/:team_id/namespace-grants/:namespace` 只接受 `revision` 与 `environment_id`（`null` 解绑）。不能更改归属、UID 或访问开关。绑定仅用于环境归类，不是读取前提，不改变交付环境的审批策略。
-- 四种固定角色均可看本团队资源及指标；Pod 日志需同时满足非只读成员、平台开放、SA 允许和审计可用。角色变化不触发任何 Kubernetes 写请求。
+- 平台管理员：`GET /v1/admin/namespaces` 发现 Active 命名空间。集群列表首请求被拒时，仅读取 Pod 挂载的命名空间名称并向 Kubernetes 查询该对象。传 `?name=demo` 精确查询时不回退。`GET /v1/admin/namespace-grants` 读取已有分配，不依赖集群在线。`PUT /v1/admin/namespace-grants/:namespace` 提交 `team_id`、`uid`。更新和 `DELETE` 撤销须提供当前 `revision`。转移或替换 UID 同时解除旧环境绑定。
+- 团队管理员：`GET /v1/teams/:team_id/namespace-grants` 只列本团队分配；`PUT /v1/teams/:team_id/namespace-grants/:namespace` 只接受 `revision` 与 `environment_id`（`null` 解绑）。不能更改归属或 UID。绑定不是读取前提，绑定后直接创建受环境保护限制。
+
+**R4-16（RC.5）**：以下规则适用于所有新旧分配。原 `logs`、`secret_metadata`、`allow_create` 不再参与判断，无须重存。升级前应复核已分配的 Namespace 和 SA 权限，尤其是未绑定环境的 Namespace。
+
+| 业务团队角色 | Pod 日志 | Secret / ConfigMap 列表、详情、脱敏 YAML | 预检查与创建 |
+| --- | --- | --- | --- |
+| 团队管理员 | 可读 | 可读 | 允许 |
+| 开发人员 | 可读 | 可读 | 允许 |
+| 发布负责人 | 可读 | 可读 | 禁止 |
+| 只读成员 | 可读 | 禁止 | 禁止 |
+
+日志须有 `get pods/log` 权限且按次审计。配置类仅请求部分元数据，不返回键值、注解或原始清单。只读成员也不返回配置对象的事件。上述规则只约束原生资源管理，不改变应用日志、发布审批或 Headlamp 兼容模式。
+
+## 新增资源
+
+[RC.5](releases/v0.4.0-rc.5.md)（Schema 56）在「运行环境 → 资源管理」提供「新增资源」，默认打开 Form。类型列表的快捷入口预选对应模板，Pods 与 Events 页的通用入口默认 Deployment。另支持 YAML 多文档、JSON 单对象或数组、文件导入、格式化和预览。单文件上限 256 KiB，每批 1 至 10 项。列表中的已脱敏 YAML 不是可直接复制的备份。
+
+Form 可切换本批次编辑的资源，直接修改原对象，不通过模板重建导入内容。未展示的字段继续参与提交；不兼容的清单留在代码编辑器。模式转换仅保留资源数据，不保留注释和排版。更换类型会替换当前对象，已编辑时要求确认。表单中的 Secret 默认遮蔽，切换至代码视图会显示输入的原文。
+
+三种编辑模式均须手动预检查并确认创建。任意一项失败均不能提交整批。编辑内容、切换模式、导入文件、改变目标命名空间或凭证过期后必须重检。表单的必填项和数值校验不能替代 Kubernetes 预检。
+
+- 只有团队管理员和开发人员能预检查和提交。请只授权独立业务开发 Namespace；创建工作负载意味着可以运行用户提供的代码。拒绝 `kube-` 前缀；未绑定环境可创建，已关联环境时要求开发、测试或预发且访问级别为 `normal`。SA 需能 `get` 目标 Namespace，并 `create` 对应类型。Rock 不自动修改集群授权。
+- 仅允许 Deployment、StatefulSet、DaemonSet、Job、CronJob、ClusterIP 或无头 Service、Ingress、ConfigMap、Opaque Secret、新建 PVC。只接收受限字段，不支持注解、所有者引用、指定 SA、特权容器、Secret 引用挂载或已有卷。模板关闭 SA 令牌挂载，禁止容器提权并移除 Linux capabilities。集群仍须自行配置准入、网络和资源配额。
+- `POST /v1/teams/:team_id/resources/namespaces/:namespace/preflight` 接收 `{documents:[...]}`，按所选 Namespace 补缺，冲突则拒绝。经 Kubernetes `dryRun=All` 严格预检全部通过后签发 5 分钟有效的一次性 `plan_id`。`POST` 同一路径下的 `create` 需重送清单与凭证。校验用户、成员、团队、Namespace UID、授权版本与规范化内容；每项写入前重新检查会话、授权和 UID。
+- 仅执行创建，不覆盖同名资源。写入中途失败立即停止，不自动删除已创建项。结果未知时先核对列表，部分成功时仅保留缺失项再预检查。按新对象 UID 进入详情。`resource_submissions` 记录预检摘要、身份与逐项结果，不保存清单、Secret 值和集群原始错误。
+- 本次不自动建立项目、应用或发布记录。后续更新应先按真实集群对象 UID 确认 Rock 归属，关联应用、制品和环境并遵守发布审批，不以名称推断或静默接管。
 
 ## 入口与布局
 
@@ -53,7 +77,7 @@ Rock        当前团队                                      搜索     个人�
 | --- | --- | --- |
 | 工作负载 | Pods、Deployments、StatefulSets、DaemonSets、Jobs、CronJobs | 默认 Pods；保留状态、镜像、容器和异常原因筛选，按类型展示诊断。 |
 | 网络 | Services、Ingresses | 端口、地址、访问规则及后端。 |
-| 配置 | ConfigMaps、Secrets | 仅允许的元数据；Secret 元数据仍须单独授权。 |
+| 配置 | ConfigMaps、Secrets | 仅展示允许的元数据；只读成员不可见。 |
 | 存储 | PersistentVolumeClaims | 可见名称过长时显示 PVC，完整名称通过提示及无障碍名称提供。 |
 | 诊断 | Events | 当前 Namespace 的事件摘要，支持按类型、原因和对象筛选。 |
 
@@ -90,5 +114,5 @@ RC.2 的[对象事件](../../backend/internal/controlplane/resources/diagnostics
 | --- | --- |
 | [桌面导航](../../dev/controlplane/check-navigation.cjs) | 1280×720、1366×768、1440×900、1920×1080 验证展开和收起。两套外壳往返、刷新、切团队、重新登录、换账号、禁用存储；按钮有可访问名称和 `aria-expanded`，图标可区分，键盘可达，无整页横向溢出。 |
 | [资源页面](../../frontend/resources.test.cjs) | 5 组 12 项顺序、无分类开关、只请求当前类型、旧 Pod 链接、返回导航、慢响应与撤权、Secret 拒绝、ReplicaSet 拓扑、外部资源及交付链接。 |
-| 服务端 | 覆盖四角色、跨团队、Namespace 同名重建、分页中撤权、非法引用、恶意消息脱敏、超限失败；验证对象事件仍限 UID，只读成员仍不能读日志。 |
+| 服务端 | 覆盖四角色、跨团队、Namespace 同名重建、分页中撤权、非法引用、恶意消息脱敏、超限失败；验证对象事件仍限 UID，四角色可读 Pod 日志并完成审计。 |
 | [K3s 原生回归](../../dev/k3s/check-resources.mjs) | 在 `rock-test` 以 Rock SA 定位异常 Pod，从 Events 核对事件，查看详情和恢复结果。无 Headlamp 依赖时通过，再验证兼容入口按配置独立可用。保留桌面截图、测试输出和隔离证据；不自动打标签或发布。 |

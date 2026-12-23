@@ -57,7 +57,7 @@ func TestDiagnosticScope(t *testing.T) {
 		{"dev", "pods", "api", "events", "", uuid.Nil, ErrKind},
 		{"dev", "pods", "api", "logs", "", uid, ErrKind},
 		{"dev", "pods", "api", "logs", "app&follow=true", uid, ErrKind},
-		{"dev", "pods", "api", "logs", "app", uid, ErrLogsDisabled},
+		{"prod", "pods", "api", "logs", "app", uid, ErrDenied},
 	} {
 		out, err := r.Diagnose(t.Context(), testTeam, tc.ns, tc.kind, tc.name, tc.id, tc.action, tc.container)
 		require.ErrorIs(t, err, tc.want, tc)
@@ -256,10 +256,10 @@ func TestDiagnosticDiscardLogs(t *testing.T) {
 		{"post pod", diagnosticPath, strings.Replace(diagnosticPod, podUID, otherID, 1), 0, ErrChanged, true},
 		{"pod deleting", diagnosticPath, strings.Replace(diagnosticPod, `"uid"`, `"deletionTimestamp":"2026-01-02T00:00:00Z","uid"`, 1), 0, ErrChanged, true},
 		{"post ns", nsPath, strings.Replace(activeNS, nsUID, otherID, 1), 0, ErrChanged, true},
-		{"disabled before", "policy", policyJSON, 0, ErrLogsDisabled, false},
-		{"disabled during", "policy", policyJSON, 0, ErrLogsDisabled, true},
+		{"revoked before", "policy", `[]`, 0, ErrDenied, false},
 		{"revoked", "policy", `[]`, 0, ErrDenied, true},
-		{"denied", "", "", 403, ErrRBAC, true},
+		{"unauthenticated", "", "", 401, ErrRBAC, true},
+		{"denied", "", "", 403, ErrLogRBAC, true},
 		{"gone", "", "", 404, ErrChanged, true},
 		{"redirect", "", "", 307, ErrUnavailable, true},
 		{"failed", "", "", 500, ErrUnavailable, true},
