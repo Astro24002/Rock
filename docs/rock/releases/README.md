@@ -141,3 +141,20 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 发布前：[R4-13](../evidence/R4-13.md) 记录开发版原生资源、Headlamp、四角色与新装升级的隔离演练。只读构建的两个附件通过校验，平台地址专项测试通过。
 - 发布后：公开 OCI 包通过 Chart 契约检查。Argo `rock-staging-n8stv` 校验 Release 附件、GHCR 镜像配置和提交后，将 `rock-staging` 从 RC.2 升级至 RC.3（revision 3）。实际 Pod 镜像摘要匹配，服务和 MariaDB 都就绪、零重启。schema 53 未标脏，用户及团队数量、PVC、两个业务 Secret、授权 ConfigMap 不变。
 - 健康、就绪、4 个页面、34 个资产和匿名 401 通过。两个资源入口均为 HTTP 200；使用无效 JSON 验证 `localhost:18095` 通过来源检查并进入参数校验，替换为 `127.0.0.1:18095` 则返回 403 `INVALID_ORIGIN`。未在常驻环境改密或创建测试账号。
+
+### v0.4.0-rc.4
+
+2026-12-23 UTC，`8b5aba7` 的[只读验证](https://github.com/Astro24002/Rock/actions/runs/51272460204)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51273937201)通过。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.4)未改变 Latest（v0.3.1）。首次升级须保留旧授权挂载，详见[版本说明](v0.4.0-rc.4.md)。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| OCI Chart 清单 | `cb7a001cc8ede8404f4a640efd33a28dd88ce84219ff117c6f911825fcdc3ca9` |
+| `rock-0.4.0-rc.4.tgz` | `0d682366a02ea481d9eb808f65f74aba4543862980ba0a0adcf6b3ad4bc49714` |
+| `rock-server:0.4.0-rc.4` 镜像清单 | `34dd5830acc7d4fbda584678f9a5f43dfbb2c7da603b3a3d9d9150fb5e2fc8b7` |
+| `rock-server-0.4.0-rc.4-linux-amd64.tar.gz` | `e01e7c92a42d11fce4607c5d2560cda652cbd10845e7afb53d5a7862cfdbe558` |
+
+- RC.3 恢复演练：在断网 MariaDB 12.3.2 中恢复预发布库备份。独立容器默认 `utf8mb4_uca1400_ai_ci` 与旧表不一致，迁移 55 创建外键失败。按原库 `utf8mb4_unicode_ci` 重新恢复后迁移和授权导入通过。未在原库修改排序规则。
+- 只读构建附件通过 SHA-256 校验。公开 OCI Chart 与 Release 附件逐字节一致且通过 Chart 契约检查。GitHub 归档与 GHCR 镜像配置和提交由 Argo 核对。
+- 发布后：Argo `rock-staging-7tfzd` 将 `rock-staging` 从 RC.3 升至 RC.4（Helm revision 4）。实际 Pod 镜像摘要匹配，服务与 MariaDB 就绪、零重启，schema 55 未标脏。新增「平台管理」及管理员成员关系，原业务团队 ID 不变，导入一条旧授权，Namespace UID、日志及 Secret 元数据开关不变。PVC、两个业务 Secret、旧 ConfigMap、服务账号和 RBAC 绑定版本均未变化。
+- 健康、就绪、4 个页面和 35 个静态资产检查通过。命名空间管理、团队环境和两个资源入口均返回 200，匿名访问平台及团队授权 API 均返回 401。常驻环境未改密，未扩大权限。
+- 隔离 K3s 新装使用公开 OCI Chart 和同摘要镜像。浏览器按名称查询并分配 Namespace，12 类资源、脱敏 YAML、Events、故障恢复、数据库 Pod 实时 CPU 和内存、四种角色、日志审计、成员和服务账号撤权、交付重放均通过。临时安装已卸载。
