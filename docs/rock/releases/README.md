@@ -237,3 +237,20 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 升级前备份 RC.8 数据库、Helm 配置、数据库凭证及平台密钥环。在隔离的 MariaDB 12.3.2 恢复备份并执行 57、58 两份迁移 SQL，团队、成员和授权表校验值一致。额外尝试直接导入 MariaDB 11.4 时出现重复外键名错误（errno 121），不要将数据库降级作为回退方式。
 - Argo `rock-staging-btz85` 核对公开制品、镜像配置及源码提交后，将 `rock-staging` 从 RC.8 升至 RC.9（Helm revision 9）。Schema 56 → 58，`dirty=0`，保留配置为 10 条、14 天、删除后 7 天。团队、成员、Namespace 授权表校验值与升级前一致，PVC、服务账号和两枚 Secret UID 保留。服务与数据库就绪，零重启。定时任务 `rock-rc-check-1798110600` 再次确认健康、就绪、4 个页面、36 个静态资源和匿名 401。
 - 隔离新装 `rock-helm-drill-4gjp9` 使用公开 OCI Chart 和相同摘要的本地镜像副本。Chromium 完成预检、双栏对比与保存，kubectl 回读确认 Deployment 镜像 `v2`、CPU `100m`、内存 `1Gi`，Service 目标端口 9081，Ingress 路径 `/edited`。验证外部变更采集、11 次 ConfigMap 变更仅保留最近 10 条、Secret 不存配置正文、Pod 日志与指标、四种角色权限、审计、撤权、故障恢复及交付重放。临时安装、命名空间、集群角色及绑定已清理。
+
+## v0.4.0 正式发布与复测
+
+2026-12-24 UTC，提交 `8dcdc11` 的[只读验证](https://github.com/Astro24002/Rock/actions/runs/51580071871)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51581097686)通过。[GitHub Release](https://github.com/Astro24002/Rock/releases/tag/v0.4.0) 发布时为 Latest，非草稿、非预发布。见[版本说明和升级要求](v0.4.0.md)。
+
+| 正式制品 | SHA-256 |
+| --- | --- |
+| `ghcr.io/astro24002/charts/rock:0.4.0` OCI 清单 | `1127b4ba98df1953362931286ab09971554b4839a9fe0738e43f924ccf346fdd` |
+| `rock-0.4.0.tgz` | `b373175c5d2c4bc58a0a2709894e21e48e5be64c03dbbede3a4d1df2cac2c523` |
+| `ghcr.io/astro24002/rock-server:0.4.0` 镜像清单 | `6c8b92d02a7e1e2d4e8a981e0e23c2c181b94ef77e6c7db73b559d6fe0bcc790` |
+| `rock-server-0.4.0-linux-amd64.tar.gz` | `cba684213412bb75addd3d00f62cfaaefcd5ffeddbc03a4da2963a4e4a94bef6` |
+
+- 试跑、正式附件分别通过 `SHA256SUMS`。匿名拉取的 GHCR Chart 与 Release 附件逐字节一致，Chart 契约通过。镜像配置摘要与离线包一致，源码标签指向发布提交。
+- 发布前 K3s 迁移演练 `rock-helm-drill-sqg97`：使用 v0.3.1 正式包、本地打包的 0.4.0 Chart 和开发镜像。拒绝原地降级，MariaDB 13.1.2 逻辑恢复到新卷 12.3.2，迁移前核对 57 张表及行数据一致。Schema 52 → 58，登录和同一操作重放通过。卸载后重装仍拒绝复用 13.x 旧卷。
+- 发布后两次隔离安装均使用上表的公开 OCI Chart 和保持清单摘要的本地镜像副本。使用一次性测试账号，不在常驻环境更改管理员。首次改密挑战另由 `TestInitialPasswordChallenge` 覆盖。
+- `rock-helm-drill-sgc8j`：外部库新装，原生资源工作区通过 12 类资源、创建预检、日志和指标、故障恢复、审计、撤权及交付重放。开启 `ROCK_DRILL_TAG_FIRST=1` 和 `ROCK_DRILL_OVERWRITE=1`，核对 Deployment 镜像、CPU、内存、Service 目标端口及 Ingress 路径，四角色均确认 History 出现 Rock 提交和后续外部覆盖。
+- `rock-helm-drill-2vxj7`：内置 MariaDB 12.3.2，Schema 58。数据库与服务 Pod 重建、同版配置升级和回滚后均通过登录、32 页、36 个静态资源及幂等重放，卸载保留原 PVC。三次演练的命名空间、临时集群角色与绑定、测试卷已清理。
