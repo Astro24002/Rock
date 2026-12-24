@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -21,7 +22,9 @@ type ResourceReader interface {
 	ListEvents(context.Context, uuid.UUID, string) ([]resources.Event, error)
 	Diagnose(context.Context, uuid.UUID, string, string, string, uuid.UUID, string, resources.LogOptions) (resources.Diagnostic, error)
 	Topology(context.Context, uuid.UUID, string, string, string, uuid.UUID) (resources.Topology, error)
-	Panorama(context.Context, uuid.UUID, string, bool) (resources.Panorama, error)
+	Panorama(context.Context, uuid.UUID, string, resources.ConfigurationAccess) (resources.Panorama, error)
+	Configuration(context.Context, uuid.UUID, string, string, string, uuid.UUID) (resources.Configuration, error)
+	SecretField(context.Context, uuid.UUID, string, string, uuid.UUID, string, string) (resources.SecretValue, error)
 }
 
 type ResourceStore interface {
@@ -86,6 +89,22 @@ func resourceHandler(d Dependencies) gin.HandlerFunc {
 			return
 		}
 		data, err := readResource(c, d, s)
+		if c.Writer.Written() {
+			// An SSE response cannot change HTTP status after its first frame.
+			if err != nil && !errors.Is(err, context.DeadlineExceeded) && c.Request.Context().Err() == nil {
+				status := 503
+				switch {
+				case errors.Is(err, errResourceLogin):
+					status = 401
+				case errors.Is(err, errResourceRole), errors.Is(err, resources.ErrDenied), errors.Is(err, resources.ErrRBAC):
+					status = 403
+				case errors.Is(err, resources.ErrChanged):
+					status = 409
+				}
+				_ = writeLogFrame(c, gin.H{"error": status})
+			}
+			return
+		}
 		if err != nil {
 			switch {
 			case errors.Is(err, errResourceLogin):
@@ -121,11 +140,36 @@ func resourceHandler(d Dependencies) gin.HandlerFunc {
 	}
 }
 
+func writeLogFrame(c *gin.Context, data any) error {
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if !c.Writer.Written() {
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("X-Accel-Buffering", "no")
+	}
+	controller := http.NewResponseController(c.Writer)
+	_ = controller.SetWriteDeadline(time.Now().Add(20 * time.Second))
+	if _, err := c.Writer.Write(append(append([]byte("data: "), b...), '\n', '\n')); err != nil {
+		return err
+	}
+	return controller.Flush()
+}
+
 func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data any, err error) {
 	ctx, team := c.Request.Context(), *s.ActiveTeamID
 	ns, kind, action, container := c.Param("namespace"), c.Param("kind"), c.Param("action"), c.Param("container")
+	access := resources.ConfigurationAccess{ConfigMaps: s.MembershipRole.CanDeliver(), Secrets: s.MembershipRole.CanDevelop()}
 	canRead := func(kind string) bool {
-		return kind != "configmaps" && kind != "secrets" || s.MembershipRole.CanDeliver()
+		switch kind {
+		case "configmaps":
+			return access.ConfigMaps
+		case "secrets":
+			return access.Secrets
+		default:
+			return true
+		}
 	}
 	if !canRead(kind) {
 		return nil, errResourceRole
@@ -139,6 +183,19 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 		if err != nil || uid == uuid.Nil || uid.String() != c.Param("uid") || !resourceLabel.MatchString(ns) || (action == "logs") != (container != "") {
 			return nil, resources.ErrKind
 		}
+	}
+	if (kind == "configmaps" || kind == "secrets") && (action == "details" || action == "yaml") {
+		view, err := d.Resources.Configuration(ctx, team, ns, kind, c.Param("name"), uid)
+		if err != nil {
+			return nil, err
+		}
+		if err := recheckResourceScope(c, d, s); err != nil {
+			return nil, err
+		}
+		if action == "yaml" {
+			return configurationYAML(view, ns, kind, c.Param("name"), uid)
+		}
+		return view, nil
 	}
 	if action == "logs" {
 		if kind != "pods" || !resourceLabel.MatchString(container) {
@@ -156,19 +213,43 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 			return nil, errResourceAudit
 		}
 		// Keep an interrupted read auditable, and never release data on audit failure.
-		allowed := false
-		defer func() {
+		finished := false
+		finishAudit := func(allowed bool) error {
+			finished = true
 			finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer cancel()
 			if d.ResourceStore.FinishResourceLog(finish, id, allowed) != nil {
+				return errResourceAudit
+			}
+			return nil
+		}
+		defer func() {
+			if !finished && finishAudit(false) != nil {
 				data, err = nil, errResourceAudit
 			}
 		}()
+		if c.GetHeader("Accept") == "text/event-stream" {
+			opts.Stream = func(batch *resources.DiagnosticLog) error {
+				if err := recheckResourceScope(c, d, s); err != nil {
+					return err
+				}
+				if !finished {
+					if err := finishAudit(true); err != nil {
+						return err
+					}
+				}
+				return writeLogFrame(c, batch)
+			}
+			_, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, opts)
+			return nil, err
+		}
 		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, opts)
 		if err == nil {
 			err = recheckResourceScope(c, d, s)
 		}
-		allowed = err == nil
+		if err == nil {
+			err = finishAudit(true)
+		}
 		return data, err
 	}
 	switch action {
@@ -188,7 +269,7 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 		if kind == "" {
 			data, err = d.Resources.Namespaces(team)
 		} else if kind == "panorama" && action == "" {
-			data, err = d.Resources.Panorama(ctx, team, ns, canRead("secrets"))
+			data, err = d.Resources.Panorama(ctx, team, ns, access)
 		} else {
 			var items any
 			switch {

@@ -30,6 +30,7 @@ type PodSummary struct {
 	Created  string `json:"created"`
 	Phase    string `json:"phase,omitempty"`
 	Node     string `json:"node,omitempty"`
+	PodIP    string `json:"pod_ip,omitempty"`
 	Reason   string `json:"reason,omitempty"`
 	Ready    int    `json:"ready"`
 	Desired  int    `json:"desired"`
@@ -69,7 +70,7 @@ func projectTopology(o object, kind string) (identity, topologyItem) {
 	id, w := o.workload(kind)
 	n := TopologyNode{UID: w.UID, Name: w.Name, Kind: kind, Status: w.Status, OwnerUID: w.OwnerUID}
 	if kind == "pods" {
-		n.Pod = &PodSummary{Created: w.Created, Phase: w.Phase, Node: w.Node, Reason: w.Reason, Ready: w.Ready, Desired: w.Desired, Restarts: w.Restarts}
+		n.Pod = &PodSummary{Created: w.Created, Phase: w.Phase, Node: w.Node, PodIP: w.PodIP, Reason: w.Reason, Ready: w.Ready, Desired: w.Desired, Restarts: w.Restarts}
 		for _, c := range w.Containers {
 			n.Containers = append(n.Containers, c.Name)
 		}

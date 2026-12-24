@@ -70,7 +70,9 @@ func panoramaInfrastructure(o infrastructureObject, kind string) (identity, pano
 	return id, p
 }
 
-func (r *Reader) Panorama(ctx context.Context, team uuid.UUID, ns string, configuration bool) (Panorama, error) {
+type ConfigurationAccess struct{ ConfigMaps, Secrets bool }
+
+func (r *Reader) Panorama(ctx context.Context, team uuid.UUID, ns string, access ConfigurationAccess) (Panorama, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	uid, err := r.diagnosticGrant(ctx, team, ns, uuid.Nil)
@@ -88,8 +90,11 @@ func (r *Reader) Panorama(ctx context.Context, team uuid.UUID, ns string, config
 	}
 
 	kinds := append(topologyKinds("pods"), "services", "ingresses", "persistentvolumeclaims")
-	if configuration {
-		kinds = append(kinds, "configmaps", "secrets")
+	if access.ConfigMaps {
+		kinds = append(kinds, "configmaps")
+	}
+	if access.Secrets {
+		kinds = append(kinds, "secrets")
 	}
 	lists := make([][]panoramaItem, len(kinds))
 	ctx, stop := context.WithCancelCause(ctx)

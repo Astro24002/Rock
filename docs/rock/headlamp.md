@@ -32,14 +32,14 @@ Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间�
 | 核心页面 | 必需能力 |
 | --- | --- |
 | 资源概览与详情 | Pod、Deployment、ReplicaSet、StatefulSet、DaemonSet、Job、CronJob；期望和实际镜像、就绪数、重启原因、脱敏 YAML。按允许字段构造视图，不直接输出原始对象。 |
-| 网络、配置、存储 | Service、Ingress、ConfigMap、Secret（仅元数据）、PVC。只读，不处理写入和接管。 |
+| 网络、配置、存储 | Service、Ingress、ConfigMap、Secret、PVC。配置读取按[字段权限](resource-workspace.md#配置字段)执行。 |
 | 实例排障 | 按 UID 读取事件、有界容器日志与刷新结果；沿用 [D4 日志与审计约束](operations.md#运行数据)。失联、过期、无权限和无数据分别展示。 |
 | 应用关联 | 从应用版本定位工作负载和实例，回到发布记录；基础资源拓扑不冒充网络流量图。展示 CPU、内存，缺少指标源时明确不可用。 |
 
 - Rock Web 只请求 Rock API；Go 后端使用本集群服务账号访问 Kubernetes，已有绑定和运行快照仅用于关联。按[四角色](resource-workspace.md#权限边界)和 Namespace 归属授权。平台身份不自动取得团队权限。拒绝时不能降级到共享凭证。
 - 可以移植上游代码。按文件记录上游地址、Commit、路径、许可、版权及修改，保留必要声明并补回归测试。不得以 Headlamp API、服务、共享凭证或运行时作为原生模块依赖。
 - 暂缓删除 Headlamp。原生页面不加载嵌入页。兼容代理不受原生策略约束，非可信环境须停用代理并撤销专用 Token；回退不得静默重新打开管理员入口。
-- **不在 v0.4.0 范围内**：完整资源类型覆盖、Secret 明文、资源编辑、终端、多集群、监控体系扩建、平台管理工作台和 Docker Compose。
+- **不在 v0.4.0 范围内**：完整资源类型覆盖、Secret 批量明文导出、资源编辑、终端、多集群、监控体系扩建、平台管理工作台和 Docker Compose。
 
 ### 工作区改版
 
@@ -52,15 +52,15 @@ RC.3 的[原生工作区](resource-workspace.md)已通过[联合验收](evidence
 - `GET /v1/teams/:team_id/resources/namespaces` 返回当前团队的已授权名称列表，不代表集群可达。空授权返回空数组。
 - RC.3 新增 `GET /v1/teams/:team_id/resources/namespaces/:namespace/events`：四种团队角色可读，使用 Rock 服务账号的 `list events`。仅返回受支持对象的事件摘要，不含 Secret 引用或原始消息。根据目标 UID 重新定位，拒绝同名替换。
 - `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind` 返回 `items` 和 `observed_at`。支持 `pods`、`deployments`、`replicasets`、`statefulsets`、`daemonsets`、`jobs`、`cronjobs`、`services`、`ingresses`、`configmaps`、`secrets`、`persistentvolumeclaims`。查询前后校验 Namespace UID 和 Active 状态，返回前复核授权、会话和成员资格。只传允许字段，不含原始对象和凭证。
-- `configmaps` 和 `secrets` 对只读成员禁止访问，其他角色仅使用 Kubernetes `PartialObjectMetadataList`，禁止协商回退，返回名称、UID、创建时间和删除中标记。授权前注意：Kubernetes 本身不提供仅限 Secret 元数据的 RBAC，须评估服务账号能读取完整对象的风险。禁止通过后续 YAML、拓扑等接口绕过相同限制。
+- 只读成员不能访问配置资源，发布负责人仅可访问 ConfigMap，团队管理员和开发人员可访问两类。列表使用 Kubernetes `PartialObjectMetadataList`，禁止协商回退。详情单独 `get`，须评估服务账号能读取完整对象的风险。原生 Secret 字段值必须逐项验证，不得通过 YAML、拓扑等接口绕过。
 - 请求 Kubernetes 最多 15 秒，每页请求 100 条、最多 25 页、每页上限 8 MiB。拒绝访问为 403，同名重建或游标失效为 409，超限为 413，配置或连接异常为 503；整次失败不返回半份列表。撤权提交后直接按数据库复核，不等待 ConfigMap 投射。
 
 在列表路径后追加 `/:name/:uid/:action`，只允许以下只读动作：
 
-- `yaml` 重读列表并匹配名称、UID，渲染允许字段摘要，不是可重新部署的清单。Secret、ConfigMap 无内容字段。
+- `yaml` 按名称和 UID 核对资源，渲染允许字段摘要，不是可重新部署的清单。ConfigMap 显示内容，Secret 仅显示键名与占位符。
 - `events`、`topology` 面向七种工作负载。事件限定 `involvedObject.uid`，不回传消息原文。拓扑只沿控制器引用关联，应用映射须匹配团队、Namespace UID、当前代次与有效观测中的 Pod 名称和 UID。无绑定时只显示归属树，不创建应用。
 - `metrics` 仅 Pod，读取 `metrics.k8s.io`。窗口不属于该实例或无样本时返回 503，不回填零值。
-- `logs/:container` 仅 Pod，四种团队角色可读，要求 SA 有 `get pods/log`。前端按需轮询[有界日志快照](resource-workspace.md#pod-日志跟随)，默认最近 900 秒、200 行、64 KiB，可读取上一次实例。前后校验资源与授权。独立表 `resource_log_access` 只记录主体、成员关系、团队、Namespace、Pod UID、容器、时间和结果，`requested` 转 `read` 或 `denied`。写入失败拒绝返回日志，异常中断可能保留 `requested` 待检查。
+- `logs/:container` 仅 Pod，四种团队角色可读，要求 SA 有 `get pods/log`。[Pod 日志](resource-workspace.md#pod-日志跟随)默认末 200 行、不限时间，最多 5000 行。当前实例通过 SSE 自动跟随，上一次实例只读快照。按批复核资源与授权。独立表 `resource_log_access` 按连接或快照记录主体、成员关系、团队、Namespace、Pod UID、容器、时间和结果，`requested` 转 `read` 或 `denied`。写入失败拒绝返回日志，异常中断可能保留 `requested` 待检查。
 
 ## 两次验收使用同一故障
 

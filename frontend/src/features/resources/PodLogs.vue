@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
-import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronUp, Clock3, Copy, Download, ListFilter,
+import { ArrowDown, ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronUp, Clock3, Copy, Download, ListFilter,
   Maximize2, Minimize2, RefreshCw, Search, WrapText } from '@lucide/vue'
 import { ApiError, message } from '../../api/client'
 import { useSession } from '../../app/session'
-import { highlight, parseLine } from './logViewer'
+import { copyText } from '../../app/clipboard'
+import { appendLogs, followLogs, highlight, parseLine, type LogBatch } from './logViewer'
 import type { Workload } from './workload'
 
 const props = defineProps<{name:string; path:string; containers:Workload['containers']; container:string}>()
@@ -14,13 +15,15 @@ const dialog = ref<HTMLDialogElement>()
 const output = ref<HTMLElement>()
 const search = ref<HTMLInputElement>()
 const expanded = ref(false), wrap = ref(true), timestamps = ref(true)
-const container = ref(props.container), previous = ref(false), since = ref(900), tail = ref(200)
+const container = ref(props.container), previous = ref(false), since = ref(0), tail = ref(200)
 const ranges = new Map([[300,'5m'],[900,'15m'],[3600,'1h'],[21600,'6h'],[86400,'24h']])
-const result = shallowRef<{logs:string; truncated:boolean}>()
+const result = shallowRef<LogBatch>()
+const latest = shallowRef<LogBatch>()
+const pending = computed(() => !!latest.value && latest.value.logs !== result.value?.logs)
 const loading = ref(false), error = ref(''), updated = ref('')
-const follow = ref(true), visible = ref(!document.hidden), atEnd = ref(true)
+const visible = ref(!document.hidden), atEnd = ref(true)
 const keyword = ref(''), level = ref(''), onlyMatches = ref(false), current = ref(0)
-const running = computed(() => !previous.value && follow.value && visible.value && atEnd.value && !keyword.value && !level.value)
+const running = computed(() => !previous.value && visible.value && atEnd.value && !keyword.value && !level.value)
 const lines = computed(() => result.value?.logs ? result.value.logs.split('\n').map(parseLine) : [])
 const filtered = computed(() => lines.value.filter(line => !level.value || line.level === level.value)
   .map(line => ({...line, parts:highlight(line.text,keyword.value)})))
@@ -28,12 +31,19 @@ const hits = computed(() => filtered.value.filter(line => line.parts.length > 1)
 const rows = computed(() => onlyMatches.value && keyword.value ? hits.value : filtered.value)
 const selected = computed(() => hits.value[current.value]?.number)
 const notice = ref('')
-let revision = 0, noticeTimer = 0
+let noticeTimer = 0, reconnect = 0
+let connection:AbortController | undefined
+
+function stop() {
+  connection?.abort()
+  clearTimeout(reconnect)
+  loading.value = false
+}
 
 function visibility() { visible.value = !document.hidden }
 document.addEventListener('visibilitychange',visibility)
 onBeforeUnmount(() => {
-  revision++
+  stop()
   clearTimeout(noticeTimer)
   document.removeEventListener('visibilitychange',visibility)
 })
@@ -50,10 +60,10 @@ function jump(end:boolean) {
 async function resume() {
   keyword.value = level.value = ''
   onlyMatches.value = false
-  follow.value = true
+  atEnd.value = true
+  result.value = latest.value
   await nextTick()
   jump(true)
-  if (!loading.value) read(true)
 }
 function locate(step = 0) {
   if (!hits.value.length) return
@@ -69,46 +79,61 @@ watch([keyword, level, onlyMatches, result], async () => {
   current.value = 0
   await nextTick()
   if (keyword.value) locate()
-  else if (level.value || follow.value) jump(true)
+  else jump(true)
 })
 
-async function read(background = false) {
-  const request = ++revision
-  const signal = session.signal
+watch(running, active => {
+  if (active && latest.value) result.value = latest.value
+})
+
+async function read() {
+  stop()
+  if (!session.team || !visible.value) return
+  connection = new AbortController()
+  const signal = AbortSignal.any([session.signal,connection.signal])
   const params = new URLSearchParams()
   if (previous.value) params.set('previous','true')
-  if (since.value !== 900) params.set('sinceSeconds',String(since.value))
-  if (tail.value !== 200) params.set('tailLines',String(tail.value))
-  const path = `${props.path}/logs/${encodeURIComponent(container.value)}` + (params.size ? '?' + params : '')
+  if (since.value) params.set('sinceSeconds',String(since.value))
+  params.set('tailLines',String(tail.value))
+  const path = `${props.path}/logs/${encodeURIComponent(container.value)}?${params}`
   loading.value = true
   error.value = ''
   try {
-    const data = await session.api<{logs:string; truncated:boolean}>(path)
-    // Don't move the text under the reader if they paused while this poll was in flight.
-    if (request !== revision || signal.aborted || (background && !running.value)) return
-    updated.value = new Date().toLocaleTimeString('zh-CN')
-    if (data.logs !== result.value?.logs || data.truncated !== result.value?.truncated) result.value = data
+    let windowData:LogBatch | undefined
+    const receive = (data:LogBatch) => {
+      if (signal.aborted || (windowData && !data.logs)) return
+      loading.value = false
+      windowData = appendLogs(windowData,data,tail.value)
+      updated.value = new Date().toLocaleTimeString('zh-CN')
+      if (windowData.logs === latest.value?.logs && windowData.truncated === latest.value.truncated) return
+      latest.value = windowData
+      if (!result.value || previous.value || running.value) result.value = windowData
+    }
+    if (previous.value) receive(await session.api<LogBatch>(path))
+    else {
+      await followLogs(session.team.team_id,path,signal,receive)
+      if (!signal.aborted) reconnect = window.setTimeout(read,5000)
+    }
   } catch (e) {
-    if (request !== revision || signal.aborted) return
-    result.value = undefined
+    if (signal.aborted) return
+    result.value = latest.value = undefined
     updated.value = ''
-    error.value = message(e)
+    error.value = e instanceof ApiError ? message(e) : '日志连接中断，请重试。'
     if (e instanceof ApiError && [401,403,409].includes(e.status)) emit('revoked')
   } finally {
-    if (request === revision) loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 watch(container, () => { previous.value = false })
-watch([container, previous, since, tail], () => {
-  result.value = undefined
+watch([() => props.path,container, previous, since, tail], () => {
+  result.value = latest.value = undefined
   notice.value = updated.value = ''
   atEnd.value = true
   read()
 }, {immediate:true})
-watch([running, loading, result], (_, __, cleanup) => {
-  if (!running.value || loading.value || !result.value) return
-  const timer = window.setTimeout(() => read(true),5000)
-  cleanup(() => clearTimeout(timer))
+watch(visible, active => {
+  if (!active) stop()
+  else if (!previous.value || !result.value) read()
 })
 
 async function resize(full:boolean, wrapped:boolean) {
@@ -133,18 +158,7 @@ async function resize(full:boolean, wrapped:boolean) {
 const exportText = computed(() => rows.value.map(row => timestamps.value ? row.raw : row.text).join('\n'))
 async function copy() {
   try {
-    if (navigator.clipboard) await navigator.clipboard.writeText(exportText.value)
-    else {
-      // Private-network HTTP pages don't have the async Clipboard API.
-      const field = document.createElement('textarea')
-      field.value = exportText.value
-      field.className = 'log-clipboard'
-      output.value!.after(field)
-      try {
-        field.select()
-        if (!document.execCommand('copy')) throw new Error()
-      } finally { field.remove() }
-    }
+    await copyText(exportText.value, expanded.value ? dialog.value : undefined)
     notice.value = '已复制'
   } catch { notice.value = '复制失败，请手动选取' }
   clearTimeout(noticeTimer)
@@ -171,14 +185,14 @@ function download() {
         <select v-model="previous" aria-label="容器实例">
           <option :value="false">当前实例</option><option :value="true">上一次实例</option>
         </select>
+        <select v-model="tail" aria-label="日志行数">
+          <option v-for="n in [200,500,1000,2000,5000]" :key="n" :value="n">末 {{ n }} 行</option>
+        </select>
         <select v-model="since" aria-label="日志时间范围">
+          <option :value="0">不限时间</option>
           <option v-for="[value,label] in ranges" :key="value" :value="value">最近 {{ label }}</option>
         </select>
-        <select v-model="tail" aria-label="日志行数">
-          <option v-for="n in [100,200,500,1000,2000]" :key="n" :value="n">末 {{ n }} 行</option>
-        </select>
         <div>
-          <label v-if="!previous" class="log-follow"><input v-model="follow" type="checkbox" aria-label="跟随日志" @change="follow && jump(true)">跟随 5s</label>
           <button aria-label="刷新日志" title="刷新日志" :disabled="loading" @click="read()"><RefreshCw :size="16" /></button>
           <button :aria-label="expanded ? '还原日志' : '放大日志'" :title="expanded ? '还原日志' : '放大日志'" @click="resize(!expanded,wrap)">
             <component :is="expanded ? Minimize2 : Maximize2" :size="16" />
@@ -207,16 +221,17 @@ function download() {
         <div v-if="error" role="alert" class="log-message">{{ error }}<button @click="read()">重试</button></div>
         <p v-else-if="loading && !result" class="log-message" role="status">正在读取日志…</p>
         <pre v-else-if="rows.length" ref="output" :class="{wrap}" tabindex="0" aria-label="日志内容" @scroll="onScroll"><span
+          v-if="tail===5000 && lines.length===5000" class="log-limit">Rock 仅展示最近 5000 行日志。如需更早的日志，请联系运维人员。</span><span
           v-for="row in rows" :key="row.number" class="log-row" :class="[row.level, {found:selected === row.number}]" :data-line="row.number"
           ><time v-if="timestamps && row.local" :title="row.stamp" :datetime="row.stamp">{{ row.local }}</time><span class="log-text"><template
             v-for="(part,i) in row.parts" :key="i"><mark v-if="i%2">{{ part }}</mark><template v-else>{{ part }}</template></template></span></span></pre>
         <p v-else-if="lines.length" class="log-message">没有匹配的日志。<button @click="keyword = level = ''">清除筛选</button></p>
-        <p v-else class="log-message">{{ previous ? '上一次实例' : '当前容器' }}最近 {{ ranges.get(since) }} 没有日志输出。</p>
+        <p v-else class="log-message">{{ previous ? '上一次实例' : '当前容器' }}{{ since ? `最近 ${ranges.get(since)} ` : '' }}没有日志输出。</p>
         <footer>
-          <span class="log-mode" :class="{live:running && result}">{{ error ? '读取失败' : previous ? '上一次实例' : running ? '跟随中' : keyword || level ? '筛选中，已暂停' : '已暂停' }}</span>
-          <button v-if="!running && !previous && result" class="log-resume" @click="resume">{{ keyword || level ? '清除筛选并跟随' : '恢复跟随' }}</button>
+          <span class="log-mode" :class="{live:running && result}">{{ error ? '读取失败' : previous ? '上一次实例' : !result ? '连接中' : running ? '实时跟随' : '阅读中' }}</span>
+          <button v-if="pending && !previous" class="log-resume" @click="resume"><ArrowDown :size="14" />{{ keyword || level ? '有新日志，清除筛选并直达最新' : '有新日志，直达最新' }}</button>
           <span>{{ rows.length }}<template v-if="rows.length !== lines.length"> / {{ lines.length }}</template> 行</span>
-          <span v-if="result?.truncated" class="log-truncated">已达读取上限</span>
+          <span v-if="result?.truncated && lines.length < tail" class="log-truncated">日志可能已截断</span>
           <span role="status">{{ notice }}</span><span v-if="updated">更新于 {{ updated }}</span>
           <button aria-label="跳到首行" title="跳到首行" :disabled="!rows.length" @click="jump(false)"><ArrowUpToLine :size="15" /></button>
           <button aria-label="跳到末行" title="跳到末行" :disabled="!rows.length" @click="jump(true)"><ArrowDownToLine :size="15" /></button>

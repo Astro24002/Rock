@@ -140,13 +140,14 @@ const replicas = computed(() => props.graph?.nodes.filter(n => n.kind === 'repli
       <p v-if="!pods.length">暂无关联 Pod。</p>
       <div v-else class="related-pods">
         <table class="list-pods" aria-label="关联 Pods">
-          <ResourceColumns :columns="[['NAME','名称'],['STATUS','状态'],['READY','就绪'],['RESTARTS','重启次数'],['NODE','节点'],['AGE','存活时间'],['LOGS','日志']]" />
+          <ResourceColumns :columns="[['NAME','名称'],['STATUS','状态'],['READY','就绪'],['RESTARTS','重启次数'],['POD IP','Pod 地址'],['NODE','节点'],['AGE','存活时间'],['LOGS','日志']]" />
           <tbody>
             <tr v-for="p in pods" :key="p.uid" class="workload-row">
               <td><button @click="navigate('pods', namespace, p.uid)">{{ p.name }}</button></td>
               <td><span class="resource-dot" :class="tone(p.status)"><KubeValue :value="p.pod?.reason || p.pod?.phase || p.status" /></span></td>
               <td>{{ p.pod ? `${p.pod.ready} / ${p.pod.desired}` : '未知' }}</td>
               <td :class="{'restart-alert':p.pod?.restarts && !p.pod.ready}">{{ p.pod?.restarts ?? '未知' }}</td>
+              <td>{{ p.pod?.pod_ip || '未分配' }}</td>
               <td>{{ p.pod?.node || '未分配' }}</td>
               <td><time v-if="p.pod" :datetime="p.pod.created" :title="new Date(p.pod.created).toLocaleString('zh-CN')">{{ age(p.pod.created) }}</time></td>
               <td><button class="log-link" title="查看日志" :aria-label="`查看 ${p.name} 日志`" @click="navigate('pods', namespace, p.uid, true)"><ScrollText :size="15" /></button></td>

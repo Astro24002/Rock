@@ -323,6 +323,16 @@ func (h handlers) createAccountUser(c *gin.Context) {
 
 // Bound password work by direct peer address; forwarded headers are not trusted.
 func loginRateLimit() gin.HandlerFunc {
+	return passwordRateLimit(func(c *gin.Context) string {
+		peer, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+		if err != nil {
+			return c.Request.RemoteAddr
+		}
+		return peer
+	})
+}
+
+func passwordRateLimit(key func(*gin.Context) string) gin.HandlerFunc {
 	type bucket struct {
 		count int
 		until time.Time
@@ -330,10 +340,7 @@ func loginRateLimit() gin.HandlerFunc {
 	var mu sync.Mutex
 	entries := map[string]bucket{}
 	return func(c *gin.Context) {
-		peer, _, err := net.SplitHostPort(c.Request.RemoteAddr)
-		if err != nil {
-			peer = c.Request.RemoteAddr
-		}
+		peer := key(c)
 		now := time.Now()
 		mu.Lock()
 		for key, value := range entries {

@@ -60,6 +60,7 @@ kind: Role
 metadata: {name: workload-reader}
 rules:
   - {apiGroups: [''], resources: [services, configmaps, secrets, persistentvolumeclaims, events], verbs: [list]}
+  - {apiGroups: [''], resources: [configmaps, secrets], resourceNames: [drill-config, drill-secret], verbs: [get]}
   - {apiGroups: [networking.k8s.io], resources: [ingresses], verbs: [list]}
   - {apiGroups: [''], resources: [pods], verbs: [get, list]}
   - {apiGroups: [apps], resources: [deployments, replicasets, daemonsets, statefulsets], verbs: [get, list]}
@@ -73,7 +74,7 @@ k create rolebinding workload-reader --role=workload-reader --serviceaccount="$n
 k get deployment rock-fault -o json | jq '{apiVersion:"v1",kind:"Pod",metadata:{name:"drill-previous"},spec:.spec.template.spec} |
   .spec.volumes=[{name:"state",emptyDir:{}}] | .spec.securityContext.fsGroup=65532 |
   .spec.containers[0] |= (.volumeMounts=[{name:"state",mountPath:"/state"}] |
-    .args=["if [ ! -f /state/started ]; then touch /state/started; echo drill-first-start; exit 1; fi; echo drill-second-start; sleep 600"])' | k create -f -
+    .args=["if [ ! -f /state/started ]; then touch /state/started; echo drill-first-start; exit 1; fi; echo drill-second-start; while sleep 2; do echo drill-live; done"])' | k create -f -
 k wait --for=jsonpath='{.status.containerStatuses[0].restartCount}'=1 pod/drill-previous --timeout=60s
 k wait --for=condition=Ready pod/drill-previous --timeout=60s
 if ((schema >= 56)) && [[ -z $upgrade ]]; then

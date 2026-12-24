@@ -29,7 +29,11 @@ const missing = ref(false)
 const namespaces = ref<string[]>([])
 const namespace = ref('')
 const creating = computed(() => session.canCreateResources && route.query.create === '1')
-const visibleGroups = computed(() => session.canReadConfiguration ? groups : groups.filter(g => !g.kinds.some(k => k.path === 'secrets' || k.path === 'configmaps')))
+const visibleGroups = computed(() => groups.map(group => ({...group, kinds:group.kinds.filter(kind => {
+  if (kind.path === 'secrets') return session.canReadSecrets
+  if (kind.path === 'configmaps') return session.canReadConfiguration
+  return true
+})})).filter(group => group.kinds.length))
 const kind = shallowRef(groups[0].kinds[0])
 const group = computed(() => groups.find(g => g.kinds.includes(kind.value))!)
 const title = computed(() => group.value ? menuLabel(kind.value) : kind.value.label)

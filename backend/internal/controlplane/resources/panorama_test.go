@@ -44,10 +44,10 @@ func TestPanorama(t *testing.T) {
 			io.WriteString(w, `{"items":[]}`)
 		}
 	})
-	_, err := r.Panorama(t.Context(), uuid.New(), "dev", true)
+	_, err := r.Panorama(t.Context(), uuid.New(), "dev", ConfigurationAccess{ConfigMaps: true, Secrets: true})
 	require.ErrorIs(t, err, ErrDenied)
 	for _, allowed := range []bool{false, true} {
-		p, err := r.Panorama(t.Context(), testTeam, "dev", allowed)
+		p, err := r.Panorama(t.Context(), testTeam, "dev", ConfigurationAccess{ConfigMaps: allowed, Secrets: allowed})
 		require.NoError(t, err)
 		require.Equal(t, []string{"daemonsets"}, p.Unavailable)
 		require.False(t, p.ObservedAt.IsZero())
@@ -88,7 +88,7 @@ func TestPanoramaNamespaceReplaced(t *testing.T) {
 		}
 		io.WriteString(w, `{"items":[]}`)
 	})
-	p, err := r.Panorama(t.Context(), testTeam, "dev", false)
+	p, err := r.Panorama(t.Context(), testTeam, "dev", ConfigurationAccess{})
 	require.ErrorIs(t, err, ErrChanged)
 	require.Empty(t, p)
 }

@@ -18,7 +18,9 @@ const fixtures = [
 ]
 const encodedSecret = Buffer.from('private-drill-secret-value').toString('base64')
 
-function checkRedaction(text, source) {
+function checkRedaction(text, source, detailKind) {
+  if (detailKind === 'configmaps') text = text.replaceAll(/private-drill-config-(?:key|value)/g,'')
+  if (detailKind === 'secrets') text = text.replaceAll('private-drill-secret-key','')
   // Do not print the response (which may contain other Secrets) on failure.
   assert.ok(!/private-drill-|envFrom|secretKeyRef/.test(text) && !text.includes(encodedSecret), `Leak in ${source}`)
 }
@@ -132,6 +134,11 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
         await trail.getByRole('link', {name:'Pods'}).click()
         const scopedPod = page.locator('.list-pods').getByRole('button',{name:pod.name, exact:true})
         await scopedPod.waitFor()
+        const podIP = page.locator('.list-pods [data-label="Pod IP"]')
+        if (await podIP.count()) {
+          assert.ok(pod.pod_ip)
+          assert.equal(await podIP.textContent(),pod.pod_ip)
+        }
         assert.equal(new URL(page.url()).searchParams.get('owner_uid'),deployment.uid)
         await page.reload()
         await scopedPod.waitFor()
@@ -222,22 +229,41 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
       assert.equal(await button('查看 drill-previous 日志').count(),0)
       await page.locator('.resource-nav [data-kind="pods"]').click()
     }
-    await button('查看 drill-previous 日志').click()
+    const [current] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname.includes('/pods/drill-previous/') && new URL(r.url()).pathname.endsWith('/logs/demo')),
+      button('查看 drill-previous 日志').click(),
+    ])
     await detail.getByLabel('日志内容').filter({hasText:'drill-second-start'}).waitFor()
     if (await detail.getByLabel('容器实例',{exact:true}).count()) {
-      await detail.getByLabel('日志时间范围').selectOption('3600')
-      await detail.getByLabel('日志行数').selectOption({label:'末 500 行'})
+      const range = detail.getByLabel('日志时间范围')
+      const untimed = await range.locator('option[value="0"]').count() > 0
+      if (untimed) {
+        assert.equal(await range.inputValue(),'0')
+        assert.equal(await detail.getByLabel('日志行数').inputValue(),'200')
+        assert.equal(current.headers()['content-type'],'text/event-stream')
+        const rows = detail.locator('.log-row')
+        const first = await rows.count()
+        await rows.nth(first).waitFor({timeout:10000})
+        assert.equal(await detail.getByLabel('跟随日志').count(),0)
+        console.log('Native: received live SSE update after initial container logs')
+      } else {
+        await range.selectOption('3600')
+        await detail.getByLabel('日志行数').selectOption({label:'末 500 行'})
+      }
       const [prior] = await Promise.all([
-        page.waitForResponse(r => r.url().includes('/logs/demo?previous=true')),
+        page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/logs/demo') && new URL(r.url()).searchParams.get('previous') === 'true'),
         detail.getByLabel('容器实例').selectOption({label:'上一次实例'}),
       ])
+      const params = new URL(prior.url()).searchParams
+      assert.equal(params.get('sinceSeconds'),untimed ? null : '3600')
+      assert.equal(params.get('tailLines'),untimed ? '200' : '500')
       const payload = await prior.json()
       assert.equal(prior.status(),200,payload.error?.code)
       assert.ok(payload.data.logs.includes('drill-first-start') && !payload.data.logs.includes('drill-second-start'))
       await detail.getByLabel('搜索日志').fill('drill-first-start')
       await detail.locator('mark').filter({hasText:'drill-first-start'}).first().waitFor()
       assert.equal(await detail.getByLabel('跟随日志').count(),0)
-      console.log('Native: searched previous container log, 1 hour / 500 lines')
+      console.log(`Native: searched previous container log, ${untimed ? 'no time filter' : '1 hour'} / ${params.get('tailLines')} lines`)
     }
   }
   console.log(`Native: Deployment -> ReplicaSet -> ${pod.name}, ${state}, events, logs, metrics ${response.status()}${old ? ', stale UID rejected' : ''}`)
@@ -258,7 +284,8 @@ export async function checkResources(page, me, origin, team, ns) {
     assert.equal(response.headers()['cache-control'], 'no-store')
     const body = await response.json()
     if (status !== 200) assert.ok(!body.data && body.error && !JSON.stringify(body).includes('rock-drill-'))
-    checkRedaction(JSON.stringify(body), suffix)
+    const detail = suffix.match(/\/(configmaps|secrets)\/drill-(?:config|secret)\/[^/]+\/(?:details|yaml)$/)
+    checkRedaction(JSON.stringify(body), suffix, status===200 && detail?.[1])
     return body
   }
   for (const route of ['/headlamp/', '/headlamp/clusters/rock/me']) {
@@ -356,8 +383,14 @@ export async function checkResources(page, me, origin, team, ns) {
       assert.ok(item, `Missing ${name}`)
       const {yaml} = (await get(`/${ns}/${kind}/${name}/${item.uid}/yaml`)).data
       assert.ok(typeof yaml === 'string' && yaml.includes(name) && yaml.includes(item.uid) && yaml.includes(ns), `Invalid ${kind} YAML`)
+      const configData = (kind==='configmaps' || kind==='secrets') && /^data:/m.test(yaml)
       if (kind === 'configmaps' || kind === 'secrets') {
-        assert.ok(!/^\s*(?:summary|data|stringData|binaryData|annotations|labels):/m.test(yaml), `Non-metadata YAML in ${kind}`)
+        assert.ok(!/^\s*(?:summary|stringData|annotations|labels):/m.test(yaml), `Unexpected YAML in ${kind}`)
+        if (configData) {
+          const {data} = await get(`/${ns}/${kind}/${name}/${item.uid}/details`)
+          if (kind==='configmaps') assert.ok(data.data['private-drill-config-key']==='private-drill-config-value')
+          else assert.ok(data.data['private-drill-secret-key']==='[redacted]')
+        }
       }
       if (workspace && kind === 'replicasets') continue
       if (workspace) await page.locator(`[data-kind="${kind}"]`).click()
@@ -365,7 +398,20 @@ export async function checkResources(page, me, origin, team, ns) {
       await page.getByRole('button', {name, exact:true}).click()
       if (standalone) await page.locator('.workload-detail h1').filter({hasText:name}).waitFor()
       else await page.getByRole('button', {name, exact:true, expanded:true}).waitFor()
-      checkRedaction(await page.content(), label)
+      if (configData && kind==='configmaps') await page.getByText('private-drill-config-value',{exact:true}).waitFor()
+      if (configData && kind==='secrets') {
+        await page.getByRole('button',{name:'查看 private-drill-secret-key 的值'}).click()
+        const dialog=page.getByRole('dialog',{name:'验证身份'})
+        await dialog.locator('img').waitFor()
+        assert.ok(await dialog.locator('img').evaluate(img=>img.naturalWidth>0))
+        await dialog.getByLabel('登录密码').fill('not-the-password')
+        await dialog.getByLabel('图形验证码',{exact:true}).fill('00000')
+        await dialog.getByRole('button',{name:'验证并查看'}).click()
+        await dialog.getByRole('alert').waitFor()
+        await dialog.getByRole('button',{name:'取消'}).click()
+        console.log('Configuration: ConfigMap data, masked Secret keys, captcha and rejected reveal OK')
+      }
+      checkRedaction(await page.content(), label,kind)
       if (kind === 'ingresses') {
         await page.getByText(`${ns}.invalid`).first().waitFor()
         await page.getByText('drill-service').first().waitFor()
@@ -375,7 +421,7 @@ export async function checkResources(page, me, origin, team, ns) {
       }
       await page.getByRole('button', {name:'YAML', exact:true}).click()
       await page.locator('.workload-detail pre').filter({hasText:name}).waitFor()
-      checkRedaction(await page.content(), `${label} YAML`)
+      checkRedaction(await page.content(), `${label} YAML`,kind)
     }
     console.log('Resources: 12 collections and redacted YAML views, external Deployment, filtering and refresh OK')
   }

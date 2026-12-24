@@ -10,7 +10,7 @@ function assets(route, path) {
   const file = {identity:'/index.html', console:'/console.html', legacy:'/index.html'}[entry] || path
   const dir = entry === 'console' || entry === 'identity' || path.startsWith('/assets/')
     ? '/dist' : '/../backend/internal/controlplane/web/assets'
-  return route.fulfill({path:__dirname + dir + file, headers:{'Content-Security-Policy':"default-src 'self'"}})
+  return route.fulfill({path:__dirname + dir + file, headers:{'Content-Security-Policy':"default-src 'self'; img-src 'self' data:"}})
 }
 
 test('manifest editor checks target, invalidates a changed plan and hides writes from viewers', async t => {
@@ -179,7 +179,8 @@ test('native resource menus and Pod logs follow the active team role', async t =
   for (const {role} of teams) {
     await page.goto(`/runtime/resources?team=${role}&kind=pods`)
     await page.getByText(pod.name).waitFor()
-    assert.equal(await page.locator('[data-kind="secrets"],[data-kind="configmaps"]').count(),role === 'viewer' ? 0 : 2)
+    assert.equal(await page.locator('[data-kind="configmaps"]').count(),Number(role!=='viewer'))
+    assert.equal(await page.locator('[data-kind="secrets"]').count(),Number(role==='admin' || role==='developer'))
     assert.equal(await page.locator('.resource-add').count(),Number(role === 'admin' || role === 'developer'))
     await page.getByText(pod.name).click()
     await page.getByRole('button',{name:'日志',exact:true}).click()
@@ -187,7 +188,71 @@ test('native resource menus and Pod logs follow the active team role', async t =
   }
   await page.goto('/runtime/resources?team=viewer&kind=secrets')
   await page.getByText(/资源链接无效/).waitFor()
+  await page.goto('/runtime/resources?team=release_manager&kind=secrets')
+  await page.getByText(/资源链接无效/).waitFor()
   assert.deepEqual(configurationReads,[])
+})
+
+test('ConfigMap text is visible; only a verified Secret key can be viewed and copied',async t=>{
+  const browser=await chromium.launch()
+  t.after(()=>browser.close())
+  const page=await browser.newPage({baseURL:'http://rock.test',viewport:{width:1440,height:900}})
+  page.setDefaultTimeout(5000)
+  const value='  Original value\n  next line\n'
+  let count=0
+  const requests=[]
+  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}}))
+  await page.route('**/*',route=>{
+    const request=route.request(), path=new URL(request.url()).pathname
+    const data=data=>route.fulfill({json:{data}})
+    if (path==='/v1/me') return data({id:'user',native_resources:true})
+    if (path==='/v1/me/teams') return data([{team_id:'test',name:'Test',role:'developer'}])
+    if (path.endsWith('/resources/namespaces')) return data(['dev'])
+    if (/\/(secrets|configmaps)$/.test(path)) return data({items:[{name:'db',uid:'one',created:new Date().toISOString()}]})
+    if (path.endsWith('/details')) return data({resource_version:'9',type:'Opaque',data:path.includes('/secrets/') ? {username:'[redacted]',password:'[redacted]'} : {password:value}})
+    if (path.endsWith('/challenge')) return data({challenge:`challenge-${++count}`,captcha_png:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGBHG+akAAAAABJRU5ErkJggg=='})
+    if (path.endsWith('/reveal')) {
+      requests.push(request.postDataJSON())
+      if (requests.length===1) return route.fulfill({status:422,json:{error:{message:'验证码错误'}}})
+      return data({value,binary:false})
+    }
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route,path)
+  })
+  await page.clock.install()
+  const go=kind=>page.goto(`/runtime/resources?team=test&namespace=dev&kind=${kind}&resource_uid=one`)
+  await go('configmaps')
+  assert.equal(await page.locator('.configuration-fields pre').textContent(),value)
+  await go('secrets')
+  const btn=name=>page.getByRole('button',{name,exact:true})
+  const shot=async name=>{if(process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${name}.png`})}
+  await btn('查看 password 的值').waitFor()
+  assert.equal(count,0)
+  assert.equal(await page.locator('.masked-field').count(),2)
+  assert.equal(await page.locator('.configuration-fields pre').count(),0)
+  await shot('masked')
+  await btn('查看 password 的值').click()
+  const dialog=page.getByRole('dialog',{name:'验证身份'})
+  await dialog.locator('img').waitFor()
+  await shot('verify')
+  const submit=async()=>{
+    await dialog.getByLabel('登录密码').fill('example')
+    await dialog.getByLabel('图形验证码',{exact:true}).fill('12345')
+    await btn('验证并查看').click()
+  }
+  await submit()
+  await dialog.getByText('验证码错误').waitFor()
+  assert.equal(await dialog.getByLabel('登录密码').inputValue(),'')
+  await submit()
+  await btn('复制 password 的值').click()
+  assert.equal(await page.evaluate(()=>window.copied),value)
+  assert.equal(await page.locator('.configuration-fields pre').textContent(),value)
+  assert.equal(await btn('查看 username 的值').count(),1)
+  assert.deepEqual(requests.at(-1),{key:'password',resource_version:'9',challenge:'challenge-2',captcha:'12345',password:'example'})
+  await shot('unmasked')
+  await page.clock.fastForward(30001)
+  await btn('查看 password 的值').waitFor()
+  assert.equal(await page.locator('.configuration-fields pre').count(),0)
 })
 
 test('standalone resource details preserve scoped lists and link controllers to container logs', async t => {
@@ -206,7 +271,7 @@ test('standalone resource details preserve scoped lists and link controllers to 
   const deployment = {name:'sky-api',uid:'dep-1',status:'NotReady',created,ready:2,desired:3,updated:3,available:2,
     strategy:'RollingUpdate',containers:[{name:'api',image}]}
   const items = Array.from({length:42},(_,i) => ({...deployment,name:`sky-api-${i}`,uid:`deploy-${i}`}))
-  const sibling = {...pod,name:'sky-api-other-42',uid:'pod-2',owner_uid:'rs2'}
+  const sibling = {...pod,name:'sky-api-other-42',uid:'pod-2',owner_uid:'rs2',pod_ip:undefined}
   const unrelated = {...pod,name:'sky-api-6cf84b7f59-other',uid:'pod-3',owner_uid:'rs3'}
   items.push({...deployment,status:'Ready',ready:3})
   await page.route('**/*', route => {
@@ -247,6 +312,7 @@ test('standalone resource details preserve scoped lists and link controllers to 
   await row.click()
   await page.getByRole('table',{name:'关联 Pods'}).waitFor()
   assert.equal(await page.locator('.related-pods time').first().textContent(),'12m')
+  assert.deepEqual(await page.locator('.related-pods td:nth-child(5)').allTextContents(),[pod.pod_ip,'未分配'])
   assert.equal(await search.count(),0)
   assert.equal(await page.locator('table.list-deployments').count(),0)
   await page.getByText('RollingUpdate').waitFor()
@@ -343,6 +409,7 @@ test('standalone resource details preserve scoped lists and link controllers to 
   assert.deepEqual(await trail.locator('a,span').allTextContents(),chain)
   assert.equal(new URL(page.url()).searchParams.get('owner_uid'),'deploy-38')
   assert.equal(await page.locator('.list-pods tbody tr').count(),2)
+  assert.deepEqual(await page.locator('.list-pods [data-label="Pod IP"]').allTextContents(),[pod.pod_ip,'未分配'])
   assert.equal(await page.getByText(unrelated.name).count(),0)
   await shot('pods')
   await click(`查看 ${pod.name} 日志`)
@@ -414,6 +481,11 @@ test('Pod log viewer searches literal lines, exports filtered results and isolat
       containers:[{name:'app',image:'app:1',restarts:1},{name:'sidecar',image:'proxy:1',restarts:0}]}]})
     if (path.includes('/logs/')) {
       reads.push(Object.fromEntries(searchParams))
+      assert.equal(route.request().headers().accept,searchParams.has('previous') ? 'application/json' : 'text/event-stream')
+      if (searchParams.get('tailLines')==='5000') {
+        const frames = [Array.from({length:5000},(_,i)=>`INFO original-${i}`).join('\n'),'INFO newest']
+        return route.fulfill({contentType:'text/event-stream',body:frames.map(logs=>`data: ${JSON.stringify({logs,truncated:false})}\n\n`).join('')})
+      }
       if (path.endsWith('/sidecar')) return data({logs:'proxy started',truncated:false})
       return data({logs:searchParams.has('previous') ? 'ERROR previous instance' : lines.join('\n'),truncated:searchParams.has('previous')})
     }
@@ -425,14 +497,19 @@ test('Pod log viewer searches literal lines, exports filtered results and isolat
   const label = name => page.getByLabel(name,{exact:true})
   await label('查看 sky-api 日志').click()
   await page.locator('.log-row').first().waitFor()
+  assert.deepEqual(reads[0],{tailLines:'200'})
+  assert.equal(await label('日志时间范围').inputValue(),'0')
+  assert.equal(await label('日志行数').inputValue(),'200')
+  assert.deepEqual(await label('日志行数').locator('option').evaluateAll(options=>options.map(o=>o.value)),['200','500','1000','2000','5000'])
+  assert.equal(await label('跟随日志').count(),0)
   assert.deepEqual(await page.locator('.breadcrumb :is(a,span)').allTextContents(),['资源管理','Pods','sky-api'])
   await label('搜索日志').fill('[db.*]')
   assert.equal(await page.locator('.log-row mark').count(),2)
   assert.equal(await page.locator('.log-row.found').getAttribute('data-line'),'6')
   await label('下一个匹配行').click()
   assert.equal(await page.locator('.log-row.found').getAttribute('data-line'),'59')
-  await page.clock.fastForward(5100)
-  assert.equal(reads.length,1)
+  await Promise.all([page.waitForResponse(r=>r.url().includes('/logs/app')),page.clock.fastForward(5100)])
+  assert.equal(reads.length,2)
   if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/search.png`})
   await label('只显示匹配行').click()
   assert.equal(await page.locator('.log-row').count(),2)
@@ -452,10 +529,20 @@ test('Pod log viewer searches literal lines, exports filtered results and isolat
   const count = reads.length
   await page.clock.fastForward(10000)
   assert.equal(reads.length,count)
+  await label('日志时间范围').selectOption({label:'不限时间'})
+  await page.getByText('ERROR previous instance').waitFor()
+  assert.deepEqual(reads.at(-1),{tailLines:'1000',previous:'true'})
   await label('日志容器').selectOption('sidecar')
   await page.getByText('proxy started').waitFor()
   assert.equal(reads.at(-1).previous,undefined)
   assert.equal(await page.getByText('ERROR previous instance').count(),0)
+  await label('日志行数').selectOption('5000')
+  await page.getByText('INFO newest',{exact:true}).waitFor()
+  assert.equal(await page.locator('.log-row').count(),5000)
+  assert.equal(await page.locator('.log-row').first().textContent(),'INFO original-1')
+  await label('跳到首行').click()
+  await page.getByText(/如需更早的日志，请联系运维人员/).waitFor()
+  assert.equal(await label('日志内容').evaluate(el=>el.scrollTop),0)
   assert.deepEqual(errors,[])
 })
 
@@ -482,13 +569,15 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
     if (path === '/v1/me/teams') return data(teams)
     if (!path.includes('/resources/')) return path.startsWith('/v1/') || path.endsWith('z') ? data([]) : assets(route, path)
     const [,team,ns,kind] = path.match(/^\/v1\/teams\/(.)\/resources\/namespaces(?:\/([^/]+)\/(.+))?$/)
-    assert.equal(search, '')
+    assert.equal(search, kind?.includes('/logs/') ? '?tailLines=200' : '')
     assert.equal(route.request().headers()['x-active-team-id'], team)
     if (!ns) return data(team === 'a' ? grants : [])
     reads.push(`${ns}/${kind}`)
     if (kind === 'panorama') return data({observed_at:at,unavailable:['secrets'],items:ns === 'qa' ? [] : [
       {kind:'deployments',uid:'deploy',name:'api',status:'NotReady'},
       {kind:'replicasets',uid:'rs',name:'api-owner',owner_uid:'deploy',status:'NotReady'},
+      {kind:'replicasets',uid:'old',name:'api-old',owner_uid:'deploy',status:'Idle'},
+      {kind:'deployments',uid:'paused',name:'paused',status:'Idle'},
       {...pod,kind:'pods',owner_uid:'rs',targets:['vol'],restarts:2},
       {kind:'persistentvolumeclaims',uid:'vol',name:'data',status:'Bound'},
       {kind:'services',uid:'svc',name:'api-service',targets:['current']},
@@ -543,6 +632,15 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   assert.equal(await graph.locator('polyline').count(),5)
   assert.equal(await graph.locator('button').count(),6)
   await page.locator('.map-isolated').getByText('nightly').waitFor()
+  const showIdle = page.getByRole('checkbox',{name:'显示 Idle（2）'})
+  assert.equal(await page.locator('.map-node').getByText('Idle').count(),0)
+  await showIdle.check()
+  assert.equal(await graph.locator('polyline').count(),6)
+  await graph.getByText('api-old').waitFor()
+  await page.locator('.map-isolated').getByText('paused').waitFor()
+  await showIdle.uncheck()
+  assert.equal(await graph.locator('polyline').count(),5)
+  assert.equal(await page.locator('.map-node').getByText('Idle').count(),0)
   await page.waitForFunction(() => {const el = document.querySelector('.map-viewport'); return el.scrollWidth<=el.clientWidth})
   const zoom = page.getByLabel('重置缩放')
   const percent = parseInt(await zoom.innerText())
@@ -595,7 +693,7 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   await page.getByText(/请检查 get pods\/log 权限/).waitFor()
   logs = ''
   await page.getByRole('button', {name:'重试',exact:true}).click()
-  await page.getByText(/最近 15m 没有日志输出/).waitFor()
+  await page.getByText('当前容器没有日志输出。',{exact:true}).waitFor()
   logs = 'api ready'
   await page.getByLabel('刷新日志').click()
   await page.getByText('api ready').waitFor()
@@ -606,47 +704,49 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   await pre.filter({hasText:'request_id=129'}).waitFor()
   assert.ok(await pre.evaluate(el => el.clientHeight>360 && el.scrollWidth===el.clientWidth && el.scrollTop>0))
   await page.getByLabel('跳到首行').click()
-  await page.getByText(/已暂停/).waitFor()
+  await page.getByText('阅读中').waitFor()
   const paused = countLogs()
+  logs = 'new lines while reading'
   await page.clock.fastForward(5500)
-  assert.equal(countLogs(),paused)
+  const resume = page.getByRole('button',{name:'有新日志，直达最新'})
+  await resume.waitFor()
+  assert.equal(countLogs(),paused+1)
+  assert.equal(await pre.getByText(logs).count(),0)
   await page.getByLabel('自动换行').click()
   assert.ok(await pre.evaluate(el => el.scrollWidth>el.clientWidth && el.scrollTop===0))
   await page.getByLabel('放大日志').click()
   await page.getByRole('dialog',{name:'Pod 日志'}).waitFor()
   assert.ok(await pre.evaluate(el => el.clientHeight>innerHeight*0.72 && el.scrollTop===0))
-  await page.getByLabel('跳到末行').click()
+  await resume.click()
+  await pre.filter({hasText:logs}).waitFor()
   await shot('logs')
   await page.keyboard.press('Escape')
   await page.locator('.log-dialog').waitFor({state:'hidden'})
   logs = 'latest line'
   await page.clock.fastForward(5500)
   await pre.filter({hasText:logs}).waitFor()
-  await page.getByLabel('跟随日志').uncheck()
-  await page.clock.fastForward(5500)
-  assert.equal(countLogs(),paused+1)
-  await page.getByLabel('跟随日志').check()
+  assert.equal(countLogs(),paused+2)
   const visibility = hidden => page.evaluate(value => {
     Object.defineProperty(document,'hidden',{configurable:true,value})
     document.dispatchEvent(new Event('visibilitychange'))
   },hidden)
   await visibility(true)
   await page.clock.fastForward(5500)
-  assert.equal(countLogs(),paused+1)
+  assert.equal(countLogs(),paused+2)
   logs = null
   await visibility(false)
   await page.clock.fastForward(5500)
   await page.getByText(/请检查 get pods\/log 权限/).waitFor()
   assert.equal(await pre.count(),0)
   await page.clock.fastForward(5500)
-  assert.equal(countLogs(),paused+2)
+  assert.equal(countLogs(),paused+3)
   logs = 'restored'
   await page.getByRole('button',{name:'重试',exact:true}).click()
   await pre.filter({hasText:logs}).waitFor()
   await select('events')
   await page.getByText('Started').waitFor()
   await page.clock.fastForward(5500)
-  assert.equal(countLogs(),paused+3)
+  assert.equal(countLogs(),paused+4)
   await page.locator('.resource-heading select').selectOption('qa')
   await page.waitForURL(/namespace=qa&kind=events/)
   await page.getByText('Started').waitFor()

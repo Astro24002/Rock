@@ -229,7 +229,7 @@ func TestDiagnosticFailedPodLogs(t *testing.T) {
 			case diagnosticPath:
 				io.WriteString(w, diagnosticPod)
 			case logPath:
-				assert.Equal(t, url.Values{"container": {container}, "follow": {"false"}, "timestamps": {"true"}, "tailLines": {"200"}, "sinceSeconds": {"900"}, "limitBytes": {"65536"}}, req.URL.Query())
+				assert.Equal(t, url.Values{"container": {container}, "follow": {"false"}, "timestamps": {"true"}, "tailLines": {"200"}, "limitBytes": {"65536"}}, req.URL.Query())
 				io.WriteString(w, "startup failed\npassword=private\nreader-only\nAuthorization: Bearer abc\npostgres://user:pass@db\n")
 			default:
 				t.Errorf("unexpected path: %s", req.URL)
@@ -241,6 +241,45 @@ func TestDiagnosticFailedPodLogs(t *testing.T) {
 		require.NoError(t, err)
 		require.JSONEq(t, `{"logs":"startup failed\n[redacted]\n[redacted]\n[redacted]\n[redacted]","truncated":false}`, string(raw))
 	}
+}
+
+func TestLogTimeFilterIsOptional(t *testing.T) {
+	for _, raw := range []string{"", "tailLines=200", "previous=true"} {
+		opts, err := ParseLogOptions("app", raw)
+		require.NoError(t, err)
+		require.Equal(t, 200, opts.tail)
+		require.Zero(t, opts.since)
+	}
+	for _, n := range []string{"100", "4999", "5001", "999999"} {
+		_, err := ParseLogOptions("app", "tailLines="+n)
+		require.ErrorIs(t, err, ErrKind)
+	}
+}
+
+func TestLogStreamBoundedAndRedacted(t *testing.T) {
+	r := logReader(t, func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case nsPath:
+			io.WriteString(w, activeNS)
+		case diagnosticPath:
+			io.WriteString(w, diagnosticPod)
+		case logPath:
+			assert.Equal(t, url.Values{"container": {"app"}, "follow": {"true"}, "timestamps": {"true"}, "tailLines": {"5000"}}, req.URL.Query())
+			io.WriteString(w, "discard\n"+strings.Repeat("line\n", 4998)+"password=private\nreader-only\n")
+		}
+	})
+	opts, err := ParseLogOptions("app", "tailLines=5000")
+	require.NoError(t, err)
+	var got *DiagnosticLog
+	opts.Stream = func(batch *DiagnosticLog) error { got = batch; return nil }
+	_, err = r.Diagnose(t.Context(), testTeam, "dev", "pods", "api.v2", uuid.MustParse(podUID), "logs", opts)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.True(t, got.Truncated)
+	require.Equal(t, strings.Repeat("line\n", 4998)+"[redacted]\n[redacted]", got.Logs)
+	opts.previous = true
+	_, err = r.Diagnose(t.Context(), testTeam, "dev", "pods", "api.v2", uuid.MustParse(podUID), "logs", opts)
+	require.ErrorIs(t, err, ErrKind)
 }
 
 func TestPreviousLogOptions(t *testing.T) {
@@ -370,7 +409,7 @@ func TestDiagnosticLogBounds(t *testing.T) {
 	}{
 		{"", "", false},
 		{"-----BEGIN RSA PRIVATE KEY-----\nprivate", "[redacted]", false},
-		{"old\n" + strings.Repeat("ok\n", 200), strings.Repeat("ok\n", 199) + "ok", true},
+		{"old\n" + strings.Repeat("ok\n", logLines), strings.Repeat("ok\n", logLines-1) + "ok", true},
 		{"ok\n" + strings.Repeat("x", logBytes-3), "ok", true},
 		{strings.Repeat("x", logBytes-12) + "\ntoken\nabc\n", "[redacted]\nabc", true},
 	} {

@@ -83,7 +83,14 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 	if err != nil {
 		return Diagnostic{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	timeout := 15 * time.Second
+	if opts.Stream != nil {
+		if !logs || opts.previous {
+			return Diagnostic{}, ErrKind
+		}
+		timeout = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c, err := r.connect(ns)
 	if err != nil {
@@ -128,6 +135,16 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 	if err != nil {
 		return Diagnostic{}, err
 	}
+	verify := func() error {
+		if _, err := readTarget(); err != nil {
+			return err
+		}
+		if err := c.verify(ctx, ns, nsID); err != nil {
+			return err
+		}
+		_, err := r.diagnosticGrant(ctx, team, ns, nsID)
+		return err
+	}
 	var result Diagnostic
 	switch action {
 	case "events":
@@ -138,18 +155,15 @@ func (r *Reader) Diagnose(ctx context.Context, team uuid.UUID, ns, kind, name st
 		if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
 			return Diagnostic{}, err
 		}
+		if opts.Stream != nil {
+			return Diagnostic{}, c.followLogs(ctx, path, opts, verify)
+		}
 		result.DiagnosticLog, err = c.logs(ctx, path, opts)
 	}
 	if err != nil {
 		return Diagnostic{}, err
 	}
-	if _, err := readTarget(); err != nil {
-		return Diagnostic{}, err
-	}
-	if err := c.verify(ctx, ns, nsID); err != nil {
-		return Diagnostic{}, err
-	}
-	if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
+	if err := verify(); err != nil {
 		return Diagnostic{}, err
 	}
 	return result, nil

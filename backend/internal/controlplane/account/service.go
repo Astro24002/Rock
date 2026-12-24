@@ -206,17 +206,25 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (authn.Principal
 	return authn.Principal{Subject: value.UserID, AuthenticatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt}, nil
 }
 
-func (s *Service) ChangePassword(ctx context.Context, user identity.User, current, next string) error {
+func (s *Service) VerifyPassword(ctx context.Context, user identity.User, current string) (int, error) {
 	credential, err := s.Store.FindLoginCredential(ctx, user.Email)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if credential.User.ID != user.ID || len(current) > 72 || bcrypt.CompareHashAndPassword([]byte(credential.PasswordHash), []byte(current)) != nil {
-		return ErrInvalidCredentials
+	if credential.User.ID != user.ID || !credential.User.IsActive() || len(current) > MaxPasswordBytes || bcrypt.CompareHashAndPassword([]byte(credential.PasswordHash), []byte(current)) != nil {
+		return 0, ErrInvalidCredentials
+	}
+	return credential.Version, nil
+}
+
+func (s *Service) ChangePassword(ctx context.Context, user identity.User, current, next string) error {
+	version, err := s.VerifyPassword(ctx, user, current)
+	if err != nil {
+		return err
 	}
 	hash, err := HashPassword(next)
 	if err != nil {
 		return err
 	}
-	return s.Store.ChangeLoginPassword(ctx, user.ID, credential.Version, hash, s.Clock.Now().UTC())
+	return s.Store.ChangeLoginPassword(ctx, user.ID, version, hash, s.Clock.Now().UTC())
 }

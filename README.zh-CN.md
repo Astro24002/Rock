@@ -68,6 +68,8 @@ Schema 54 起关闭自助注册。平台管理员属于「平台管理」，创�
 
 **[v0.4.0-rc.6](docs/rock/releases/v0.4.0-rc.6.md)：** 新增 Namespace 概览、资源全景图和独立详情。可沿 Deployment 定位关联 Pod，查看当前及上一次容器日志，支持搜索、筛选和每 5 秒跟随刷新。由 RC.5 升级无需数据库迁移。
 
+**[v0.4.0-rc.7](docs/rock/releases/v0.4.0-rc.7.md)：** Pod 日志改为流式跟随，默认末 200 行，最多 5000 行。升级前请复核 Namespace 授权：非只读成员可读取 ConfigMap 原文；仅团队管理员和开发人员能看到 Secret 键名，逐字段验证登录密码和图形验证码后可查看和复制解码值。由 RC.6 升级无需数据库迁移。
+
 > 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。兼容模式下**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
 
 ## 可选的开发沙箱

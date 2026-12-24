@@ -149,10 +149,42 @@ func (r *resourceStub) FinishResourceLog(_ context.Context, id uuid.UUID, read b
 
 func (r *resourceStub) Diagnose(_ context.Context, _ uuid.UUID, ns, kind, name string, uid uuid.UUID, action string, opts resources.LogOptions) (resources.Diagnostic, error) {
 	r.calls++
+	if opts.Stream != nil {
+		if err := opts.Stream(&resources.DiagnosticLog{Logs: "first\ndata: bad"}); err != nil {
+			return resources.Diagnostic{}, err
+		}
+		r.afterRead()
+		return resources.Diagnostic{}, opts.Stream(&resources.DiagnosticLog{Logs: "forbidden"})
+	}
 	if r.afterRead != nil {
 		r.afterRead()
 	}
 	return resources.Diagnostic{DiagnosticLog: &resources.DiagnosticLog{Logs: "hidden-output"}}, r.err
+}
+
+func TestLogStreamRechecksBeforeEveryFrame(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		stub := &resourceStub{t: t, uid: uuid.New()}
+		if fail {
+			stub.finishErr = errors.New("audit failed")
+		}
+		r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
+			d.Resources, d.ResourceStore = stub, stub
+			stub.afterRead = func() { reader.membershipErr = team.ErrAccessDenied }
+		}})
+		path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/pods/test/" + stub.uid.String() + "/logs/demo"
+		w := performRequest(r, "GET", path, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}, "Accept": {"text/event-stream"}})
+		require.Equal(t, []bool{true}, stub.finished)
+		require.NotContains(t, w.Body.String(), "forbidden")
+		if fail {
+			require.Equal(t, 503, w.Code)
+			require.NotContains(t, w.Body.String(), "first")
+		} else {
+			require.Equal(t, 200, w.Code)
+			require.Equal(t, "text/event-stream", w.Header().Get("Content-Type"))
+			require.Equal(t, "data: {\"logs\":\"first\\ndata: bad\",\"truncated\":false}\n\ndata: {\"error\":403}\n\n", w.Body.String())
+		}
+	}
 }
 
 func TestResourceLogAudit(t *testing.T) {
@@ -233,12 +265,22 @@ func TestResourceView(t *testing.T) {
 	require.Contains(t, get("pods/x/"+uid+"/metrics", 503), "RESOURCE_METRICS_UNAVAILABLE")
 }
 
-func (r *resourceStub) Panorama(_ context.Context, id uuid.UUID, ns string, configuration bool) (resources.Panorama, error) {
+func (r *resourceStub) Configuration(_ context.Context, id uuid.UUID, ns, kind, name string, uid uuid.UUID) (resources.Configuration, error) {
+	r.calls++
+	if uid != r.uid {
+		return resources.Configuration{}, resources.ErrChanged
+	}
+	return resources.Configuration{Version: "1", Data: map[string]string{"private-secret": "[redacted]"}}, nil
+}
+
+func (r *resourceStub) Panorama(_ context.Context, id uuid.UUID, ns string, access resources.ConfigurationAccess) (resources.Panorama, error) {
 	require.Equal(r.t, httpTeamID, id)
 	require.Equal(r.t, "dev", ns)
 	p := resources.Panorama{}
-	if configuration {
-		p.Items = []resources.PanoramaNode{{TopologyNode: resources.TopologyNode{Kind: "secrets"}}}
+	for kind, visible := range map[string]bool{"secrets": access.Secrets, "configmaps": access.ConfigMaps} {
+		if visible {
+			p.Items = append(p.Items, resources.PanoramaNode{TopologyNode: resources.TopologyNode{Kind: kind}})
+		}
 	}
 	return p, nil
 }
@@ -254,17 +296,15 @@ func TestResourceConfigurationRoles(t *testing.T) {
 			path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/"
 			w := performRequest(r, "GET", path+"panorama", "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
 			require.Equal(t, 200, w.Code)
-			if role == team.RoleViewer {
-				require.NotContains(t, w.Body.String(), "secrets")
-			} else {
-				require.Contains(t, w.Body.String(), "secrets")
-			}
 			for _, kind := range []string{"configmaps", "secrets"} {
-				for _, suffix := range []string{"", "/private-secret/" + stub.uid.String() + "/yaml"} {
+				allowed := role != team.RoleViewer && (kind != "secrets" || role != team.RoleRelease)
+				require.Equal(t, allowed, strings.Contains(w.Body.String(), kind))
+				for _, suffix := range []string{"", "/private-secret/" + stub.uid.String() + "/yaml", "/private-secret/" + stub.uid.String() + "/details"} {
+					before := stub.calls
 					w := performRequest(r, "GET", path+kind+suffix, "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
-					if role == team.RoleViewer {
+					if !allowed {
 						require.Equal(t, 403, w.Code)
-						require.Zero(t, stub.calls)
+						require.Equal(t, before, stub.calls)
 						require.NotContains(t, w.Body.String(), "private-secret")
 					} else {
 						require.Equal(t, 200, w.Code)

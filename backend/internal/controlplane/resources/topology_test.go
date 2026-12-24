@@ -39,7 +39,7 @@ func TestTopologyControllerChains(t *testing.T) {
 				return fmt.Sprintf(`{"metadata":{"namespace":"dev","name":%q,"uid":%q,"labels":{"app":"root"},
 					"ownerReferences":[{"kind":"Job","uid":%q},{"controller":true,"kind":%q,"name":%q,"uid":%q}]},
 					"spec":{"initContainers":[{"name":"setup"}],"containers":[{"name":%q,"image":"private-image","env":[{"value":"private-env"}]}]},
-					"status":{"phase":"Pending","message":"private-message"}}`, name, id, root, parentKind, parentName, owner, name+"-app")
+					"status":{"phase":"Pending","podIP":"10.42.0.7","message":"private-message"}}`, name, id, root, parentKind, parentName, owner, name+"-app")
 			}
 			items["pods"] = strings.Join([]string{instance(sibling, "worker", parent), instance(pod, "api", parent),
 				instance(uuid.New(), "orphan", uuid.New())}, ",")
@@ -67,7 +67,7 @@ func TestTopologyControllerChains(t *testing.T) {
 				require.Equal(t, root, graph.Nodes[1].OwnerUID)
 			}
 			require.Equal(t, TopologyNode{UID: pod, Name: "api", Kind: "pods", OwnerUID: parent, Status: "Pending",
-				Pod: &PodSummary{Phase: "Pending", Desired: 1}, Containers: []string{"setup", "api-app"}}, graph.Nodes[want-2])
+				Pod: &PodSummary{Phase: "Pending", PodIP: "10.42.0.7", Desired: 1}, Containers: []string{"setup", "api-app"}}, graph.Nodes[want-2])
 			require.Equal(t, []string{"setup", "worker-app"}, graph.Nodes[want-1].Containers)
 			raw, err := json.Marshal(graph)
 			require.NoError(t, err)

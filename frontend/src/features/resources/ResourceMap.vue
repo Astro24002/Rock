@@ -7,6 +7,7 @@ import { statusTone, types, type PanoramaNode } from './panorama'
 const props = defineProps<{items:PanoramaNode[]}>()
 const emit = defineEmits<{locate:[kind:string, uid:string]}>()
 const query = ref('')
+const showIdle = ref(false)
 const manual = ref<number>()
 const available = ref(0)
 const page = ref(0)
@@ -14,22 +15,27 @@ const viewport = ref<HTMLElement>()
 const width = 190, height = 76, pageSize = 80
 const relations = {owner:'控制', network:'路由 / 选择', volume:'挂载声明'}
 type Edge = {from:string; to:string; type:keyof typeof relations}
-const index = computed(() => new Map(props.items.map(n => [n.uid,n])))
+const active = computed(() => props.items.filter(n => n.status !== 'Idle'))
+const idleCount = computed(() => props.items.length - active.value.length)
+const visible = computed(() => showIdle.value ? props.items : active.value)
+const index = computed(() => new Map(visible.value.map(n => [n.uid,n])))
 const edges = computed(() => {
   const links:Edge[] = []
-  for (const n of props.items) {
-    if (n.owner_uid) links.push({from:n.owner_uid,to:n.uid,type:'owner'})
-    for (const to of n.targets || []) links.push({from:n.uid,to,type:n.kind === 'pods' ? 'volume' : 'network'})
+  for (const n of visible.value) {
+    if (n.owner_uid && index.value.has(n.owner_uid)) links.push({from:n.owner_uid,to:n.uid,type:'owner'})
+    for (const to of n.targets || []) {
+      if (index.value.has(to)) links.push({from:n.uid,to,type:n.kind === 'pods' ? 'volume' : 'network'})
+    }
   }
   return links
 })
 const matches = computed(() => {
   const q = query.value.trim().toLowerCase()
-  return new Set(props.items.filter(n => !q || `${types.get(n.kind)?.label} ${n.name}`.toLowerCase().includes(q)).map(n => n.uid))
+  return new Set(visible.value.filter(n => !q || `${types.get(n.kind)?.label} ${n.name}`.toLowerCase().includes(q)).map(n => n.uid))
 })
 const isolated = computed(() => {
   const linked = new Set(edges.value.flatMap(e => [e.from,e.to]))
-  return props.items.filter(n => !linked.has(n.uid) && matches.value.has(n.uid))
+  return visible.value.filter(n => !linked.has(n.uid) && matches.value.has(n.uid))
 })
 const links = computed(() => edges.value.filter(e => matches.value.has(e.from) || matches.value.has(e.to)))
 const diagram = computed(() => {
@@ -53,8 +59,8 @@ watch(viewport, (el,_,cleanup) => {
   observer.observe(el)
   cleanup(() => observer.disconnect())
 })
-watch(query, () => { page.value = 0 })
-watch([query,page], () => viewport.value?.scrollTo(0,0))
+watch([query,showIdle], () => { page.value = 0 })
+watch([query,showIdle,page], () => viewport.value?.scrollTo(0,0))
 
 function open(n: PanoramaNode) {
   if (n.kind === 'replicasets') query.value = n.name
@@ -65,10 +71,11 @@ function open(n: PanoramaNode) {
 <template>
   <section aria-label="资源全景图" class="resource-map">
     <header class="resource-filters">
-      <h2>资源全景图 <span class="count-badge">{{ items.length }} 个资源</span></h2>
+      <h2>资源全景图 <span class="count-badge">{{ visible.length }} 个资源</span></h2>
+      <label v-if="idleCount" class="map-idle"><input v-model="showIdle" type="checkbox">显示 Idle（{{ idleCount }}）</label>
       <label><Search :size="15" /><input v-model="query" type="search" aria-label="搜索全景图" placeholder="搜索资源名称或类型"></label>
     </header>
-    <p v-if="!items.length || !matches.size" class="resource-state" role="status">{{ items.length ? '没有匹配的资源。' : '当前没有可见资源。' }}</p>
+    <p v-if="!matches.size" class="resource-state" role="status">{{ !items.length ? '当前没有可见资源。' : !visible.length ? '当前资源均为 Idle，已隐藏。' : '没有匹配的资源。' }}</p>
     <template v-if="links.length">
       <div class="map-tools">
         <span v-for="(label,key) in relations" :key="key"><i :class="key" />{{ label }}</span>

@@ -21,11 +21,12 @@ type LogOptions struct {
 	Container   string
 	since, tail int
 	previous    bool
+	Stream      func(*DiagnosticLog) error
 }
 
-// Only expose bounded snapshots. Never forward arbitrary client parameters to Kubernetes.
+// Never forward arbitrary client parameters to Kubernetes.
 func ParseLogOptions(container, raw string) (LogOptions, error) {
-	opts := LogOptions{Container: container, since: 900, tail: logLines}
+	opts := LogOptions{Container: container, tail: logLines}
 	query, err := url.ParseQuery(raw)
 	if err != nil {
 		return LogOptions{}, ErrKind
@@ -43,7 +44,7 @@ func ParseLogOptions(container, raw string) (LogOptions, error) {
 			}
 			if key == "sinceSeconds" && slices.Contains([]int{300, 900, 3600, 21600, 86400}, n) {
 				opts.since = n
-			} else if key == "tailLines" && slices.Contains([]int{100, 200, 500, 1000, 2000}, n) {
+			} else if key == "tailLines" && slices.Contains([]int{200, 500, 1000, 2000, 5000}, n) {
 				opts.tail = n
 			} else {
 				return LogOptions{}, ErrKind
@@ -60,17 +61,30 @@ func ParseLogOptions(container, raw string) (LogOptions, error) {
 	return opts, nil
 }
 
-func (c *connection) logs(ctx context.Context, podPath string, opts LogOptions) (*DiagnosticLog, error) {
+func (opts LogOptions) maxBytes() int {
+	if opts.tail == 5000 {
+		return 2 << 20
+	}
+	return min(512<<10, max(logBytes, opts.tail*320))
+}
+
+func (c *connection) openLogs(ctx context.Context, podPath string, opts LogOptions) (io.ReadCloser, error) {
 	if opts.tail == 0 {
 		opts.tail = logLines
 	}
-	if opts.since == 0 {
-		opts.since = 900
-	}
-	maxBytes := min(512<<10, max(logBytes, opts.tail*320))
 	q := url.Values{
-		"container": {opts.Container}, "follow": {"false"}, "timestamps": {"true"},
-		"sinceSeconds": {strconv.Itoa(opts.since)}, "tailLines": {strconv.Itoa(opts.tail)}, "limitBytes": {strconv.Itoa(maxBytes)},
+		"container": {opts.Container}, "follow": {strconv.FormatBool(opts.Stream != nil)}, "timestamps": {"true"},
+		"tailLines": {strconv.Itoa(opts.tail)},
+	}
+	client := *c.client
+	if opts.Stream == nil {
+		q.Set("limitBytes", strconv.Itoa(opts.maxBytes()))
+	} else {
+		// A lifetime byte limit would close a busy stream. Bound each batch instead.
+		client.Timeout = 0
+	}
+	if opts.since > 0 {
+		q.Set("sinceSeconds", strconv.Itoa(opts.since))
 	}
 	if opts.previous {
 		q.Set("previous", "true")
@@ -82,11 +96,14 @@ func (c *connection) logs(ctx context.Context, podPath string, opts LogOptions) 
 	req.Header.Set("Authorization", "Bearer "+string(c.token))
 	// The API server negotiates the Status error format before serving the plain log stream.
 	req.Header.Set("Accept", "*/*")
-	res, err := c.client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		return res.Body, nil
+	}
+	res.Body.Close()
 	switch res.StatusCode {
 	case 400:
 		if opts.previous {
@@ -99,11 +116,22 @@ func (c *connection) logs(ctx context.Context, podPath string, opts LogOptions) 
 		return nil, ErrRBAC
 	case 404, 410:
 		return nil, ErrChanged
-	case 200:
 	default:
 		return nil, ErrUnavailable
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, int64(maxBytes)))
+}
+
+func (c *connection) logs(ctx context.Context, podPath string, opts LogOptions) (*DiagnosticLog, error) {
+	if opts.tail == 0 {
+		opts.tail = logLines
+	}
+	body, err := c.openLogs(ctx, podPath, opts)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	maxBytes := opts.maxBytes()
+	raw, err := io.ReadAll(io.LimitReader(body, int64(maxBytes)))
 	defer clear(raw)
 	if err != nil {
 		return nil, ErrUnavailable

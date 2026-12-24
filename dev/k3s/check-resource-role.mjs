@@ -60,15 +60,24 @@ if (role === 'revoked') {
   if (fixed || role !== 'viewer') assert.ok(logs.logs.includes('rock-drill-recovered'))
   const endpoint = `${root(team)}/${ns}`
   if (fixed) {
-    const status = role === 'viewer' ? 403 : 200
-    for (const [kind, name] of [['secrets','drill-secret'],['configmaps','drill-config']]) {
+    let fields = false
+    for (const [kind, name] of [['configmaps','drill-config'],['secrets','drill-secret']]) {
+      const status = role === 'viewer' || (fields && role==='release_manager' && kind==='secrets') ? 403 : 200
       const list = await read(`${endpoint}/${kind}`, status)
       const item = list?.items.find(item => item.name === name)
       if (status === 200) assert.ok(item?.uid)
       const view = await read(`${endpoint}/${kind}/${name}/${item?.uid || uid}/yaml`, status)
       if (status === 200) {
         assert.ok(view.yaml.includes(name))
-        assert.ok(!JSON.stringify([list, view]).includes('private-drill-'))
+        assert.ok(!JSON.stringify(list).includes('private-drill-'))
+        if (kind==='configmaps') fields = view.yaml.includes('private-drill-config-value')
+        if (fields && kind==='secrets') {
+          assert.ok(view.yaml.includes('private-drill-secret-key') && view.yaml.includes('[redacted]'))
+          assert.ok(!view.yaml.includes('private-drill-secret-value') && !view.yaml.includes(Buffer.from('private-drill-secret-value').toString('base64')))
+        }
+        if (!fields) assert.ok(!view.yaml.includes('private-drill-'))
+      } else {
+        await read(`${endpoint}/${kind}/${name}/${uid}/details`,403)
       }
     }
   }
@@ -88,6 +97,6 @@ if (role === 'revoked') {
     if (allowed) assert.ok(plan?.plan_id)
     const result = await submit('create', allowed ? plan.plan_id : uid)
     if (allowed) assert.equal(result.items[0].status, 'created')
-    console.log(`Resources: ${role} configuration=${role !== 'viewer'} create=${allowed}`)
+    console.log(`Resources: ${role} configmaps=${role !== 'viewer'} create=${allowed}`)
   }
 }

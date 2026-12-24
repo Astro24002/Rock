@@ -12,6 +12,7 @@ import { parents, scopeQuery } from './resourceTrail'
 import WorkloadDetail from './WorkloadDetail.vue'
 import ResourceTopology, { type Topology } from './ResourceTopology.vue'
 import PodLogs from './PodLogs.vue'
+import ConfigurationData from './ConfigurationData.vue'
 
 const labels = {overview:'详情', events:'事件', logs:'日志', metrics:'指标', yaml:'YAML', topology:'拓扑'}
 const tabNames = {overview:'Details', events:'Events', logs:'Logs', metrics:'Metrics', yaml:'YAML', topology:'Topology'}
@@ -125,7 +126,10 @@ onBeforeUnmount(() => {
   <template v-if="active === 'overview'">
     <WorkloadDetail v-if="workload" :item="workload" :kind="kind" :namespace="namespace" :graph="graph?.data" :path="resourcePath"
       @logs="name => select('logs', name)" />
-    <slot v-else />
+    <template v-else>
+      <slot />
+      <ConfigurationData v-if="kind.path==='configmaps' || kind.path==='secrets'" :path="resourcePath" :secret="kind.path==='secrets'" :name="item.name" />
+    </template>
   </template>
   <ResourceTopology v-if="workload && (active === 'overview' || active === 'topology')" :uid="item.uid"
     :overview="active === 'overview'" :topology="graph?.data" :loading="graph?.loading" :error="graph?.error" @load="loadTopology" />
@@ -136,7 +140,7 @@ onBeforeUnmount(() => {
   <p v-else-if="active === 'logs' && !container">暂无可选容器。</p>
   <template v-else-if="detail">
     <template v-if="'yaml' in detail">
-      <strong>YAML（脱敏摘要）</strong>
+      <strong>{{ kind.path==='configmaps' ? 'YAML（配置数据）' : 'YAML（脱敏摘要）' }}</strong>
       <pre class="resource-output" tabindex="0">{{ detail.yaml || '暂无摘要。' }}</pre>
     </template>
     <template v-else-if="'events' in detail">

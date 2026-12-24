@@ -242,6 +242,13 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 		teamScoped.GET("/resources/namespaces/:namespace/:kind", read)
 		teamScoped.GET("/resources/namespaces/:namespace/:kind/:name/:uid/:action", read)
 		teamScoped.GET("/resources/namespaces/:namespace/:kind/:name/:uid/:action/:container", read)
+		if dependencies.Accounts != nil {
+			fields := &secretFields{d: dependencies, pending: make(map[[32]byte]fieldChallenge)}
+			byUser := func(c *gin.Context) string { return scopeFrom(c).ActorUserID.String() }
+			secret := teamScoped.Group("/resources/namespaces/:namespace/secrets/:name/:uid", requireDevelopment)
+			secret.POST("/challenge", passwordRateLimit(byUser), fields.challenge)
+			secret.POST("/reveal", passwordRateLimit(byUser), fields.reveal)
+		}
 		if dependencies.ResourceCreator != nil {
 			teamScoped.POST("/resources/namespaces/:namespace/preflight", requireDevelopment, createResources(dependencies, true))
 			teamScoped.POST("/resources/namespaces/:namespace/create", requireDevelopment, createResources(dependencies, false))

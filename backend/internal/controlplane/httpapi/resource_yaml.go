@@ -8,6 +8,17 @@ import (
 	"rock/internal/controlplane/resources"
 )
 
+func configurationYAML(view resources.Configuration, ns, kind, name string, uid uuid.UUID) (map[string]string, error) {
+	doc := map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]string{"name": name, "namespace": ns, "uid": uid.String(), "creationTimestamp": view.Created, "resourceVersion": view.Version}, "data": view.Data}
+	if kind == "secrets" {
+		doc["kind"], doc["type"] = "Secret", view.Type
+	} else if len(view.BinaryData) > 0 {
+		doc["binaryData"] = view.BinaryData
+	}
+	raw, err := yaml.Marshal(doc)
+	return map[string]string{"yaml": string(raw)}, err
+}
+
 // Render the already authorized list projection, never a raw Kubernetes manifest.
 func resourceYAML(items any, ns, kind, name string, uid uuid.UUID) (map[string]string, error) {
 	var view any

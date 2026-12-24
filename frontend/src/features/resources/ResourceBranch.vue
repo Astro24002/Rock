@@ -9,7 +9,7 @@ export interface ResourceNode {
   name: string
   owner_uid?: string
   status: string
-  pod?: Pick<Workload,'created'|'node'|'phase'|'reason'|'ready'|'desired'|'restarts'>
+  pod?: Pick<Workload,'created'|'node'|'pod_ip'|'phase'|'reason'|'ready'|'desired'|'restarts'>
   containers?: string[]
 }
 export interface Branch extends ResourceNode { children: Branch[] }

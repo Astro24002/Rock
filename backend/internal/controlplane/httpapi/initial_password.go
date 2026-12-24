@@ -28,6 +28,18 @@ type initialChange struct {
 	answer   []byte
 }
 
+func pictureCaptcha() (answer, png []byte, err error) {
+	digits := captcha.RandomDigits(5)
+	var image bytes.Buffer
+	if _, err := captcha.NewImage(rand.Text(), digits, 150, 48).WriteTo(&image); err != nil {
+		return nil, nil, err
+	}
+	for i := range digits {
+		digits[i] += '0'
+	}
+	return digits, image.Bytes(), nil
+}
+
 func (h *loginHandlers) challenge(c *gin.Context, change initialChange, code string) {
 	now := h.accounts.Clock.Now()
 	if !now.Before(change.expires) || change.attempts <= 0 {
@@ -35,14 +47,10 @@ func (h *loginHandlers) challenge(c *gin.Context, change initialChange, code str
 		return
 	}
 	token := rand.Text()
-	digits := captcha.RandomDigits(5)
-	var image bytes.Buffer
-	if _, err := captcha.NewImage(rand.Text(), digits, 150, 48).WriteTo(&image); err != nil {
+	digits, image, err := pictureCaptcha()
+	if err != nil {
 		writeError(c, 500, "INTERNAL_ERROR", "cannot render captcha")
 		return
-	}
-	for i := range digits {
-		digits[i] += '0'
 	}
 	change.answer = digits
 	h.mu.Lock()
@@ -58,7 +66,7 @@ func (h *loginHandlers) challenge(c *gin.Context, change initialChange, code str
 	}
 	h.pending[account.HashSession(token)] = change
 	h.mu.Unlock()
-	data := gin.H{"change_token": token, "captcha_png": image.Bytes(), "expires_at": change.expires}
+	data := gin.H{"change_token": token, "captcha_png": image, "expires_at": change.expires}
 	if code == "" {
 		writeSuccess(c, 200, data)
 		return
