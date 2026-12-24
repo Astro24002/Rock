@@ -12,15 +12,10 @@ import (
 	"rock/internal/controlplane/resources"
 )
 
-func (r *Repository) CheckUnclaimed(ctx context.Context, ns, kind, name string) error {
+func (r *Repository) DeliveryClaimed(ctx context.Context, ns, kind, name string) (bool, error) {
 	var count int64
-	if err := r.db.WithContext(ctx).Model(&delivery.Claim{}).Where("namespace=? AND kind=? AND name=?", ns, kind, name).Count(&count).Error; err != nil {
-		return err
-	}
-	if count != 0 {
-		return resources.ErrManaged
-	}
-	return nil
+	err := r.db.WithContext(ctx).Model(&delivery.Claim{}).Where("namespace=? AND kind=? AND name=?", ns, kind, name).Count(&count).Error
+	return count > 0, err
 }
 
 func (r *Repository) CreationGrant(ctx context.Context, team uuid.UUID, ns string) (resources.Grant, error) {

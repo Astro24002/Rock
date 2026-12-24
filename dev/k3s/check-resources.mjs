@@ -501,7 +501,10 @@ export async function checkResources(page, me, origin, team, ns) {
           await page.locator('.template-list .digest-toggle').click()
           await run('IMAGE_DIGEST',digest,'example.invalid/demo:v1@'+digest)
           await dialog.getByRole('button',{name:'返回修改'}).click()
-          await page.getByRole('button',{name:'清空摘要'}).click()
+          if (process.env.ROCK_DRILL_TAG_FIRST==='1') {
+            await input('IMAGE_TAG').fill('v2')
+            assert.equal(await input('IMAGE_DIGEST').inputValue(),'')
+          } else await page.getByRole('button',{name:'清空摘要'}).click()
           await page.locator('.template-list .digest-toggle').click()
           const unit=key=>page.locator(`.quantity-field select[data-unit="${key}"]`)
           assert.equal(await unit('requests.cpu').inputValue(),'m')
@@ -513,6 +516,11 @@ export async function checkResources(page, me, origin, team, ns) {
           await dialog.getByText('1Gi',{exact:true}).waitFor()
         } else if (kind==='services') await run('targetPort','9081')
         else await run('path','/edited')
+        if (kind==='services' && process.env.ROCK_DRILL_OVERWRITE==='1') {
+          await dialog.locator('.edit-overwrite').filter({hasText:'Helm'}).waitFor()
+          assert.ok(await dialog.getByRole('button',{name:'确认保存'}).isDisabled())
+          await dialog.getByRole('checkbox',{name:/覆盖风险/}).check()
+        }
         if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-edit.png`})
         await dialog.getByRole('button',{name:'确认保存'}).click()
         await dialog.waitFor({state:'hidden'})

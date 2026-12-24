@@ -6,15 +6,14 @@ import { splitImage } from './workload'
 
 type Values = Record<string,string>
 interface Section { key:string; target?:string; values:Values }
-interface Live { resourceVersion:string; helm?:boolean; sections?:Section[] }
+interface Live { resourceVersion:string; sections?:Section[] }
 interface Change { section:string; values:Values }
 interface Diff { section:string; before:Values; after:Values }
-interface Preview { plan_id:string; diffs:Diff[] }
+interface Preview { plan_id:string; diffs:Diff[]; managers?:string[]; acknowledged?:boolean }
 interface Service { name:string; service_type:string; terminating?:boolean; ports?:{port:number;name?:string;protocol:string}[] }
 interface EditState {
   live?:Live
   draft:Record<string,Values>
-  keptTags:Record<string,string>
   services:Service[]
   preview?:Preview
   busy:boolean
@@ -27,17 +26,10 @@ export const fields:Values = {replicas:'期望副本',image:'镜像',IMAGE_NAME:
 const editKey:InjectionKey<EditState> = Symbol('resource-edit')
 export const useResourceEdit = () => inject(editKey)!
 
-export function needsDigestChoice(edit:EditState, key:string) {
-  const draft=edit.draft[key]
-  const original=edit.live?.sections?.find(s=>s.key===key)?.values
-  return !!draft?.IMAGE_DIGEST && draft.IMAGE_DIGEST===original?.IMAGE_DIGEST &&
-    draft.IMAGE_TAG!==original.IMAGE_TAG && draft.IMAGE_TAG!==edit.keptTags[key]
-}
-
 export function createResourceEdit(path:string, namespace:string, ingress:boolean, refresh:()=>void) {
   const session = useSession()
   const signal = session.signal
-  const edit = reactive<EditState>({draft:{},keptTags:{},services:[],busy:false,stale:false,error:''})
+  const edit = reactive<EditState>({draft:{},services:[],busy:false,stale:false,error:''})
   provide(editKey,edit)
   const changes = computed(() => {
     const result:Change[]=[]
@@ -59,7 +51,6 @@ export function createResourceEdit(path:string, namespace:string, ingress:boolea
   function cancel() {
     edit.live=edit.preview=undefined
     edit.draft={}
-    edit.keptTags={}
     edit.error=''
     edit.stale=false
   }
@@ -109,18 +100,17 @@ export function createResourceEdit(path:string, namespace:string, ingress:boolea
       if (digest && !/^(sha256:[a-f0-9]{64}|sha384:[a-f0-9]{96}|sha512:[a-f0-9]{128})$/.test(digest)) {
         edit.error=`${section.slice(6)} 的 IMAGE_DIGEST 格式错误，请填写完整摘要，例如 sha256: 后接 64 位小写十六进制字符。`; return
       }
-      if (needsDigestChoice(edit,section)) {
-        edit.error=`请在容器模板中选择是否保留 ${section.slice(6)} 的原镜像摘要。`; return
-      }
     }
     const plan=edit.preview?.plan_id
-    const body={resourceVersion:edit.live.resourceVersion,changes:changes.value,plan_id:plan}
+    if (plan && edit.preview?.managers?.length && !edit.preview.acknowledged) return
+    const body={resourceVersion:edit.live.resourceVersion,changes:changes.value,plan_id:plan,
+      acknowledge_overwrite:plan && edit.preview?.acknowledged || undefined}
     edit.busy=true
     edit.error=''
     try {
       if (!plan) {
         const preview=await session.api<Preview>(path+'/changes/preflight',{method:'POST',body})
-        if (mounted && !signal.aborted) edit.preview=preview
+        if (mounted && !signal.aborted) edit.preview={...preview,acknowledged:false}
       } else {
         await session.api(path+'/changes/apply',{method:'POST',body})
         if (!mounted || signal.aborted) return

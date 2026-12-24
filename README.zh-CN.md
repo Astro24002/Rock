@@ -4,7 +4,7 @@
 
 Rock 是面向研发团队的应用交付与运行管理平台。你可以从一次 Git 提交出发，查看 CI 构建和验证结果，确认 Kubernetes 中实际运行的镜像；也可以从异常实例反查最近一次发布，定位变更来源。
 
-[正式版 v0.3.1](https://github.com/Astro24002/Rock/releases/tag/v0.3.1) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
+[正式版 v0.4.0](https://github.com/Astro24002/Rock/releases/tag/v0.4.0) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
 
 ## 从代码提交到应用运行
 
@@ -39,42 +39,26 @@ make controlplane-dev-up
 
 ## 使用 Helm 部署
 
-`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart 和 Linux amd64 镜像见 [v0.3.1 发布说明](docs/rock/releases/v0.3.1.md)。
+`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart 和 Linux amd64 镜像见 [v0.4.0 发布说明](docs/rock/releases/v0.4.0.md)。
 
 以下命令只预览资源清单，不会修改集群：
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.1 --namespace rock
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.0 --namespace rock
 ```
 
-v0.3.1 Chart 新装默认部署 MariaDB；使用自有数据库或**从 v0.3.0 及更早版本升级**时，须设置 `mariadb.enabled=false`。按 [正式版安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)准备 Secret 和存储。仅空库首次安装时启用 bootstrap。
-
-[v0.3.2-rc.2 预发布版](docs/rock/releases/v0.3.2-rc.2.md) 支持为可信测试网络显式配置内网 IPv4 HTTP `publicOrigin`，需同时更新 Chart 和服务镜像。生产环境请使用 HTTPS。内置 MariaDB 仍为 12.3.2。从 v0.3.1 内置的 13.1.2 迁移时，必须将逻辑备份恢复到**新卷**，禁止原地降级。
-
-[v0.3.2-rc.3](docs/rock/releases/v0.3.2-rc.3.md) 的 Helm 空库安装默认创建 `admin`，无需管理员 Secret。首次改密前请只允许安装者访问。已有账户保持不变。服务自动挂载独立 ServiceAccount 的短期令牌，不附加 RBAC 授权。
-
-[v0.3.2-rc.4](docs/rock/releases/v0.3.2-rc.4.md) 为 `kubectl` 指定默认容器，并修复回滚至 rc.2 时残留的 ServiceAccount 引用。
-
-[v0.4.0-rc.2](docs/rock/releases/v0.4.0-rc.2.md) 在「运行环境」下并列显示「资源管理」和 Headlamp 兼容入口。原生工作区使用 Rock 的 ServiceAccount，未授权时展示配置提示。配置 [Namespace 授权和 RBAC](charts/rock/README.md#原生资源只读访问) 后可读取资源；Pod 日志和 Secret 元数据按命名空间单独开放。服务日志以带时间的 JSON 输出到标准输出，Helm `logLevel` 可选 `debug`、`info`（默认）、`warn`、`error`。
-
-[v0.4.0-rc.3](docs/rock/releases/v0.4.0-rc.3.md) 新增固定的 Kubernetes 资源目录、按 UID 定位的 Namespace 事件筛选和按需加载的交付关联。主导航按用户记住展开状态。`publicOrigin` 默认留空，生产环境建议显式设置 HTTPS 地址。
+新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
 
 > [!WARNING]
-Schema 54 起关闭自助注册。平台管理员属于「平台管理」，创建用户时指定首个业务团队及角色。团队管理员可以按邮箱添加已有用户。用户可以在「个人设置 → 我的团队」设置默认团队，默认值仅影响登录落点，不授予权限。
+> 升级到 Schema 58 前备份数据库、Helm 配置和凭证密钥环。**禁止在 v0.3.1 内置 MariaDB 13.1.2 原卷上降级。** 请先[将逻辑备份恢复到新卷](charts/rock/README.md#从-v031-内置库迁移)。RC.9 已使用 Schema 58。
 
-[v0.4.0-rc.4](docs/rock/releases/v0.4.0-rc.4.md)（Schema 55）起，平台管理员在「平台管理后台 → 命名空间」分配 Namespace，团队管理员在「团队管理 → 环境管理」绑定环境。授权保存在 Rock 数据库，团队调整不修改 Kubernetes RBAC。已有授权首次升级时须保留[旧策略挂载](charts/rock/README.md#原生资源只读访问)。
+## Kubernetes 资源管理
 
-**[v0.4.0-rc.5](docs/rock/releases/v0.4.0-rc.5.md)：** 新旧分配均按[团队角色](docs/rock/resource-workspace.md#权限边界)生效，取消命名空间操作开关。四种角色均可查看 Pod 日志。只读成员不能访问 Secret 和 ConfigMap，其他角色仅可读元数据。只有团队管理员和开发人员可预检、创建资源。升级前请复核命名空间归属与服务账号权限。
+进入 **运行环境 → 资源管理** 查看命名空间全景图、宽表、工作负载详情、事件及容器日志。支持比较配置历史，对 Deployment、ClusterIP Service 或 Ingress 局部修改，执行 Kubernetes 预检后双栏确认。受管资源可能被其他控制器覆盖，Rock 记录观察到的变化，不自动改回。
 
-**[v0.4.0-rc.6](docs/rock/releases/v0.4.0-rc.6.md)：** 新增 Namespace 概览、资源全景图和独立详情。可沿 Deployment 定位关联 Pod，查看当前及上一次容器日志，支持搜索、筛选和每 5 秒跟随刷新。由 RC.5 升级无需数据库迁移。
-
-**[v0.4.0-rc.7](docs/rock/releases/v0.4.0-rc.7.md)：** Pod 日志改为流式跟随，默认末 200 行，最多 5000 行。升级前请复核 Namespace 授权：非只读成员可读取 ConfigMap 原文；仅团队管理员和开发人员能看到 Secret 键名，逐字段验证登录密码和图形验证码后可查看和复制解码值。由 RC.6 升级无需数据库迁移。
-
-**[v0.4.0-rc.8](docs/rock/releases/v0.4.0-rc.8.md)：** 资源列表对齐 `kubectl get -o wide`，Ingress 表单提供 Class、Service 和端口候选。升级前请复核授权：四种角色可查看获授权资源的事件正文与来源。资源 YAML 省略 `metadata.managedFields`，非 Secret 保留注解和明文环境变量，Secret 值仍遮挡。由 RC.7 升级无需数据库迁移。
-
-**[v0.4.0-rc.9](docs/rock/releases/v0.4.0-rc.9.md)：** 支持资源历史双栏对比及 Deployment、ClusterIP Service、Ingress 详情页局部修改，保存前必须通过集群预检并确认。YAML 保持只读。Schema 从 56 升至 58，升级前备份数据库和凭证密钥环，复核 Namespace 授权。加密快照可能包含 ConfigMap 正文及明文环境变量。
-
-> 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。兼容模式下**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
+- 平台管理员创建用户并为团队分配命名空间，团队管理员添加已有用户并将命名空间绑定到环境。角色和授权保存在 Rock，不按用户修改 Kubernetes RBAC。
+- 复核 [ServiceAccount 权限](charts/rock/README.md#原生资源只读访问)和[数据可见范围](docs/rock/resource-workspace.md#权限边界)。Chart 默认在安装命名空间绑定 admin，建议与业务团队隔离。
+- 原生工作区不依赖 Headlamp。兼容代理启用后，所有登录用户**共享同一 Kubernetes 身份**，不受 Rock 团队授权限制。仅限可信隔离环境使用。
 
 ## 可选的开发沙箱
 

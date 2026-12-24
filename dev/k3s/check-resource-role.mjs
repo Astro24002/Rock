@@ -63,6 +63,20 @@ if (role === 'revoked') {
     const allowed=role==='admin'||role==='developer'
     const item=(await read(`${endpoint}/services`)).items.find(i=>i.name==='drill-service')
     const path=`${endpoint}/services/drill-service/${item.uid}`
+    if (process.env.ROCK_DRILL_OVERWRITE==='1') {
+      let history
+      for (let attempt=0;attempt<20;attempt++) {
+        history=await read(`${path}/history`)
+        if (history.versions[0]?.diverged) break
+        await new Promise(resolve=>setTimeout(resolve,250))
+      }
+      assert.deepEqual(history.versions[0]?.diverged,['port:0/targetPort'])
+      assert.deepEqual(history.versions[1]?.edit?.managers,['Helm'])
+      assert.ok(history.versions[1].edit.actor)
+      assert.ok(!history.comparison_incomplete)
+      assert.equal(item.ports[0].target_port,'9080')
+      console.log(`History: ${role} saw Rock change and external overwrite`)
+    }
     const live=await read(`${path}/edit`,allowed?200:403)
     const response=await fetch(`${base}${path}/changes/preflight`,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),

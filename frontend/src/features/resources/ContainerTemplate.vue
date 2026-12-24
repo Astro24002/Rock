@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, ChevronDown, Copy, LockKeyhole, X } from '@lucide/vue'
+import { Check, ChevronDown, Copy, X } from '@lucide/vue'
 import { copyText } from '../../app/clipboard'
-import { needsDigestChoice, useResourceEdit } from './resourceEdit'
+import { useResourceEdit } from './resourceEdit'
 import { splitImage, type Container } from './workload'
 import EditField from './EditField.vue'
 
@@ -27,12 +27,8 @@ async function copy() {
   clearTimeout(timer)
   timer=setTimeout(()=>{copyState.value=''},2000)
 }
-function resolvePin(keep:boolean) {
-  if (keep) edit.keptTags[section.value]=draft.value.IMAGE_TAG
-  else {
-    delete edit.keptTags[section.value]
-    draft.value.IMAGE_DIGEST=''
-  }
+function clearDigest() {
+  draft.value.IMAGE_DIGEST=''
   edit.error=''
 }
 </script>
@@ -60,15 +56,8 @@ function resolvePin(keep:boolean) {
     <tr v-if="expanded && (digest || draft)" class="digest-detail">
       <td colspan="4"><div>
         <EditField :section="section" field="IMAGE_DIGEST"><code>{{ digest }}</code></EditField>
-        <button v-if="draft && digest" class="button" :disabled="disabled" title="清空摘要" aria-label="清空摘要" @click="resolvePin(false)"><X :size="16" /></button>
+        <button v-if="draft && digest" class="button" :disabled="disabled" title="清空摘要" aria-label="清空摘要" @click="clearDigest"><X :size="16" /></button>
       </div><small v-if="copyState && copyState!=='已复制'" role="alert">{{ copyState }}</small></td>
-    </tr>
-    <tr v-if="needsDigestChoice(edit,section)" class="digest-choice">
-      <td colspan="4"><div>
-        <LockKeyhole :size="15" /><span>标签已修改。保留原摘要将继续使用原镜像内容。</span>
-        <button class="button" :disabled="disabled" @click="resolvePin(true)">保留摘要</button>
-        <button class="button" :disabled="disabled" @click="resolvePin(false)">解除锁定</button>
-      </div></td>
     </tr>
   </tbody>
 </template>

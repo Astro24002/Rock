@@ -36,17 +36,22 @@ func TestEditSections(t *testing.T) {
 	}
 	require.Empty(t, editSections(objectMap{"kind": "Secret"}))
 	require.Empty(t, editSections(objectMap{"kind": "Service", "spec": objectMap{"type": "NodePort", "ports": []any{objectMap{}}}}))
-	require.True(t, managed(objectMap{"annotations": objectMap{"argocd.argoproj.io/tracking-id": "apps"}}))
-	require.True(t, managed(objectMap{"labels": objectMap{"rock.dev/binding-id": "managed"}}))
+	var result EditResult
+	result.detectManagers(objectMap{"name": "rock-server", "annotations": objectMap{"argocd.argoproj.io/tracking-id": "apps"}, "ownerReferences": []any{objectMap{}}})
+	result.detectManagers(objectMap{"labels": objectMap{"rock.dev/binding-id": "managed", "app.kubernetes.io/managed-by": "Helm"}})
+	require.Equal(t, []string{"Rock", "Argo CD", "ownerReferences", "Rock Delivery", "Helm"}, result.Managers)
 	require.False(t, safeImageTarget(objectMap{"spec": objectMap{"automountServiceAccountToken": false, "volumes": []any{objectMap{"secret": objectMap{}}}}}))
 }
 
 type editReceipts struct {
 	testSubmissions
-	saved ResourceSubmission
+	saved   ResourceSubmission
+	claimed bool
 }
 
-func (s *editReceipts) CheckUnclaimed(context.Context, string, string, string) error { return nil }
+func (s *editReceipts) DeliveryClaimed(context.Context, string, string, string) (bool, error) {
+	return s.claimed, nil
+}
 func (s *editReceipts) SavePreflight(_ context.Context, r *ResourceSubmission) error {
 	s.saved = *r
 	return nil
@@ -134,9 +139,22 @@ func TestEditRequiresMatchingSingleUseReceipt(t *testing.T) {
 	require.ErrorIs(t, err, ErrChanged)
 	input.Version = "22"
 	scaled.Store(true)
+	store.claimed = true
+	live, err := edit.Edit(t.Context(), target, nil, func() error { return nil })
+	require.NoError(t, err)
+	require.Equal(t, []string{"Rock Delivery"}, live.Managers)
+	risk, err := run()
+	require.NoError(t, err)
+	require.Equal(t, []string{"Rock Delivery", "HPA"}, risk.Managers)
+	input.PlanID = risk.PlanID
 	_, err = run()
-	require.ErrorIs(t, err, ErrScaled)
+	require.ErrorIs(t, err, ErrUnconfirmed)
+	input.Acknowledge = true
 	scaled.Store(false)
+	_, err = run()
+	require.ErrorIs(t, err, ErrPlan)
+	require.Zero(t, writes.Load())
+	input.PlanID = nil
 	preview, err := run()
 	require.NoError(t, err)
 	require.NotNil(t, preview.PlanID)
@@ -158,6 +176,9 @@ func TestEditRequiresMatchingSingleUseReceipt(t *testing.T) {
 	require.Equal(t, "23", updated.Version)
 	require.Equal(t, "updated", store.status)
 	require.NotContains(t, store.items, "private-marker")
+	require.Contains(t, store.items, `"fields":["replicas/replicas"]`)
+	require.Contains(t, store.items, `"afterVersion":"23"`)
+	require.Contains(t, store.items, `"managers":["Rock Delivery"]`)
 	_, err = run()
 	require.ErrorIs(t, err, ErrPlan)
 	require.EqualValues(t, 1, writes.Load())

@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
@@ -11,6 +12,45 @@ import (
 	"rock/internal/controlplane/resources"
 	"rock/internal/controlplane/team"
 )
+
+func TestEditReceiptsMatchExactScopeAndVersion(t *testing.T) {
+	db := newTestDB(t)
+	r := NewRepository(db)
+	ctx := t.Context()
+	g := resources.Grant{Namespace: "qa", Team: uuid.New(), UID: uuid.New(), Revision: uuid.New()}
+	require.NoError(t, db.Create((*namespaceGrant)(&g)).Error)
+	uid := uuid.New()
+	actor := seedUser(t, db, identity.UserStatusActive, "editor@example.com")
+	now := time.Now().UTC()
+	s := resources.Snapshot{Kind: "services", Name: "api", UID: uid, Scope: resources.HistoryScope(g, "services", "api", uid), ObservedAt: now, ResourceVersion: "20", Digest: "new", Ciphertext: []byte("encrypted")}
+	require.NoError(t, r.Capture(ctx, g, s))
+	for i, rv := range []string{"20", "21", "22", "23", "24"} {
+		items, err := json.Marshal([]resources.EditReceipt{{Action: "edit", Kind: "Service", Name: "api", UID: uid.String(), AfterVersion: rv, Fields: []string{"port:0/port"}}})
+		require.NoError(t, err)
+		record := resources.ResourceSubmission{ID: uuid.New(), ActorID: uuid.MustParse(actor.ID), TeamID: g.Team, NamespaceUID: g.UID, Namespace: g.Namespace, Items: string(items), Status: "updated"}
+		switch i {
+		case 2:
+			record.TeamID = uuid.New()
+		case 3:
+			record.NamespaceUID = uuid.New()
+		case 4:
+			record.Status = "failed"
+		}
+		require.NoError(t, db.Create(&record).Error)
+	}
+	result, err := r.ReadHistory(ctx, g, "services", "api", uid, 0, now)
+	require.NoError(t, err)
+	require.Len(t, result.Versions, 1)
+	require.NotNil(t, result.Versions[0].Edit)
+	require.Equal(t, "20", result.Versions[0].Edit.Version)
+	require.NotEmpty(t, result.Versions[0].Edit.Actor)
+	require.Len(t, result.Unobserved, 1)
+	require.Equal(t, "21", result.Unobserved[0].Version)
+	require.NoError(t, r.RemoveObject(ctx, g, s.Kind, uid, now))
+	result, err = r.ReadHistory(ctx, g, "services", "api", uid, 0, now.AddDate(0, 0, 7))
+	require.NoError(t, err)
+	require.Empty(t, result.Unobserved)
+}
 
 func TestHistoryRetention(t *testing.T) {
 	db := newTestDB(t)

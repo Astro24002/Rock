@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +35,7 @@ type HistoryStore interface {
 	MarkMissing(context.Context, Grant, string, map[uuid.UUID]bool, time.Time) error
 	RemoveObject(context.Context, Grant, string, uuid.UUID, time.Time) error
 	ReadHistory(context.Context, Grant, string, string, uuid.UUID, uint64, time.Time) (HistoryResult, error)
+	SnapshotPayload(context.Context, string, uint64) ([]byte, error)
 	PruneHistory(context.Context, time.Time) error
 }
 
@@ -43,26 +46,51 @@ type History struct {
 }
 
 type Snapshot struct {
-	ID              uint64    `json:"id,string" gorm:"primaryKey"`
-	Scope           string    `json:"-" gorm:"index"`
-	Digest          string    `json:"-"`
-	ResourceVersion string    `json:"resourceVersion"`
-	ObservedAt      time.Time `json:"observed_at"`
-	Manager         string    `json:"manager,omitempty"`
-	Origin          string    `json:"origin"`
-	KeyID           string    `json:"-"`
-	Ciphertext      []byte    `json:"-"`
-	Kind            string    `json:"-" gorm:"-"`
-	Name            string    `json:"-" gorm:"-"`
-	UID             uuid.UUID `json:"-" gorm:"-"`
+	ID              uint64       `json:"id,string" gorm:"primaryKey"`
+	Scope           string       `json:"-" gorm:"index"`
+	Digest          string       `json:"-"`
+	ResourceVersion string       `json:"resourceVersion"`
+	ObservedAt      time.Time    `json:"observed_at"`
+	Manager         string       `json:"manager,omitempty"`
+	Origin          string       `json:"origin"`
+	KeyID           string       `json:"-"`
+	Ciphertext      []byte       `json:"-"`
+	Kind            string       `json:"-" gorm:"-"`
+	Name            string       `json:"-" gorm:"-"`
+	UID             uuid.UUID    `json:"-" gorm:"-"`
+	Edit            *HistoryEdit `json:"edit,omitempty" gorm:"-"`
+	Diverged        []string     `json:"diverged,omitempty" gorm:"-"`
 }
 
 func (Snapshot) TableName() string { return "resource_snapshots" }
 
 type HistoryResult struct {
-	Versions  []Snapshot `json:"versions"`
-	DeletedAt *time.Time `json:"deleted_at,omitempty"`
-	YAML      string     `json:"yaml,omitempty"`
+	Versions   []Snapshot    `json:"versions"`
+	Unobserved []HistoryEdit `json:"unobserved,omitempty"`
+	Incomplete bool          `json:"comparison_incomplete,omitempty"`
+	DeletedAt  *time.Time    `json:"deleted_at,omitempty"`
+	YAML       string        `json:"yaml,omitempty"`
+}
+
+// Receipts contain field names only. Actual values remain in encrypted snapshots.
+type EditReceipt struct {
+	Action        string   `json:"action"`
+	Kind          string   `json:"kind"`
+	Name          string   `json:"name"`
+	UID           string   `json:"uid"`
+	Section       string   `json:"section"`
+	BeforeVersion string   `json:"beforeVersion"`
+	AfterVersion  string   `json:"afterVersion,omitempty"`
+	Fields        []string `json:"fields,omitempty"`
+	Managers      []string `json:"managers,omitempty"`
+}
+
+type HistoryEdit struct {
+	Actor    string    `json:"actor"`
+	At       time.Time `json:"at"`
+	Version  string    `json:"resourceVersion"`
+	Fields   []string  `json:"fields,omitempty"`
+	Managers []string  `json:"managers,omitempty"`
 }
 
 func HistoryScope(g Grant, kind, name string, uid uuid.UUID) string {
@@ -102,28 +130,25 @@ func (h *History) Read(ctx context.Context, team uuid.UUID, ns, kind, name strin
 			return HistoryResult{}, err
 		}
 		result, err := h.Store.ReadHistory(ctx, g, kind, name, uid, version, time.Now().UTC())
-		if err != nil || version == 0 {
+		if err != nil {
 			return result, err
+		}
+		if version == 0 {
+			h.compareEdits(ctx, &result)
+			return result, nil
 		}
 		if len(result.Versions) != 1 || kind == "secrets" || kind == "pods" {
 			return HistoryResult{}, ErrChanged
 		}
 		s := result.Versions[0]
 		s.Scope = HistoryScope(g, kind, name, uid)
-		payload, err := h.Vault.OpenSnapshot(s.binding(), credential.Envelope{KeyID: s.KeyID, Ciphertext: s.Ciphertext})
+		raw, err := h.openSnapshot(s)
 		if err != nil {
 			return HistoryResult{}, ErrUnavailable
 		}
-		defer clear(payload)
-		r, err := gzip.NewReader(bytes.NewReader(payload))
-		if err != nil {
-			return HistoryResult{}, ErrUnavailable
-		}
-		defer r.Close()
-		raw, err := io.ReadAll(io.LimitReader(r, (8<<20)+1))
 		defer clear(raw)
 		var doc objectMap
-		if err != nil || len(raw) > 8<<20 || yaml.Unmarshal(raw, &doc) != nil {
+		if yaml.Unmarshal(raw, &doc) != nil {
 			return HistoryResult{}, ErrUnavailable
 		}
 		var out bytes.Buffer
@@ -135,6 +160,82 @@ func (h *History) Read(ctx context.Context, team uuid.UUID, ns, kind, name strin
 		result.YAML = out.String()
 		return result, nil
 	})
+}
+
+func (h *History) openSnapshot(s Snapshot) ([]byte, error) {
+	payload, err := h.Vault.OpenSnapshot(s.binding(), credential.Envelope{KeyID: s.KeyID, Ciphertext: s.Ciphertext})
+	if err != nil {
+		return nil, err
+	}
+	defer clear(payload)
+	r, err := gzip.NewReader(bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	raw, err := io.ReadAll(io.LimitReader(r, (8<<20)+1))
+	if err != nil || len(raw) > 8<<20 {
+		clear(raw)
+		return nil, ErrUnavailable
+	}
+	return raw, nil
+}
+
+// Walk observed versions oldest first. Never infer the actor from managedFields,
+// or write an expected value back to the cluster. Stop tracking a field at its first divergence.
+func (h *History) compareEdits(ctx context.Context, result *HistoryResult) {
+	expected := make(map[string]string)
+	for i := len(result.Versions) - 1; i >= 0; i-- {
+		s := &result.Versions[i]
+		if len(expected) == 0 && (s.Edit == nil || len(s.Edit.Fields) == 0 || i == 0) {
+			continue
+		}
+		values, err := h.snapshotSections(ctx, *s)
+		if err != nil {
+			result.Incomplete = true
+			clear(expected)
+			continue
+		}
+		read := func(field string) (string, bool) {
+			section, key, _ := strings.Cut(field, "/")
+			value, ok := values[section].Values[key]
+			return value, ok
+		}
+		// A subsequent explicit Rock edit supersedes the earlier intent for that field.
+		if s.Edit != nil {
+			for _, field := range s.Edit.Fields {
+				delete(expected, field)
+				if value, ok := read(field); ok {
+					expected[field] = value
+				}
+			}
+		}
+		for field, want := range expected {
+			if got, ok := read(field); !ok || got != want {
+				s.Diverged = append(s.Diverged, field)
+				delete(expected, field)
+			}
+		}
+		slices.Sort(s.Diverged)
+	}
+}
+
+func (h *History) snapshotSections(ctx context.Context, s Snapshot) (map[string]EditSection, error) {
+	data, err := h.Store.SnapshotPayload(ctx, s.Scope, s.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.Ciphertext = data
+	raw, err := h.openSnapshot(s)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	var doc objectMap
+	if err = json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	return sectionIndex(doc), nil
 }
 
 // managedFields is only a client-supplied hint, never an authenticated actor.

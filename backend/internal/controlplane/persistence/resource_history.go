@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -129,15 +130,24 @@ func (r *Repository) ReadHistory(ctx context.Context, g resources.Grant, kind, n
 	scope := resources.HistoryScope(g, kind, name, uid)
 	db := r.db.WithContext(ctx)
 	var head resourceHead
-	if err := db.Where("scope=? AND (removed_at IS NULL OR removed_at>?)", scope, now.AddDate(0, 0, -p.DeletedDays)).Find(&head).Error; err != nil || head.Scope == "" {
+	deletedCutoff := now.AddDate(0, 0, -p.DeletedDays)
+	if err := db.Where("scope=?", scope).Find(&head).Error; err != nil || head.RemovedAt != nil && !head.RemovedAt.After(deletedCutoff) {
 		return result, err
 	}
 	result.DeletedAt = head.RemovedAt
-	q := db.Model(&resources.Snapshot{}).Where("scope=? AND observed_at>?", scope, now.AddDate(0, 0, -p.Days)).Order("id DESC").Limit(p.Versions)
+	since := now.AddDate(0, 0, -p.Days)
+	q := db.Model(&resources.Snapshot{}).Where("scope=? AND observed_at>?", scope, since).Order("id DESC").Limit(p.Versions)
 	if err := q.Omit("ciphertext").Find(&result.Versions).Error; err != nil {
 		return result, err
 	}
 	if version == 0 {
+		// Without a head we cannot distinguish an unobserved edit from an expired deletion.
+		if head.Scope == "" {
+			since = deletedCutoff
+		}
+		if err := attachEdits(db, g, kind, name, uid, since, p.Versions, &result); err != nil {
+			return result, err
+		}
 		return result, nil
 	}
 	for _, v := range result.Versions {
@@ -148,6 +158,57 @@ func (r *Repository) ReadHistory(ctx context.Context, g resources.Grant, kind, n
 		}
 	}
 	return result, resources.ErrChanged
+}
+
+func (r *Repository) SnapshotPayload(ctx context.Context, scope string, id uint64) ([]byte, error) {
+	var s resources.Snapshot
+	err := r.db.WithContext(ctx).Select("ciphertext").Where("scope=? AND id=?", scope, id).Take(&s).Error
+	return s.Ciphertext, err
+}
+
+func attachEdits(db *gorm.DB, g resources.Grant, kind, name string, uid uuid.UUID, since time.Time, limit int, result *resources.HistoryResult) error {
+	label := map[string]string{"deployments": "Deployment", "services": "Service", "ingresses": "Ingress"}[kind]
+	if label == "" {
+		return nil
+	}
+	var rows []struct {
+		Items, ActorID, DisplayName string
+		UpdatedAt                   time.Time
+	}
+	// Use the team/time index and narrow to this UID before parsing the safe receipt.
+	err := db.Table("resource_submissions AS s").Select("s.items,s.actor_id,s.updated_at,u.display_name").Joins("LEFT JOIN users AS u ON u.id=s.actor_id").
+		Where("s.team_id=? AND s.namespace_uid=? AND s.namespace=? AND s.status='updated'", g.Team, g.UID, g.Namespace).
+		Where("s.created_at>? AND s.updated_at>? AND s.items LIKE ?", since.Add(-5*time.Minute), since, `%"uid":"`+uid.String()+`"%`).
+		Order("s.updated_at DESC").Limit(limit).Scan(&rows).Error
+	if err != nil {
+		return err
+	}
+	observed := make(map[string]*resources.Snapshot)
+	for i := range result.Versions {
+		s := &result.Versions[i]
+		observed[s.ResourceVersion] = s
+	}
+	for _, row := range rows {
+		var items []resources.EditReceipt
+		if json.Unmarshal([]byte(row.Items), &items) != nil || len(items) != 1 {
+			continue
+		}
+		r := items[0]
+		if r.Action != "edit" || r.Kind != label || r.Name != name || r.UID != uid.String() || r.AfterVersion == "" {
+			continue
+		}
+		actor := row.DisplayName
+		if actor == "" {
+			actor = row.ActorID
+		}
+		edit := resources.HistoryEdit{Actor: actor, At: row.UpdatedAt, Version: r.AfterVersion, Fields: r.Fields, Managers: r.Managers}
+		if s := observed[r.AfterVersion]; s != nil {
+			s.Edit = &edit
+		} else if len(result.Versions) < limit || row.UpdatedAt.After(result.Versions[limit-1].ObservedAt) {
+			result.Unobserved = append(result.Unobserved, edit)
+		}
+	}
+	return nil
 }
 
 func (r *Repository) PruneHistory(ctx context.Context, now time.Time) error {

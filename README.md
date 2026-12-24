@@ -4,7 +4,7 @@
 
 Rock is a web console for teams to build, deliver, and operate applications. Follow a Git commit through CI and verification to the exact image running in Kubernetes, or start with an unhealthy instance and trace it back to the release that changed it.
 
-[Release v0.3.1](https://github.com/Astro24002/Rock/releases/tag/v0.3.1) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
+[Release v0.4.0](https://github.com/Astro24002/Rock/releases/tag/v0.4.0) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
 
 ## From commit to running application
 
@@ -39,42 +39,26 @@ Use `make controlplane-dev-status` or `make controlplane-dev-logs` to troublesho
 
 ## Deploy with Helm
 
-One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. See the [v0.3.1 release notes](docs/rock/releases/v0.3.1.md) for the Chart and Linux amd64 image.
+One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. See the [v0.4.0 release notes](docs/rock/releases/v0.4.0.md) for the Chart and Linux amd64 image.
 
 Preview the manifests without modifying a cluster:
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.3.1 --namespace rock
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.0 --namespace rock
 ```
 
-The v0.3.1 chart bundles MariaDB by default for new installations. Set `mariadb.enabled=false` to use your own database **and when upgrading from v0.3.0 or earlier**. Follow the [stable Helm guide](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md) to prepare Secrets and storage. Bootstrap only an empty database.
-
-[v0.3.2-rc.2](docs/rock/releases/v0.3.2-rc.2.md) supports an explicit private IPv4 HTTP `publicOrigin` for trusted test networks. Upgrade both the Chart and server. Use HTTPS in production. The bundled MariaDB 12.3.2 requires a logical restore into a **new volume** when moving from the v0.3.1 bundled 13.1.2 database. Do not downgrade in place.
-
-[v0.3.2-rc.3](docs/rock/releases/v0.3.2-rc.3.md) initializes `admin` on an empty Helm install without an administrator Secret. Restrict access to the installer until the first password change. Existing accounts are unchanged. The server gets its own projected ServiceAccount token, without new RBAC grants.
-
-[v0.3.2-rc.4](docs/rock/releases/v0.3.2-rc.4.md) sets the default container for `kubectl` and fixes stale ServiceAccount references when rolling back to rc.2.
-
-[v0.4.0-rc.2](docs/rock/releases/v0.4.0-rc.2.md) shows **Runtime → Resource Management** alongside Headlamp. The native workspace uses Rock's ServiceAccount and [namespace grants and RBAC](charts/rock/README.md#原生资源只读访问). Without grants it shows setup information. Pod logs and Secret metadata are opt-in per namespace. Server logs go to stdout as timestamped JSON; set Helm `logLevel` to `debug`, `info` (default), `warn` or `error`.
-
-[v0.4.0-rc.3](docs/rock/releases/v0.4.0-rc.3.md) adds a fixed Kubernetes directory, filtered namespace events with UID-based navigation, and on-demand delivery links. The main navigation remembers each user's preference. `publicOrigin` now defaults to empty; set an explicit HTTPS origin for production.
+New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an external database. Follow the [Helm guide](charts/rock/README.md) to prepare Secrets, storage and an HTTPS origin. Bootstrap only an empty database and restrict access until the initial administrator changes the password.
 
 > [!WARNING]
-With schema 54, self-registration is disabled. Platform admins belong to **平台管理** and create users with an initial business team and roles. Team admins can add existing users by email. Set your default team in **个人设置 → 我的团队**. It changes the login destination, not permissions.
+> Back up the database, Helm values and credential keyring before upgrading to schema 58. **Do not downgrade the bundled v0.3.1 MariaDB 13.1.2 volume in place.** [Restore a logical backup into a new volume](charts/rock/README.md#从-v031-内置库迁移) first. RC.9 already uses schema 58.
 
-[v0.4.0-rc.4](docs/rock/releases/v0.4.0-rc.4.md) (schema 55): assign Kubernetes namespaces in **Platform Administration → Namespaces** and bind them to environments in **Team Management → Environments**. Rock stores grants in its database. Team changes never modify Kubernetes RBAC. Keep the [legacy policy mount](charts/rock/README.md#原生资源只读访问) for the first upgrade only.
+## Kubernetes resource management
 
-**[v0.4.0-rc.5](docs/rock/releases/v0.4.0-rc.5.md):** [Team roles](docs/rock/resource-workspace.md#权限边界) replace per-namespace switches for existing and new grants. All four roles can view Pod logs. Viewers cannot access Secrets or ConfigMaps; other roles see metadata only. Only admins and developers can preflight and create resources. Review namespace assignments and ServiceAccount permissions before upgrading.
+Open **运行环境 → 资源管理** for namespace topology, wide tables, workload details, events and container logs. Compare configuration history, preview changes with Kubernetes dry-run and confirm selected Deployment, ClusterIP Service or Ingress edits. Managed resources may be overwritten by another controller. Rock records observed changes without reapplying the edit.
 
-**[v0.4.0-rc.6](docs/rock/releases/v0.4.0-rc.6.md):** Explore a namespace overview and resource map, open standalone resource details, and follow a Deployment to its Pods. The Pod log viewer supports current and previous instances, search, filtering and a five-second refresh interval. No database migration from RC.5 is required.
-
-**[v0.4.0-rc.7](docs/rock/releases/v0.4.0-rc.7.md):** Pod logs stream the last 200 lines by default (up to 5,000). Review namespace grants before upgrading: non-viewers can read ConfigMap contents. Only team admins and developers can see Secret keys and reveal a single decoded value after password and CAPTCHA verification. No database migration from RC.6 is required.
-
-**[v0.4.0-rc.8](docs/rock/releases/v0.4.0-rc.8.md):** Resource lists use Kubernetes wide columns. Ingress forms suggest classes, Services and ports. Review grants before upgrading: all four roles can read event messages and sources for authorized resources. Live YAML omits `metadata.managedFields` but exposes annotations and literal environment variables on non-Secret objects. Secret values remain masked. No database migration from RC.7 is required.
-
-**[v0.4.0-rc.9](docs/rock/releases/v0.4.0-rc.9.md):** Compare resource snapshots and edit selected Deployment, ClusterIP Service and Ingress fields with Kubernetes dry-run and explicit confirmation. YAML remains read-only. Back up the database and credential keyring before migrating from schema 56 to 58. Review namespace grants: encrypted snapshots may contain ConfigMap data and literal environment variables.
-
-> Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. In compatibility mode **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
+- Platform admins create users and assign namespaces to teams. Team admins add existing users and bind namespaces to environments. Team roles and grants are stored in Rock, not in per-user Kubernetes bindings.
+- Review [ServiceAccount permissions](charts/rock/README.md#原生资源只读访问) and [data visibility](docs/rock/resource-workspace.md#权限边界). The chart binds namespace admin in the installation namespace by default. Keep it separate from team workloads.
+- The native workspace does not need Headlamp. Its optional compatibility proxy uses **one shared Kubernetes identity** outside Rock's team grants. Leave it unconfigured unless all users are trusted.
 
 ## Optional development sandboxes
 

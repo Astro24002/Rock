@@ -24,7 +24,7 @@ const options=computed(()=>{
 })
 function setValue(value:string) {
   if (props.field==='IMAGE_DIGEST') value=value.trim().replace(/^@/,'')
-  if (props.field==='IMAGE_DIGEST' || props.field==='IMAGE_TAG') delete edit.keptTags[props.section]
+  if (props.field==='IMAGE_TAG' && draft.value.IMAGE_TAG!==value) draft.value.IMAGE_DIGEST=''
   if (props.field==='service' && draft.value.service!==value) draft.value.servicePort=''
   draft.value[props.field]=value
   edit.error=''

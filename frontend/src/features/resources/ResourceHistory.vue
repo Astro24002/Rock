@@ -5,18 +5,27 @@ import { compareYaml } from './historyDiff'
 import { useSession } from '../../app/session'
 import { message } from '../../api/client'
 
+interface Edit {actor:string; at:string; resourceVersion:string; fields?:string[]; managers?:string[]}
 interface Version {
   id:string
   observed_at:string
   resourceVersion:string
   manager?:string
   origin:'LIST'|'ADDED'|'MODIFIED'
+  edit?:Edit
+  diverged?:string[]
 }
-export interface HistoryData { versions:Version[]; deleted_at?:string }
+export interface HistoryData { versions:Version[]; deleted_at?:string; unobserved?:Edit[]; comparison_incomplete?:boolean }
 const props = defineProps<{history:HistoryData; path:string; kind:string; name:string}>()
 const session = useSession()
 const names = {LIST:'基线 / 补采', ADDED:'新增', MODIFIED:'变更'}
 const metadataOnly = ['pods','secrets'].includes(props.kind)
+function fieldName(field:string) {
+  const [section,key]=field.split('/')
+  if (section==='replicas') return 'spec.replicas'
+  if (section.startsWith('image:') || section.startsWith('resources:')) return section.split(':')[1]+ ' · '+key
+  return section+' · '+key
+}
 const dialog = ref<HTMLDialogElement>()
 const scroll = ref<HTMLElement>()
 const selected = ref<Version>()
@@ -67,19 +76,37 @@ onBeforeUnmount(close)
 <template>
   <section aria-label="资源变更历史" class="resource-history">
     <p v-if="history.deleted_at">Deleted（已删除） {{ timestamp(history.deleted_at) }}</p>
-    <p v-if="!history.versions.length" class="resource-state">暂无保留的变更记录。</p>
-    <template v-else>
+    <p v-if="history.comparison_incomplete" class="history-note">部分历史快照无法读取，无法完整判断已提交字段的变化。</p>
+    <p v-for="edit in history.unobserved" :key="edit.resourceVersion" class="history-note">
+      {{ timestamp(edit.at) }} · Rock 提交 · {{ edit.actor }} · RV {{ edit.resourceVersion }} · 集群已接受，暂无对应快照
+      <code v-if="edit.fields?.length">{{ edit.fields.map(fieldName).join('、') }}</code>
+    </p>
+    <p v-if="!history.versions.length && !history.unobserved?.length" class="resource-state">暂无保留的变更记录。</p>
+    <template v-if="history.versions.length">
       <p v-if="metadataOnly" class="resource-gloss">{{ kind==='pods' ? 'Pod 仅记录生命周期。' : 'Secret 仅记录变更时间和资源版本，不保存字段内容。' }}</p>
       <table aria-label="历史版本">
         <thead><tr>
           <th>Observed<span class="resource-gloss">（采集时间）</span></th>
           <th>Type<span class="resource-gloss">（类型）</span></th>
-          <th v-if="!metadataOnly">manager<span class="resource-gloss">（推测来源）</span></th>
+          <th v-if="!metadataOnly">Source<span class="resource-gloss">（来源）</span></th>
           <th>resourceVersion</th><th v-if="!metadataOnly">操作</th>
         </tr></thead>
         <tbody><tr v-for="(v,i) in history.versions" :key="v.id" :class="{'container-selected':selected?.id===v.id}">
           <td><time :datetime="v.observed_at" :title="v.observed_at">{{ timestamp(v.observed_at) }}</time></td>
-          <td>{{ names[v.origin] }}</td><td v-if="!metadataOnly">{{ v.manager || '未知' }}</td><td>{{ v.resourceVersion }}</td>
+          <td class="history-kind">
+            <span v-if="v.edit" class="history-user">Rock 提交</span>
+            <span v-else-if="!v.diverged?.length">{{ names[v.origin] }}</span>
+            <code v-if="v.edit?.fields?.length">{{ v.edit.fields.map(fieldName).join('、') }}</code>
+            <template v-if="v.diverged?.length">
+              <span class="history-diverged">与提交值不一致</span>
+              <code>{{ v.diverged.map(fieldName).join('、') }}</code>
+            </template>
+          </td>
+          <td v-if="!metadataOnly" class="history-source">
+            <template v-if="v.edit"><strong>{{ v.edit.actor }}</strong><small v-if="v.edit.managers?.length">已确认覆盖风险 · {{ v.edit.managers.join('、') }}</small></template>
+            <template v-else-if="v.manager">{{ v.manager }}<small>推测来源</small></template>
+            <template v-else>未知</template>
+          </td><td>{{ v.resourceVersion }}</td>
           <td v-if="!metadataOnly">
             <button class="text-link" :aria-label="'查看历史 YAML ' + timestamp(v.observed_at)" @click="inspect(v)"><FileCode2 :size="14"/> YAML</button>
             <button v-if="history.versions[i+1]" class="text-link" @click="inspect(v,history.versions[i+1])"><GitCompare :size="14"/> 对比上一条</button>

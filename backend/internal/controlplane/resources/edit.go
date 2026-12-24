@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,8 +19,7 @@ import (
 )
 
 var (
-	ErrManaged     = errors.New("managed resource")
-	ErrScaled      = errors.New("replicas controlled by autoscaler")
+	ErrUnconfirmed = errors.New("overwrite risk not acknowledged")
 	ErrUnsafeImage = errors.New("unsafe pod identity or mounts")
 	ErrNoChange    = errors.New("no effective change")
 	ErrBackend     = errors.New("ingress backend not found")
@@ -27,7 +27,7 @@ var (
 
 type EditStore interface {
 	SubmissionStore
-	CheckUnclaimed(context.Context, string, string, string) error
+	DeliveryClaimed(context.Context, string, string, string) (bool, error)
 }
 
 type Editor struct {
@@ -41,11 +41,12 @@ type EditTarget struct {
 }
 
 type EditRequest struct {
-	Version string            `json:"resourceVersion"`
-	Section string            `json:"section"`
-	Values  map[string]string `json:"values"`
-	Changes []FieldChange     `json:"changes,omitempty"`
-	PlanID  *uuid.UUID        `json:"plan_id,omitempty"`
+	Version     string            `json:"resourceVersion"`
+	Section     string            `json:"section"`
+	Values      map[string]string `json:"values"`
+	Changes     []FieldChange     `json:"changes,omitempty"`
+	PlanID      *uuid.UUID        `json:"plan_id,omitempty"`
+	Acknowledge bool              `json:"acknowledge_overwrite,omitempty"`
 }
 
 type FieldChange struct {
@@ -62,6 +63,7 @@ type SectionDiff struct {
 type EditResult struct {
 	Version  string            `json:"resourceVersion"`
 	Helm     bool              `json:"helm,omitempty"`
+	Managers []string          `json:"managers,omitempty"`
 	Sections []EditSection     `json:"sections,omitempty"`
 	Before   map[string]string `json:"before,omitempty"`
 	After    map[string]string `json:"after,omitempty"`
@@ -76,10 +78,34 @@ func (t EditTarget) matches(obj objectMap) bool {
 	return ok && ref.collection == t.Collection && obj["apiVersion"] == ref.version && meta["uid"] == t.UID.String() && meta["namespace"] == t.Namespace && meta["name"] == t.Name && meta["deletionTimestamp"] == nil
 }
 
-func managed(meta objectMap) bool {
+func (result *EditResult) addManager(name string) {
+	if !slices.Contains(result.Managers, name) {
+		result.Managers = append(result.Managers, name)
+	}
+}
+
+func (result *EditResult) detectManagers(meta objectMap) {
 	labels, annotations := child(meta, "labels"), child(meta, "annotations")
 	manager := strings.ToLower(fieldText(labels["app.kubernetes.io/managed-by"]))
-	return meta["name"] == "rock-server" || labels["app.kubernetes.io/name"] == "rock" || labels["rock.dev/binding-id"] != nil || manager == "rock" || manager == "argocd" || labels["argocd.argoproj.io/instance"] != nil || annotations["argocd.argoproj.io/tracking-id"] != nil || len(objects(meta, "ownerReferences")) > 0
+	if meta["name"] == "rock-server" || labels["app.kubernetes.io/name"] == "rock" || manager == "rock" {
+		result.addManager("Rock")
+	}
+	if labels["rock.dev/binding-id"] != nil {
+		result.addManager("Rock Delivery")
+	}
+	if manager == "argocd" || labels["argocd.argoproj.io/instance"] != nil || annotations["argocd.argoproj.io/tracking-id"] != nil {
+		result.addManager("Argo CD")
+	}
+	if manager == "helm" || annotations["meta.helm.sh/release-name"] != nil {
+		result.Helm = true
+		result.addManager("Helm")
+	}
+	if manager != "" && manager != "helm" && manager != "argocd" && manager != "rock" {
+		result.addManager(fieldText(labels["app.kubernetes.io/managed-by"]))
+	}
+	if len(objects(meta, "ownerReferences")) > 0 {
+		result.addManager("ownerReferences")
+	}
 }
 
 func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, recheck func() error) (EditResult, error) {
@@ -117,10 +143,17 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 		return empty, ErrChanged
 	}
 	template := child(child(obj, "spec"), "template")
-	if managed(meta) || managed(child(template, "metadata")) {
-		return empty, ErrManaged
-	}
+	result := EditResult{Version: rv}
+	result.detectManagers(meta)
+	result.detectManagers(child(template, "metadata"))
 	kind := obj["kind"].(string)
+	claimed, err := e.Store.DeliveryClaimed(ctx, ns, kind, t.Name)
+	if err != nil {
+		return empty, err
+	}
+	if claimed {
+		result.addManager("Rock Delivery")
+	}
 	check := func() error {
 		if err := c.verify(ctx, ns, g.UID); err != nil {
 			return err
@@ -132,12 +165,15 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 		if current.UID != g.UID || current.Revision != g.Revision || current.Namespace != ns || current.Team != t.Team {
 			return ErrDenied
 		}
-		if err = e.Store.CheckUnclaimed(ctx, ns, kind, t.Name); err != nil {
+		currentClaim, err := e.Store.DeliveryClaimed(ctx, ns, kind, t.Name)
+		if err != nil {
 			return err
+		}
+		if currentClaim != claimed {
+			return ErrChanged
 		}
 		return recheck()
 	}
-	result := EditResult{Version: rv, Helm: child(meta, "labels")["app.kubernetes.io/managed-by"] == "Helm" || child(meta, "annotations")["meta.helm.sh/release-name"] != nil}
 	if input == nil {
 		if err = check(); err != nil {
 			return empty, err
@@ -148,6 +184,15 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 	keys, changes, err := c.prepareChanges(ctx, t, obj, input)
 	if err != nil {
 		return empty, err
+	}
+	if slices.Contains(keys, "replicas") {
+		scaled, err := c.checkScale(ctx, t.Namespace, t.Name)
+		if err != nil {
+			return empty, err
+		}
+		if scaled {
+			result.addManager("HPA")
+		}
 	}
 	if err = check(); err != nil {
 		return empty, err
@@ -160,6 +205,11 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 	}
 	if !t.matches(preview) {
 		return empty, ErrChanged
+	}
+	result.detectManagers(child(preview, "metadata"))
+	result.detectManagers(child(child(child(preview, "spec"), "template"), "metadata"))
+	if input.PlanID != nil && len(result.Managers) > 0 && !input.Acknowledge {
+		return empty, ErrUnconfirmed
 	}
 	before, after := sectionIndex(obj), sectionIndex(preview)
 	for _, key := range keys {
@@ -184,8 +234,16 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 		id = *input.PlanID
 	}
 	// Bind both the intended change and the admitted values to the single-use receipt.
-	data, _ := json.Marshal([]any{"edit/v2", id, path, keys, ops, changes, result})
-	item := map[string]string{"action": "edit", "kind": kind, "name": t.Name, "uid": t.UID.String(), "section": strings.Join(keys, ","), "beforeVersion": rv}
+	data, _ := json.Marshal([]any{"edit/v3", id, path, keys, ops, changes, result})
+	item := EditReceipt{Action: "edit", Kind: kind, Name: t.Name, UID: t.UID.String(), Section: strings.Join(keys, ","), BeforeVersion: rv, Managers: result.Managers}
+	for _, diff := range result.Diffs {
+		for key, value := range diff.After {
+			if diff.Before[key] != value {
+				item.Fields = append(item.Fields, diff.Section+"/"+key)
+			}
+		}
+	}
+	slices.Sort(item.Fields)
 	items, _ := json.Marshal([]any{item})
 	record := ResourceSubmission{ID: id, TeamID: t.Team, ActorID: t.Actor, MembershipID: t.Member, Namespace: ns, NamespaceUID: g.UID, Revision: g.Revision, Digest: fmt.Sprintf("%x", sha256.Sum256(data)), Status: "checked", Items: string(items)}
 	if input.PlanID == nil {
@@ -208,7 +266,7 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 				err = ErrUnavailable
 			} else {
 				status = "updated"
-				item["afterVersion"] = version
+				item.AfterVersion = version
 				result = EditResult{Version: version}
 			}
 		}
@@ -253,10 +311,6 @@ func (c *connection) prepareChanges(ctx context.Context, t EditTarget, obj objec
 		case strings.HasPrefix(s.Key, "image:"):
 			if !safeImageTarget(child(child(obj, "spec"), "template")) {
 				return nil, nil, ErrUnsafeImage
-			}
-		case s.Key == "replicas":
-			if err = c.checkScale(ctx, t.Namespace, t.Name); err != nil {
-				return nil, nil, err
 			}
 		case strings.HasPrefix(s.Key, "route:"):
 			values := maps.Clone(s.Values)
@@ -307,7 +361,7 @@ func (c *connection) patchFields(ctx context.Context, path string, body []byte, 
 	return nil, ErrUnavailable
 }
 
-func (c *connection) checkScale(ctx context.Context, ns, name string) error {
+func (c *connection) checkScale(ctx context.Context, ns, name string) (bool, error) {
 	path := "/apis/autoscaling/v2/namespaces/" + ns + "/horizontalpodautoscalers?limit=100"
 	next := path
 	for range 50 {
@@ -318,23 +372,23 @@ func (c *connection) checkScale(ctx context.Context, ns, name string) error {
 			}
 		}
 		if err := c.get(ctx, next, "application/json", &list); err != nil {
-			return err
+			return false, err
 		}
 		if list.Items == nil {
-			return ErrUnavailable
+			return false, ErrUnavailable
 		}
 		for _, item := range list.Items {
 			ref := item.Spec.ScaleTargetRef
 			if strings.EqualFold(ref.Kind, "Deployment") && ref.Name == name {
-				return ErrScaled
+				return true, nil
 			}
 		}
 		if list.Metadata.Continue == "" {
-			return nil
+			return false, nil
 		}
 		next = path + "&continue=" + url.QueryEscape(list.Metadata.Continue)
 	}
-	return ErrLimit
+	return false, ErrLimit
 }
 
 func (c *connection) checkBackend(ctx context.Context, ns string, values map[string]string) error {

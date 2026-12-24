@@ -166,6 +166,9 @@ if [[ ${ROCK_DRILL_CREATE:-0} == 1 ]]; then
   [[ $(sql "SELECT COUNT(*) FROM resource_submissions WHERE status='created' AND namespace='$ns' AND items NOT LIKE '%original%'") == 3 ]]
   unset ROCK_DRILL_CREATE
 fi
+if [[ ${ROCK_DRILL_OVERWRITE:-0} == 1 && ${ROCK_DRILL_EDITS:-0} == 1 ]]; then
+  k label service drill-service app.kubernetes.io/managed-by=Helm
+fi
 unset ROCK_DRILL_ASSIGN
 if ((schema >= 57)); then
   history_count() {
@@ -204,6 +207,9 @@ if [[ ${ROCK_DRILL_EDITS:-0} == 1 && ${ROCK_DRILL_HISTORY:-0} == 1 ]]; then
   k get service drill-service -o json | jq -e '.spec.ports[0].targetPort==9081 and .spec.ports[0].port==8080' >/dev/null
   k get ingress drill-ingress -o json | jq -e '.spec.rules[0].http.paths[0] | .path=="/edited" and .backend.service.name=="drill-service"' >/dev/null
   [[ $(sql "SELECT COUNT(*) FROM resource_submissions WHERE status='updated' AND namespace='$ns' AND items NOT LIKE '%private-drill-%' AND items NOT LIKE '%example.invalid%' AND digest=''") == 3 ]]
+  if [[ ${ROCK_DRILL_OVERWRITE:-0} == 1 ]]; then
+    k patch service drill-service --type=json --field-manager=drill-controller -p='[{"op":"replace","path":"/spec/ports/0/targetPort","value":9080}]'
+  fi
 fi
 [[ $(audit_count "$adminID" "$newUID" read) -gt 0 ]]
 [[ $(audit_count "$adminID" "$oldUID" denied) -ge 2 ]]
@@ -231,6 +237,9 @@ for role in admin developer release_manager viewer; do
   [[ $(audit_count "$actor" "$newUID" "$outcome") -eq $((before+1)) ]]
   echo "Audit: $role $outcome on $newUID"
 done
+if [[ ${ROCK_DRILL_OVERWRITE:-0} == 1 && ${ROCK_DRILL_EDITS:-0} == 1 ]]; then
+  [[ $(k get service drill-service -o jsonpath='{.spec.ports[0].targetPort}') == 9080 ]]
+fi
 if [[ ${ROCK_DRILL_ROLE_CREATE:-0} == 1 ]]; then
   for role in admin developer; do k get configmap "role-$role" -o name; done
   [[ -z $(k get configmap role-release-manager role-viewer --ignore-not-found -o name) ]]

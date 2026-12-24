@@ -22,6 +22,44 @@ type historyRecorder struct {
 	seen    map[uuid.UUID]bool
 }
 
+func (r *historyRecorder) SnapshotPayload(_ context.Context, scope string, id uint64) ([]byte, error) {
+	for _, s := range r.rows {
+		if s.Scope == scope && s.ID == id {
+			return s.Ciphertext, nil
+		}
+	}
+	return nil, ErrChanged
+}
+
+func TestHistoryDivergenceOnlyForEditedFields(t *testing.T) {
+	vault, err := credential.NewVault(credential.Keyring{ActiveKeyID: "test", Keys: map[string][]byte{"test": bytes.Repeat([]byte{1}, 32)}, IdempotencyKey: make([]byte, 32)})
+	require.NoError(t, err)
+	store := &historyRecorder{}
+	h := History{Store: store, Vault: vault}
+	result := HistoryResult{}
+	for i, port := range []int{80, 80, 81, 82, 83} {
+		s := Snapshot{ID: uint64(i + 1), Scope: "test", ResourceVersion: fmt.Sprint(i + 1)}
+		if i == 0 || i == 2 {
+			s.Edit = &HistoryEdit{Fields: []string{"port:0/port"}}
+		}
+		data := fmt.Sprintf(`{"kind":"Service","spec":{"type":"ClusterIP","ports":[{"port":%d,"targetPort":%d}]}}`, port, 8000+i)
+		require.NoError(t, h.seal(&s, []byte(data)))
+		store.rows = append(store.rows, s)
+		s.Ciphertext = nil
+		result.Versions = append([]Snapshot{s}, result.Versions...)
+	}
+	h.compareEdits(t.Context(), &result)
+	require.False(t, result.Incomplete)
+	for _, v := range result.Versions {
+		if v.ID == 4 {
+			require.Equal(t, []string{"port:0/port"}, v.Diverged)
+		} else {
+			require.Empty(t, v.Diverged)
+		}
+		require.Empty(t, v.Ciphertext)
+	}
+}
+
 func (r *historyRecorder) Capture(_ context.Context, _ Grant, s Snapshot) error {
 	r.rows = append(r.rows, s)
 	return nil

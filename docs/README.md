@@ -14,8 +14,8 @@
 | 排期、验收、交接 AI | [实施计划](rock/implementation.md) | 阶段完成以验收证据为准 |
 | 获取当前可执行任务 | [机器可读任务表](rock/backlog.json) · [校验工具](rock/plan.py) | 唯一任务依赖、排序和状态来源 |
 | 当前版本主线 | [v0.3.0 嵌入 Headlamp → v0.4.0 原生核心](rock/headlamp.md) · [发布说明](rock/releases/v0.3.0.md) | [R3 隔离验收通过](rock/evidence/R3-05.md)，R4 未开工，其他方向冻结 |
-| 安装正式版 v0.3.1 | [发布说明](rock/releases/v0.3.1.md) · [Helm 安装与升级](../charts/rock/README.md) · [数据库配置](../charts/rock/README.md#准备数据库和密钥) | 新装默认内置 MariaDB，旧版升级保留外部库，设置 `mariadb.enabled=false` |
-| 发布工程 | [自动发布手册](rock/releases/README.md) · [v0.3.1 验收](rock/releases/README.md#v031-正式发布与复测) | GHCR 和 GitHub Release 发布通过，已在本机 K3s 复测 |
+| 安装正式版 v0.4.0 | [发布说明](rock/releases/v0.4.0.md) · [Helm 安装与升级](../charts/rock/README.md) · [数据库配置](../charts/rock/README.md#准备数据库和密钥) | v0.3.1 内置库必须迁移到新卷，外部库保留 `mariadb.enabled=false` |
+| 发布工程 | [自动发布与验收记录](rock/releases/README.md) | GitHub Actions、GHCR、GitHub Release 和 K3s 复测 |
 | 回查制品登记 | [D1 制品登记详细施工单](rock/artifact-plan.md) | 具体到文件、测试与回退 |
 | 本地运行、已有 API、部署控制面 | [本地开发](../dev/controlplane/README.md) · [后端手册](../backend/controlplane/README.md) · [Helm](../charts/rock/README.md) | 部署 Rock 与用 Rock 部署业务是两件事 |
 

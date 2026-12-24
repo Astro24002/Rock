@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CheckCircle2, X } from '@lucide/vue'
 import { fields, useResourceEdit } from './resourceEdit'
+import { splitImage } from './workload'
 
 defineProps<{kind:string;namespace:string;name:string}>()
 defineEmits<{save:[]}>()
@@ -10,6 +11,13 @@ const dialog=ref<HTMLDialogElement>()
 const rows=computed(()=>(edit.preview?.diffs||[]).flatMap(({section,before,after})=>{
   const target=edit.live?.sections?.find(s=>s.key===section)?.target
   return Object.keys(before).filter(key=>before[key]!==after[key]).map(key=>({section,target,key,before:before[key],after:after[key]}))
+}))
+const imageNotices=computed(()=>rows.value.filter(row=>row.key==='image' && (row.before.includes('@') || row.after.includes('@'))).map(row=>{
+  const before=splitImage(row.before), after=splitImage(row.after)
+  const target=row.target || row.section.slice(6)
+  if (!after.IMAGE_DIGEST) return `${target}：已解除摘要锁定，将按标签 ${after.IMAGE_TAG || 'latest'} 拉取镜像。`
+  if (before.IMAGE_DIGEST===after.IMAGE_DIGEST) return `${target}：镜像仍由摘要锁定，只修改标签不会切换镜像内容。`
+  return `${target}：已指定新摘要，将按摘要拉取镜像。`
 }))
 function back() { if (!edit.busy) edit.preview=undefined }
 onMounted(()=>dialog.value?.showModal())
@@ -21,10 +29,8 @@ onBeforeUnmount(()=>dialog.value?.close())
     <header><h2>确认变更</h2><code>{{ kind }} · {{ namespace }}/{{ name }}</code>
       <button class="button" aria-label="关闭" title="关闭" :disabled="edit.busy" @click="back"><X :size="16" /></button>
     </header>
-    <p v-if="edit.live?.helm" class="edit-warning">此资源由 Helm 管理，下次升级可能覆盖本次变更。</p>
     <p v-if="rows.some(r=>r.key==='replicas' && r.after==='0')" class="edit-warning">副本数为 0，所有实例都将停止。</p>
-    <p v-if="rows.some(r=>r.key==='image' && r.after.includes('@') && r.before.split('@')[1]===r.after.split('@')[1])" class="edit-warning">镜像仍由摘要锁定，只修改标签不会切换镜像内容。</p>
-    <p v-if="rows.some(r=>r.key==='image' && r.before.includes('@') && !r.after.includes('@'))" class="edit-warning">已解除摘要锁定，将按标签拉取镜像。未填标签时使用 latest。</p>
+    <p v-for="notice in imageNotices" :key="notice" class="edit-warning">{{ notice }}</p>
     <p v-if="rows.some(r=>r.key==='port')" class="edit-warning">修改服务端口不会同步更新引用该端口的 Ingress 或其他客户端。</p>
     <div class="edit-compare" aria-label="配置双栏对比">
       <div><strong>Before（当前配置）</strong><strong>After（集群预检结果）</strong></div>
@@ -35,10 +41,16 @@ onBeforeUnmount(()=>dialog.value?.close())
         </div>
       </div>
     </div>
+    <div v-if="edit.preview?.managers?.length" class="edit-warning edit-overwrite">
+      <strong>本次修改可能被覆盖</strong>
+      <span>管理标记：{{ edit.preview.managers.map(m=>m==='ownerReferences'?'上级资源（ownerReferences）':m).join('、') }}</span>
+      <span>升级、同步或自动调节可能改变这些字段。Rock 仅提交一次，不会自动改回。</span>
+      <label><input v-model="edit.preview.acknowledged" type="checkbox" :disabled="edit.busy" />我已了解覆盖风险，仍要保存</label>
+    </div>
     <footer>
       <span class="edit-ok"><CheckCircle2 :size="16" />预检通过 · {{ rows.length }} 项变更 · 5 min 内有效</span>
       <button class="button" :disabled="edit.busy" @click="back">返回修改</button>
-      <button class="button primary" :disabled="edit.busy || !rows.length" @click="$emit('save')">{{ edit.busy?'保存中…':'确认保存' }}</button>
+      <button class="button primary" :disabled="edit.busy || !rows.length || !!edit.preview?.managers?.length && !edit.preview.acknowledged" @click="$emit('save')">{{ edit.busy?'保存中…':'确认保存' }}</button>
     </footer>
   </dialog>
 </template>

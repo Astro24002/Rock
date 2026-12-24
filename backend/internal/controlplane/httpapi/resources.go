@@ -77,10 +77,8 @@ func editResource(d Dependencies, dry bool) gin.HandlerFunc {
 			writeError(c, 403, "EDIT_DENIED", "当前团队权限或环境保护策略不允许直接修改资源。")
 		case resources.ErrRBAC:
 			writeError(c, 403, "EDIT_RBAC", "集群拒绝操作，请核对服务账号权限及准入策略。")
-		case resources.ErrManaged:
-			writeError(c, 403, "EDIT_MANAGED", "资源由 Rock 或其他控制器管理，请在对应的管理入口修改。")
-		case resources.ErrScaled:
-			writeError(c, 403, "EDIT_HPA", "副本数由 HPA 管理，不能直接修改。")
+		case resources.ErrUnconfirmed:
+			writeError(c, 409, "EDIT_CONFIRM_OVERWRITE", "请重新预检并确认其他管理方可能覆盖本次修改。")
 		case resources.ErrUnsafeImage:
 			writeError(c, 403, "EDIT_IMAGE", "Pod 模板可能挂载凭证或具有额外权限，不允许直接更换镜像。")
 		case resources.ErrPlan, resources.ErrChanged:

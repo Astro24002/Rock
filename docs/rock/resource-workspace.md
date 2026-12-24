@@ -45,6 +45,10 @@ RC.9（Schema 58）。`rock-server` 使用现有 SA 在已授权 Namespace 内�
 
 「对比上一条」打开只读双栏视图：左侧是相邻旧版，右侧是选中版本。两侧标明采集时间和 `resourceVersion`，行号独立、滚动同步，增删行以空位对齐，支持跳转到上一处和下一处差异。单条 YAML 预览不加载其他版本。
 
+RC.9 后开发版：History 按团队、Namespace UID、资源类型、名称、UID 和提交成功返回的 `resourceVersion` 关联编辑回执。匹配版本显示「Rock 提交」、提交人、变更字段及已确认的管理标记；无对应快照的近期成功回执单列，不伪造 YAML。其他版本的管理器名称仅标为推测来源。
+
+在保留的快照中，按采集顺序比较 Rock 提交版本中变化的字段。后续首次发现这些字段值变化或缺失时显示「与提交值不一致」，不根据来源猜测原因。再次通过 Rock 明确修改同一字段时，以新提交为准。无关字段变化不算覆盖。Service 端口和 Ingress 路径按编辑时的数组位置比较，重排也可能导致该位置的值变化。旧回执缺字段清单、快照缺失或已过保留期时，不推断覆盖。读取历史不会触发写入。
+
 `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid/history` 不返回正文。按需用 `?version=<id>` 读取一份配置，浏览器动态对比相邻版本。已删除资源不在在线列表中，保留期内仍可用原 UID 访问该接口。快照 gzip 压缩后由 Rock 凭证密钥环加密，轮换须保留旧解密密钥。变更历史不执行更新或回退。
 
 ## 详情页局部变更
@@ -57,23 +61,25 @@ Deployment、Service 和 Ingress 的 Status（状态）始终只读。Deployment
 
 容器模板的 `IMAGE_NAME` 必填，包含仓库端口和路径。`IMAGE_TAG` 与 `IMAGE_DIGEST` 独立可选，分别填写标签和完整摘要（如 `sha256:…`），省略分隔符 `:` 和 `@`。只有摘要时标签显示 `-`，两者都没有时显示 `latest（默认）`，不自动写入标签。摘要默认缩略，可展开查看、编辑、清空，复制始终得到完整摘要。
 
-修改标签且原摘要仍在时，须为对应容器选择「保留摘要」或「解除锁定」才能预检。保留后再修改标签须重新选择；解除只清空当前草稿的摘要。提交和双栏确认均使用完整的 `image` 引用。集群预检检查资源配置，不保证镜像存在或可拉取。
+修改 `IMAGE_TAG` 自动清空当前容器草稿的 `IMAGE_DIGEST`，不影响其他容器。可在选定标签后手动填写摘要重新锁定；再次修改标签会再次清空摘要。只改镜像名称或保持标签不变时保留摘要。取消编辑恢复原配置。预检按容器提示解除、保留或重新指定摘要，提交和双栏确认均使用完整的 `image` 引用。集群预检检查资源配置，不保证镜像存在或可拉取。
 
 Resources 的 CPU、内存请求和限制分别选择单位。数值框仅接受非负数，不接受单位文本。CPU 可选 `m`（毫核）或 `Core`（核，提交时无后缀），最小精度为 1 毫核；内存默认只提供 `Mi`、`Gi`、`Ti`。已有值使用其他单位时，仅在该字段保留其原单位选项。空项默认选择 `m` 或 `Mi`。切换单位保留输入的数字，不自动换算；只选单位而未填数字不新增配置，清空已有数值表示删除。预检以完整资源量提交，仅发送已改动的字段。
 
 | 样板 | 单次可改内容 | 边界 |
 | --- | --- | --- |
-| Deployment | `spec.replicas`、一个普通容器的 `image` 或该容器 CPU/内存 `requests`、`limits` | 副本数取期望值；HPA 接管时拒绝手动扩缩。镜像要求显式 `automountServiceAccountToken: false`，拒绝自定义 SA、宿主命名空间、敏感挂载及高权限容器等。清空已配置的资源项表示删除该值。 |
+| Deployment | `spec.replicas`、一个普通容器的 `image` 或该容器 CPU/内存 `requests`、`limits` | 副本数取期望值；HPA 接管时须确认自动调节可能覆盖本次修改。镜像要求显式 `automountServiceAccountToken: false`，拒绝自定义 SA、宿主命名空间、敏感挂载及高权限容器等。清空已配置的资源项表示删除该值。 |
 | Service | 一个现有 ClusterIP 服务端口的 `port`、`targetPort` | 保留协议、端口名、选择器和分配地址。目标端口支持数字和名称。不会级联更新调用方。 |
 | Ingress | 一个现有 HTTP Path 的 `path`、`pathType` 和 `backend.service` 名称与端口 | 后端候选来自同一 Namespace；核验 TCP 服务端口号或名称，不接受 ExternalName。保留 Host、TLS、Class、默认后端和其他路径。 |
 
-只允许业务团队管理员和开发人员，环境保护与新增资源一致。带控制器归属、Rock 管理标记、交付名称占用或 Argo CD 跟踪标记时拒绝直改；识别到 Helm 时警告下次升级可能覆盖。只在隔离的业务 Namespace 授予操作权。SA 需 `get` Namespace，`get/patch` 目标类型；副本预检还需 `list horizontalpodautoscalers.autoscaling`，Ingress 需 `get services`，候选列表需 `list services`。不自动扩展 RBAC。
+只允许业务团队管理员和开发人员，环境保护与新增资源一致。只在隔离的业务 Namespace 授予操作权。SA 需 `get` Namespace，`get/patch` 目标类型；副本预检还需 `list horizontalpodautoscalers.autoscaling`，Ingress 需 `get services`，候选列表需 `list services`。不自动扩展 RBAC。
+
+RC.9 后开发版：管理归属不再阻止编辑。资源及 Pod 模板上的 Rock、Helm、Argo CD、其他 `managed-by`、`ownerReferences`，以及交付认领、修改副本时的 HPA 都列入预检风险。保存前需单独确认。只提交一次，不修改 Git、Helm values 或交付声明，不轮询或自动重施补丁。Rock 本身也在范围内，修改副本或端口可能中断平台访问。此规则仅适用于资源详情页，不改变交付和维护流程的保护策略。
 
 接口基址 `/v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid`：
 
 1. `GET .../edit` 实时读取 UID 和 `resourceVersion`，仅投影可修改的分区和值。禁止浏览器传入原始 PATCH、清单、任意 JSON 路径或不属于该分区的字段。
 2. `POST .../changes/preflight` 使用 `{resourceVersion,changes:[{section,values}]}`，仅提交修改字段，单对象最多 32 个不同分区。兼容单项 `{resourceVersion,section,values}`，两种结构不可混用。后端按当前对象生成一个 JSON Patch，对 UID 与资源版本执行 `test`，集群 `dryRun=All` 成功且存在实际差异才签发一次性凭证。
-3. `POST .../changes/apply` 重送原请求并附 `plan_id`。重新读取、预检，核对目标、差异、用户、成员、团队、Namespace UID、授权修订及 5 min 时效后原子消费凭证，写前复查权限。版本冲突须重新读取，不强制覆盖。请求结果不明时先刷新核对，不自动重试。
+3. `POST .../changes/apply` 重送原请求并附 `plan_id`。预检返回非空 `managers` 时还须提交 `acknowledge_overwrite:true`，否则返回 409 `EDIT_CONFIRM_OVERWRITE`。重新读取、预检，核对目标、管理标记、差异、用户、成员、团队、Namespace UID、授权修订及 5 min 时效后原子消费凭证，写前复查权限。版本冲突须重新读取，不强制覆盖。请求结果不明时先刷新核对，不自动重试。
 4. `resource_submissions` 记录身份、资源、分区、版本与结果，不存字段原文；配置历史通过独立 Watch 采集。成功表示 API Server 接受变更，不代表滚动发布完成或流量已通。暂不提供历史回填、整对象回退或批量修改。
 
 ## 新增资源

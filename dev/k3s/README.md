@@ -127,8 +127,8 @@ For builds **after** RC.2 set `ROCK_DRILL_WORKSPACE=1` to require the Events dir
 ```bash
 export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...
 export ROCK_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright
-candidate=rock-0.4.0-rc.9.tgz
-ROCK_DRILL_WORKSPACE=1 ROCK_DRILL_WIDE=1 bash dev/k3s/drill-helm.sh "$candidate"
+candidate=rock-0.4.0.tgz
+ROCK_DRILL_WORKSPACE=1 ROCK_DRILL_WIDE=1 ROCK_DRILL_OVERWRITE=1 ROCK_DRILL_TAG_FIRST=1 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_030_DIGEST=sha256:... ROCK_HEADLAMP_DIGEST=sha256:... bash dev/k3s/drill-helm.sh rock-0.3.0.tgz "$candidate"
 ROCK_RC2_DIGEST=sha256:... ROCK_DRILL_REQUIRE_METRICS=1 bash dev/k3s/drill-helm.sh rock-0.3.2-rc.2.tgz "$candidate"
 unset ROCK_DRILL_RESOURCES
