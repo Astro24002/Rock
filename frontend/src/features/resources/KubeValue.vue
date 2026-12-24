@@ -26,10 +26,10 @@ const descriptions: Record<string,string> = {
 
 <script setup lang="ts">
 import { computed } from 'vue'
-const props = defineProps<{value:string}>()
+const props = defineProps<{value:string; compact?:boolean}>()
 const description = computed(() => Object.hasOwn(descriptions, props.value) ? descriptions[props.value] : '')
 </script>
 
 <template>
-  <span><span class="kube-value">{{ value }}</span><span v-if="description" class="resource-gloss">（{{ description }}）</span></span>
+  <span :title="compact ? description : undefined"><span class="kube-value">{{ value }}</span><span v-if="description && !compact" class="resource-gloss">（{{ description }}）</span></span>
 </template>

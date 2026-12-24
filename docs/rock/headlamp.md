@@ -31,7 +31,7 @@ Rock 主容器单独挂载 ServiceAccount 的短期 Token、CA 和命名空间�
 
 | 核心页面 | 必需能力 |
 | --- | --- |
-| 资源概览与详情 | Pod、Deployment、ReplicaSet、StatefulSet、DaemonSet、Job、CronJob；期望和实际镜像、就绪数、重启原因、脱敏 YAML。按允许字段构造视图，不直接输出原始对象。 |
+| 资源概览与详情 | Pod、Deployment、ReplicaSet、StatefulSet、DaemonSet、Job、CronJob；期望和实际镜像、就绪数、重启原因。列表与详情展示选定字段，YAML 单独读取集群当前对象。 |
 | 网络、配置、存储 | Service、Ingress、ConfigMap、Secret、PVC。配置读取按[字段权限](resource-workspace.md#配置字段)执行。 |
 | 实例排障 | 按 UID 读取事件、有界容器日志与刷新结果；沿用 [D4 日志与审计约束](operations.md#运行数据)。失联、过期、无权限和无数据分别展示。 |
 | 应用关联 | 从应用版本定位工作负载和实例，回到发布记录；基础资源拓扑不冒充网络流量图。展示 CPU、内存，缺少指标源时明确不可用。 |
@@ -50,14 +50,14 @@ RC.3 的[原生工作区](resource-workspace.md)已通过[联合验收](evidence
 配置和最小权限见 [Chart 说明](../../charts/rock/README.md#原生资源只读访问)。Schema 55 起由平台管理员在 Rock 分配 Namespace，使用当前登录会话和匹配路径的 `X-Active-Team-Id`。普通列表对四种有效团队角色开放，不接受额外查询参数。
 
 - `GET /v1/teams/:team_id/resources/namespaces` 返回当前团队的已授权名称列表，不代表集群可达。空授权返回空数组。
-- RC.3 新增 `GET /v1/teams/:team_id/resources/namespaces/:namespace/events`：四种团队角色可读，使用 Rock 服务账号的 `list events`。仅返回受支持对象的事件摘要，不含 Secret 引用或原始消息。根据目标 UID 重新定位，拒绝同名替换。
+- `GET /v1/teams/:team_id/resources/namespaces/:namespace/events`：四种团队角色可读，使用 Rock 服务账号的 `list events`。仅返回获授权的受支持非 Secret 对象事件。原生宽表含消息正文及来源主机，可能包含敏感信息。根据目标 UID 重新定位，拒绝同名替换。
 - `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind` 返回 `items` 和 `observed_at`。支持 `pods`、`deployments`、`replicasets`、`statefulsets`、`daemonsets`、`jobs`、`cronjobs`、`services`、`ingresses`、`configmaps`、`secrets`、`persistentvolumeclaims`。查询前后校验 Namespace UID 和 Active 状态，返回前复核授权、会话和成员资格。只传允许字段，不含原始对象和凭证。
-- 只读成员不能访问配置资源，发布负责人仅可访问 ConfigMap，团队管理员和开发人员可访问两类。列表使用 Kubernetes `PartialObjectMetadataList`，禁止协商回退。详情单独 `get`，须评估服务账号能读取完整对象的风险。原生 Secret 字段值必须逐项验证，不得通过 YAML、拓扑等接口绕过。
+- 只读成员不能访问配置资源，发布负责人仅可访问 ConfigMap，团队管理员和开发人员可访问两类。列表使用 Kubernetes 元数据宽表，仅可回退到 `PartialObjectMetadataList`。详情单独 `get`，须评估服务账号能读取完整对象的风险。原生 Secret 字段值必须逐项验证，不得通过 YAML、拓扑等接口绕过。
 - 请求 Kubernetes 最多 15 秒，每页请求 100 条、最多 25 页、每页上限 8 MiB。拒绝访问为 403，同名重建或游标失效为 409，超限为 413，配置或连接异常为 503；整次失败不返回半份列表。撤权提交后直接按数据库复核，不等待 ConfigMap 投射。
 
 在列表路径后追加 `/:name/:uid/:action`，只允许以下只读动作：
 
-- `yaml` 按名称和 UID 核对资源，渲染允许字段摘要，不是可重新部署的清单。ConfigMap 显示内容，Secret 仅显示键名与占位符。
+- `yaml` 按名称和 UID 核对资源，统一省略 `metadata.managedFields`。非 Secret 保留明文环境变量与注解。Secret 遮挡所有数据值并移除注解。需要 Rock SA 对该类型的 `get` 权限。
 - `events`、`topology` 面向七种工作负载。事件限定 `involvedObject.uid`，不回传消息原文。拓扑只沿控制器引用关联，应用映射须匹配团队、Namespace UID、当前代次与有效观测中的 Pod 名称和 UID。无绑定时只显示归属树，不创建应用。
 - `metrics` 仅 Pod，读取 `metrics.k8s.io`。窗口不属于该实例或无样本时返回 503，不回填零值。
 - `logs/:container` 仅 Pod，四种团队角色可读，要求 SA 有 `get pods/log`。[Pod 日志](resource-workspace.md#pod-日志跟随)默认末 200 行、不限时间，最多 5000 行。当前实例通过 SSE 自动跟随，上一次实例只读快照。按批复核资源与授权。独立表 `resource_log_access` 按连接或快照记录主体、成员关系、团队、Namespace、Pod UID、容器、时间和结果，`requested` 转 `read` 或 `denied`。写入失败拒绝返回日志，异常中断可能保留 `requested` 待检查。

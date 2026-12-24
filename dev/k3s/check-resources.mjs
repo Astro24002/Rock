@@ -18,7 +18,8 @@ const fixtures = [
 ]
 const encodedSecret = Buffer.from('private-drill-secret-value').toString('base64')
 
-function checkRedaction(text, source, detailKind) {
+function checkRedaction(text, source, detailKind, liveYAML=false) {
+  if (liveYAML) text = text.replaceAll(/private-drill-marker|private-drill-config-(?:annotation|note)|envFrom|secretKeyRef/g,'')
   if (detailKind === 'configmaps') text = text.replaceAll(/private-drill-config-(?:key|value)/g,'')
   if (detailKind === 'secrets') text = text.replaceAll('private-drill-secret-key','')
   // Do not print the response (which may contain other Secrets) on failure.
@@ -32,8 +33,9 @@ function checkFixture({kind, name}, items, ns) {
     assert.ok(typeof item.created === 'string' && Number.isFinite(Date.parse(item.created)), kind)
     if ('terminating' in item) assert.equal(typeof item.terminating, 'boolean')
     if (kind === 'configmaps' || kind === 'secrets') {
-      assert.ok(Object.keys(item).every(key => ['uid','name','created','terminating'].includes(key)),
+      assert.ok(Object.keys(item).every(key => ['uid','name','created','terminating','wide'].includes(key)),
         `Non-metadata field in ${kind}`)
+      if (item.wide) assert.deepEqual(item.wide.map(c=>c.column),kind==='secrets' ? ['NAME','TYPE','DATA','AGE'] : ['NAME','DATA','AGE'])
     }
   }
   const item = items.find(i => i.name === name)
@@ -165,6 +167,11 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   if (workspace) {
     await detail.locator('.resource-topology').getByText(replica.name, {exact:true}).waitFor()
     await button('Events').click()
+    if (process.env.ROCK_DRILL_WIDE==='1') {
+      for (const field of ['MESSAGE','SOURCE']) await page.locator(`.list-events th[data-field="${field}"]`).waitFor()
+      await page.getByLabel('搜索事件').fill('kubelet')
+      await page.locator('.list-events td[data-field=SOURCE]').filter({hasText:'kubelet'}).first().waitFor()
+    }
     await page.getByLabel('事件类型').selectOption(old ? 'Normal' : 'Warning')
     await page.getByLabel('搜索事件').fill(old ? 'Started' : 'BackOff')
     if (process.env.ROCK_DRILL_SCREENSHOTS) {
@@ -285,7 +292,7 @@ export async function checkResources(page, me, origin, team, ns) {
     const body = await response.json()
     if (status !== 200) assert.ok(!body.data && body.error && !JSON.stringify(body).includes('rock-drill-'))
     const detail = suffix.match(/\/(configmaps|secrets)\/drill-(?:config|secret)\/[^/]+\/(?:details|yaml)$/)
-    checkRedaction(JSON.stringify(body), suffix, status===200 && detail?.[1])
+    checkRedaction(JSON.stringify(body), suffix, status===200 && detail?.[1], status===200 && suffix.endsWith('/yaml') && !suffix.includes('/secrets/'))
     return body
   }
   for (const route of ['/headlamp/', '/headlamp/clusters/rock/me']) {
@@ -318,6 +325,10 @@ export async function checkResources(page, me, origin, team, ns) {
       const {items, observed_at} = (await get(`/${ns}/${kind}`)).data
       assert.ok(Array.isArray(items) && Date.parse(observed_at))
       lists[kind] = items
+      if (process.env.ROCK_DRILL_WIDE==='1') {
+        assert.ok(items.every(i=>i.wide?.[0].column==='NAME' && i.wide[0].value===i.name),kind)
+        if (kind==='deployments') assert.deepEqual(items[0].wide.map(c=>c.column),['NAME','READY','UP-TO-DATE','AVAILABLE','AGE','CONTAINERS','IMAGES','SELECTOR'])
+      }
       if (kind === 'deployments') assert.ok(items.some(w => w.name === 'external-demo' && w.desired === 0))
       if (kind === 'pods') assert.ok(items.some(w => w.name.startsWith('rock-server-') && w.ready === 1))
     }
@@ -348,7 +359,18 @@ export async function checkResources(page, me, origin, team, ns) {
       assert.ok(db)
       await page.getByRole('button', {name:db.name, exact:true}).click()
       const sample = page.locator('.workload-detail')
-      await sample.getByRole('button', {name:'指标', exact:true}).click()
+      // A fresh Pod may need two metrics-server samples before a usage window is valid.
+      for (let attempt=0; ; attempt++) {
+        const [response] = await Promise.all([
+          page.waitForResponse(r=>new URL(r.url()).pathname.endsWith(`/pods/${db.name}/${db.uid}/metrics`)),
+          sample.getByRole('button', {name:attempt ? '刷新指标' : '指标', exact:true}).click(),
+        ])
+        if (response.status()===200) break
+        assert.equal(response.status(),503)
+        assert.equal((await response.json()).error?.code,'RESOURCE_METRICS_UNAVAILABLE')
+        assert.ok(attempt<9,'No database Pod metrics after 45 seconds')
+        await page.waitForTimeout(5000)
+      }
       await sample.locator('.resource-metrics').waitFor()
       const cells = await sample.locator('.resource-metrics span').allTextContents()
       assert.equal(cells[0], db.containers[0].name)
@@ -360,6 +382,9 @@ export async function checkResources(page, me, origin, team, ns) {
       const {items} = (await get(`/${ns}/events`)).data
       assert.ok(items.some(e => e.object.kind === 'pods' && e.object.uid === pod.uid))
       assert.ok(items.every(e => !('message' in e) && e.object.kind !== 'secrets'))
+      if (process.env.ROCK_DRILL_WIDE==='1') {
+        for (const field of ['MESSAGE','SOURCE']) assert.ok(items.some(e=>e.wide?.some(c=>c.column===field && c.value)),field)
+      }
       await get(`/${ns}-denied/events`, 403)
       await get(`/${ns}/events?watch=true`, 400)
     }
@@ -383,9 +408,16 @@ export async function checkResources(page, me, origin, team, ns) {
       assert.ok(item, `Missing ${name}`)
       const {yaml} = (await get(`/${ns}/${kind}/${name}/${item.uid}/yaml`)).data
       assert.ok(typeof yaml === 'string' && yaml.includes(name) && yaml.includes(item.uid) && yaml.includes(ns), `Invalid ${kind} YAML`)
+      if (process.env.ROCK_DRILL_WIDE==='1') assert.ok(!/^  managedFields:/m.test(yaml), `Unexpected metadata.managedFields in ${kind}`)
       const configData = (kind==='configmaps' || kind==='secrets') && /^data:/m.test(yaml)
+      if (/^apiVersion:/m.test(yaml) && kind !== 'secrets') {
+        assert.ok(!/^summary:/m.test(yaml),kind)
+        if (kind === 'configmaps') assert.ok(yaml.includes('private-drill-config-annotation'))
+        else assert.ok(/^spec:/m.test(yaml),kind)
+        if (kind === 'deployments') assert.ok(yaml.includes('private-drill-marker'))
+      }
       if (kind === 'configmaps' || kind === 'secrets') {
-        assert.ok(!/^\s*(?:summary|stringData|annotations|labels):/m.test(yaml), `Unexpected YAML in ${kind}`)
+        if (kind==='secrets') assert.ok(!/^\s*(?:summary|stringData|annotations):/m.test(yaml), `Unexpected YAML in ${kind}`)
         if (configData) {
           const {data} = await get(`/${ns}/${kind}/${name}/${item.uid}/details`)
           if (kind==='configmaps') assert.ok(data.data['private-drill-config-key']==='private-drill-config-value')
@@ -395,6 +427,14 @@ export async function checkResources(page, me, origin, team, ns) {
       if (workspace && kind === 'replicasets') continue
       if (workspace) await page.locator(`[data-kind="${kind}"]`).click()
       else await page.getByRole('button', {name:label, exact:true}).click()
+      if (process.env.ROCK_DRILL_WIDE==='1') {
+        const table = page.locator(`.workload-wide .list-${kind}`)
+        await table.waitFor()
+        const columns = item.wide.map(c=>c.column)
+        if (kind==='pods') columns.push('LOGS')
+        assert.deepEqual(await table.locator('th').allTextContents(),columns)
+        if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-list.png`})
+      }
       await page.getByRole('button', {name, exact:true}).click()
       if (standalone) await page.locator('.workload-detail h1').filter({hasText:name}).waitFor()
       else await page.getByRole('button', {name, exact:true, expanded:true}).waitFor()
@@ -421,9 +461,10 @@ export async function checkResources(page, me, origin, team, ns) {
       }
       await page.getByRole('button', {name:'YAML', exact:true}).click()
       await page.locator('.workload-detail pre').filter({hasText:name}).waitFor()
-      checkRedaction(await page.content(), `${label} YAML`,kind)
+      checkRedaction(await page.content(), `${label} YAML`,kind,kind!=='secrets')
+      if (kind==='ingresses' && process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/ingress-yaml.png`})
     }
-    console.log('Resources: 12 collections and redacted YAML views, external Deployment, filtering and refresh OK')
+    console.log('Resources: 12 collections, YAML views, masked Secret, external Deployment, filtering and refresh OK')
   }
   assert.equal(await page.locator('iframe').count(), 0)
 }

@@ -7,6 +7,7 @@ import { menuLabel, type ResourceKind, type ResourceMetadata } from './catalog'
 import { tone, type Workload } from './workload'
 import KubeValue from './KubeValue.vue'
 import { useWorkspace } from './workspace'
+import { highlight } from './manifest'
 import ResourceBreadcrumb from './ResourceBreadcrumb.vue'
 import { parents, scopeQuery } from './resourceTrail'
 import WorkloadDetail from './WorkloadDetail.vue'
@@ -46,6 +47,7 @@ const graph = shallowRef<ReadState<Topology>>()
 const ancestors = computed(() => parents(props.item.uid, graph.value?.data?.nodes))
 const diagnostic = shallowRef<ReadState<Detail>>()
 const detail = computed(() => diagnostic.value?.data)
+const yamlTokens = computed(() => detail.value && 'yaml' in detail.value ? highlight(detail.value.yaml,'YAML') : [])
 const loading = computed(() => (active.value === 'topology' ? graph.value : diagnostic.value)?.loading)
 
 async function read<T>(target: ShallowRef<ReadState<T> | undefined>, action: Exclude<Action, 'overview'|'logs'>) {
@@ -140,8 +142,8 @@ onBeforeUnmount(() => {
   <p v-else-if="active === 'logs' && !container">暂无可选容器。</p>
   <template v-else-if="detail">
     <template v-if="'yaml' in detail">
-      <strong>{{ kind.path==='configmaps' ? 'YAML（配置数据）' : 'YAML（脱敏摘要）' }}</strong>
-      <pre class="resource-output" tabindex="0">{{ detail.yaml || '暂无摘要。' }}</pre>
+      <strong v-if="kind.path==='secrets'">YAML（字段值已隐藏）</strong>
+      <pre class="resource-output manifest-paint" tabindex="0"><span v-for="(part,i) in yamlTokens" :key="i" :class="part.style">{{ part.text }}</span></pre>
     </template>
     <template v-else-if="'events' in detail">
       <ul v-if="detail.events?.length" class="resource-events">

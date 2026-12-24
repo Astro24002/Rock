@@ -38,6 +38,17 @@ const validation = computed(() => {
       return `资源 ${i+1} 缺少有效的 apiVersion、kind 或 metadata.name。`
     if (item.metadata.namespace !== undefined && item.metadata.namespace !== target.value)
       return `资源 ${i+1} 的命名空间与所选 Namespace 不一致。`
+    if (item.kind === 'Service' && item.metadata.name.includes('.')) return `资源 ${i+1} 的 Service 名称不能包含点号。`
+    if (item.kind === 'Ingress' && Array.isArray(item.spec?.rules)) {
+      for (const rule of item.spec.rules) {
+        if (!Array.isArray(rule?.http?.paths)) continue
+        for (const path of rule.http.paths) {
+          if (path?.backend?.resource) continue
+          const service = path?.backend?.service
+          if (typeof service?.name === 'string' && service.name.includes('.')) return `资源 ${i+1} 的后端服务名称不能包含点号，请填写当前 Namespace 内的 Service 名称。`
+        }
+      }
+    }
   }
   return ''
 })
@@ -164,7 +175,7 @@ async function submit(dry:boolean) {
           <label v-if="forms.length > 1" class="mf-batch" @input.stop>当前资源
             <select v-model="selected"><option v-for="(item,i) in forms" :key="i" :value="i">{{ i+1 }} · {{ item.kind }} / {{ item.metadata.name }}</option></select>
           </label>
-          <ManifestForm :key="`${selected}/${forms[selected].kind}`" :doc="forms[selected]" @change-kind="changeKind" />
+          <ManifestForm :key="`${selected}/${forms[selected].kind}`" :doc="forms[selected]" :namespace="target" @change-kind="changeKind" />
         </fieldset>
         <div v-else class="manifest-editor">
           <pre ref="gutter" aria-hidden="true">{{ lineNumbers }}</pre>

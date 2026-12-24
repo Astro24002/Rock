@@ -16,15 +16,16 @@ var infrastructureGroups = map[string]string{
 func IsInfrastructure(kind string) bool { return infrastructureGroups[kind] != "" }
 
 func (r *Reader) ListInfrastructure(ctx context.Context, team uuid.UUID, ns, kind string) ([]Infrastructure, error) {
-	return readList(ctx, r, team, ns, kind, infrastructureGroups[kind], infrastructureObject.view)
+	return readList(ctx, r, team, ns, kind, infrastructureGroups[kind], infrastructureObject.view, func(v *Infrastructure, row []WideCell) { v.Wide = row })
 }
 
-// Only these four common fields are populated for Secret and ConfigMap.
+// Configuration lists expose identity and printer columns, never field contents.
 type Infrastructure struct {
-	UID         uuid.UUID `json:"uid"`
-	Name        string    `json:"name"`
-	Created     string    `json:"created"`
-	Terminating bool      `json:"terminating,omitempty"`
+	Wide        []WideCell `json:"wide,omitempty"`
+	UID         uuid.UUID  `json:"uid"`
+	Name        string     `json:"name"`
+	Created     string     `json:"created"`
+	Terminating bool       `json:"terminating,omitempty"`
 
 	ServiceType     string        `json:"service_type,omitempty"`
 	IPFamilies      []string      `json:"ip_families,omitempty"`

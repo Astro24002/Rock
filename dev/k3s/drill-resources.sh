@@ -59,9 +59,10 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: {name: workload-reader}
 rules:
-  - {apiGroups: [''], resources: [services, configmaps, secrets, persistentvolumeclaims, events], verbs: [list]}
+  - {apiGroups: [''], resources: [configmaps, secrets, events], verbs: [list]}
+  - {apiGroups: [''], resources: [services, persistentvolumeclaims], verbs: [get, list]}
   - {apiGroups: [''], resources: [configmaps, secrets], resourceNames: [drill-config, drill-secret], verbs: [get]}
-  - {apiGroups: [networking.k8s.io], resources: [ingresses], verbs: [list]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses], verbs: [get, list]}
   - {apiGroups: [''], resources: [pods], verbs: [get, list]}
   - {apiGroups: [apps], resources: [deployments, replicasets, daemonsets, statefulsets], verbs: [get, list]}
   - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [get, list]}

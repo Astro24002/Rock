@@ -99,6 +99,9 @@ func prepareManifest(doc objectMap, g Grant) (CreationItem, []byte, error) {
 			return item, nil, errors.New("仅支持 Opaque Secret")
 		}
 	case "Service":
+		if len(name) > 63 || strings.Contains(name, ".") {
+			return item, nil, errors.New("Service 名称不能包含点号，长度不能超过 63 个字符")
+		}
 		if typ := spec["type"]; typ != nil && typ != "ClusterIP" || !only(spec, "type ports selector clusterIP sessionAffinity publishNotReadyAddresses") || (spec["clusterIP"] != nil && spec["clusterIP"] != "None") {
 			return item, nil, errors.New("仅支持自动分配地址的 ClusterIP 或无头服务")
 		}

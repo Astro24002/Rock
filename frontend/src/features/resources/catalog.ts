@@ -6,11 +6,14 @@ import Workloads from './Workloads.vue'
 import Inventory from './Inventory.vue'
 import Events from './Events.vue'
 
+export interface WideCell { column:string; value:string }
+
 export interface ResourceMetadata {
   uid: string
   name: string
   created: string
   terminating?: boolean
+  wide?: WideCell[]
 }
 
 export interface ResourceKind {

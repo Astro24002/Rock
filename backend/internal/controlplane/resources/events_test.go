@@ -33,14 +33,14 @@ func TestListEvents(t *testing.T) {
 			assert.Equal(t, nsPath, req.RequestURI)
 			io.WriteString(w, activeNS)
 		case 2:
-			assert.Equal(t, eventPath+"?limit=100", req.RequestURI)
+			assert.Equal(t, eventPath+"?includeObject=Object&limit=100", req.RequestURI)
 			io.WriteString(w, `{"metadata":{"continue":"`+cursor+`"},"items":[`+podEvent+`,
 				{"metadata":{"namespace":"dev","uid":"`+otherID+`","annotations":{"private":"key"}},`+podRef+`,
 				"message":"Bearer reader-only password=private","source":{"host":"private"},"type":"private","reason":"private",
 				"count":-1,"lastTimestamp":"2026-01-02T00:00:00Z","eventTime":"2026-01-03T00:00:00Z"}]}`)
 		case 3:
 			assert.Equal(t, eventPath, req.URL.Path)
-			assert.Equal(t, url.Values{"limit": {"100"}, "continue": {cursor}}, req.URL.Query())
+			assert.Equal(t, url.Values{"limit": {"100"}, "includeObject": {"Object"}, "continue": {cursor}}, req.URL.Query())
 			io.WriteString(w, `{"items":[
 				{"metadata":{"namespace":"dev","uid":"`+teamID+`"},`+podRef+`,"type":"Normal","reason":"Started",
 				"count":4,"series":{"count":2},"eventTime":"2026-01-02T08:00:00+08:00","firstTimestamp":"2026-01-01T00:00:00Z"},

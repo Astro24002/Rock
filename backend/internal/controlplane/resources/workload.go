@@ -24,6 +24,7 @@ type containerStatus struct {
 	State, LastState containerState
 }
 type template struct{ Spec podSpec }
+
 type object struct {
 	Metadata struct {
 		identity
@@ -80,6 +81,7 @@ type Workload struct {
 	Strategy   string      `json:"strategy,omitempty"`
 	Updated    *int        `json:"updated,omitempty"`
 	Available  *int        `json:"available,omitempty"`
+	Wide       []WideCell  `json:"wide,omitempty"`
 	Schedule   string      `json:"schedule,omitempty"`
 	Status     string      `json:"status"`
 	Phase      string      `json:"phase,omitempty"` // Original Pod phase, independent of Rock readiness and deletion status.

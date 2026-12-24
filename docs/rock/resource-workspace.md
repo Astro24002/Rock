@@ -26,15 +26,17 @@
 | 发布负责人 | 可读 | 可读 | 禁止 | 禁止 |
 | 只读成员 | 可读 | 禁止 | 禁止 | 禁止 |
 
-日志须有 `get pods/log` 权限且按次审计。配置类列表仅请求部分元数据，详情按下述规则读取。无权访问的配置类型不展示在目录、概览、全景图或事件中。上述规则只约束原生资源管理，不改变应用日志、发布审批或 Headlamp 兼容模式。
+日志须有 `get pods/log` 权限且按次审计。配置类列表只请求宽表和元数据，详情按下述规则读取。无权访问的配置类型不展示在目录、概览、全景图或事件中。上述规则只约束原生资源管理，不改变应用日志、发布审批或 Headlamp 兼容模式。
 
 ## 新增资源
 
-[RC.5](releases/v0.4.0-rc.5.md)（Schema 56）在「运行环境 → 资源管理」提供「新增资源」，默认打开 Form。类型列表的快捷入口预选对应模板，Pods 与 Events 页的通用入口默认 Deployment。另支持 YAML 多文档、JSON 单对象或数组、文件导入、格式化和预览。单文件上限 256 KiB，每批 1 至 10 项。列表中的已脱敏 YAML 不是可直接复制的备份。
+[RC.5](releases/v0.4.0-rc.5.md)（Schema 56）在「运行环境 → 资源管理」提供「新增资源」，默认打开 Form。类型列表的快捷入口预选对应模板，Pods 与 Events 页的通用入口默认 Deployment。另支持 YAML 多文档、JSON 单对象或数组、文件导入、格式化和预览。单文件上限 256 KiB，每批 1 至 10 项。
 
 Form 可切换本批次编辑的资源，直接修改原对象，不通过模板重建导入内容。未展示的字段继续参与提交；不兼容的清单留在代码编辑器。模式转换仅保留资源数据，不保留注释和排版。更换类型会替换当前对象，已编辑时要求确认。表单中的 Secret 默认遮蔽，切换至代码视图会显示输入的原文。
 
-三种编辑模式均须手动预检查并确认创建。任意一项失败均不能提交整批。编辑内容、切换模式、导入文件、改变目标命名空间或凭证过期后必须重检。表单的必填项和数值校验不能替代 Kubernetes 预检。
+Ingress 新路径不预填域名、Class、后端服务和端口。Class 留空则省略 `spec.ingressClassName`。`GET /v1/teams/:team_id/resources/namespaces/:namespace/ingressclasses` 只向有开发权限的成员返回集群中的类名。服务候选来自目标 Namespace，端口按路径提供所选 Service 的 `port` 和 `name`，不使用 `targetPort`。三项均可手填；选择其他服务会清空原端口。使用 Service 后端时必须指定服务名与端口号或端口名。Ingress 名称可用 `rock.check`，Service 名称不能含 `.`，不能用跨命名空间域名作为后端服务名。
+
+三种编辑模式均须手动预检查并确认创建。任意一项失败均不能提交整批。编辑内容、切换模式、导入文件、改变目标命名空间或凭证过期后必须重检。表单的必填项和数值校验不能替代 Kubernetes 预检。预检成功不代表路由已生效或后端可达。
 
 - 只有团队管理员和开发人员能预检查和提交。请只授权独立业务开发 Namespace；创建工作负载意味着可以运行用户提供的代码。拒绝 `kube-` 前缀；未绑定环境可创建，已关联环境时要求开发、测试或预发且访问级别为 `normal`。SA 需能 `get` 目标 Namespace，并 `create` 对应类型。Rock 不自动修改集群授权。
 - 仅允许 Deployment、StatefulSet、DaemonSet、Job、CronJob、ClusterIP 或无头 Service、Ingress、ConfigMap、Opaque Secret、新建 PVC。只接收受限字段，不支持注解、所有者引用、指定 SA、特权容器、Secret 引用挂载或已有卷。模板关闭 SA 令牌挂载，禁止容器提权并移除 Linux capabilities。集群仍须自行配置准入、网络和资源配额。
@@ -83,7 +85,7 @@ Rock        当前团队                                      搜索     个人�
 | 网络 | Services、Ingresses | 端口、地址、访问规则及后端。 |
 | 配置 | ConfigMaps、Secrets | ConfigMap 直接展示；Secret 按字段验证。只读成员不可见。 |
 | 存储 | PersistentVolumeClaims | 可见名称过长时显示 PVC，完整名称通过提示及无障碍名称提供。 |
-| 诊断 | Events | 当前 Namespace 的事件摘要，支持按类型、原因和对象筛选。 |
+| 诊断 | Events | 当前 Namespace 的资源事件，支持按类型、原因、对象、来源和消息筛选。 |
 
 RC.2 的 12 种对象包含 ReplicaSet，不含独立 Events。新目录是 **11 种对象 + 1 个事件视图**。在 [目录定义](../../frontend/src/features/resources/catalog.ts) 区分菜单标签、REST 路径和拓扑用的对象类型；不要删除 ReplicaSet 查询、对象诊断或 `Deployment → ReplicaSet → Pod` 归属链。节点、集群存储、RBAC、CRD 等集群管理能力不在本轮范围。
 
@@ -96,14 +98,17 @@ RC.2 的 12 种对象包含 ReplicaSet，不含独立 Events。新目录是 **11
 
 ## 资源列表与独立详情
 
-- 11 种资源共用[列表](../../frontend/src/features/resources/ResourceTable.vue)和[详情](../../frontend/src/features/resources/ResourceDetail.vue)。列表标题显示类型与总数，右侧放 Namespace、刷新和有权限的创建入口。工作负载和 PVC 按状态筛选，计数取自完整快照，搜索后每页最多 20 项。存活时间按快照时间计算，悬停显示创建时间。
-- 详情页头展示名称、类型、Namespace、创建时间、可用状态、刷新及返回同类型列表。工作负载提供详情、事件、拓扑、脱敏 YAML；Pod 另有日志、指标。网络、存储和配置类按类型展示属性和 YAML。
-- Deployment 列表和详情分别展示 `ready/desired`、`updated`、`available`，详情补充 `strategy`，不由就绪数推算可用数。控制器详情打开时读取一次拓扑，关联 Pods 与拓扑标签共用结果。关联仅使用服务端校验过的控制器链；`nodes[].pod` 投影创建时间、节点、Pod IP、状态原因、就绪数、期望数与重启数，不逐个查询 Pod。Pods 列表和关联 Pods 均显示 Pod IP，无地址时显示「未分配」。拓扑失败不等价于没有关联 Pod。
+- 11 种资源共用[列表](../../frontend/src/features/resources/ResourceTable.vue)和[详情](../../frontend/src/features/resources/ResourceDetail.vue)。列表标题显示类型与总数，右侧放 Namespace、刷新和有权限的创建入口。工作负载和 PVC 按状态筛选，计数取自完整快照，搜索后每页最多 20 项。
+- [宽表](../../frontend/src/features/resources/WideTable.vue)与 `kubectl get <资源> -o wide` 使用同一集群的 `meta.k8s.io/v1 Table`，含所有优先级的列。`items[].wide` 依次给出大写 `column` 和文本 `value`。搜索包括列值，悬停 AGE 显示创建时间。普通资源随表请求对象以校验身份、投影详情，不向前端透传对象。集群只返回普通列表时沿用摘要布局。概览、拓扑、对象事件不附加宽表。
+- Deployments 典型列为 `NAME READY UP-TO-DATE AVAILABLE AGE CONTAINERS IMAGES SELECTOR`。Pods 在全部原生列后固定 `LOGS` 操作。列随集群版本变化；列表单行显示，长字段悬停查看，超宽仅在表内滚动。
+- 详情页头展示名称、类型、Namespace、创建时间、可用状态、刷新及返回同类型列表。工作负载提供详情、事件、拓扑、YAML；Pod 另有日志、指标。网络、存储和配置类按类型展示属性和 YAML。
+- `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid/yaml` 读取集群当前对象，校验类型、版本、名称、Namespace 及 UID。所有资源统一省略 `metadata.managedFields`，不提供显示开关。非 Secret 保留其他字段，包括注解、命令、明文环境变量和状态。可查看该资源的成员都能看到这些信息，请勿在其中存放凭证。此视图包含其他系统字段，不能原样用于新增资源。
+- Deployment 列表和详情分别展示 `ready/desired`、`updated`、`available`，详情补充 `strategy`，不由就绪数推算可用数。控制器详情打开时读取一次拓扑，关联 Pods 与拓扑标签共用结果。关联仅使用服务端校验过的控制器链；`nodes[].pod` 投影创建时间、节点、Pod IP、状态原因、就绪数、期望数与重启数，不逐个查询 Pod。Pods 宽表保留原生 IP 列，关联 Pods 无地址时显示「未分配」。拓扑失败不等价于没有关联 Pod。
 - 点击关联 Pod 名称或「查看异常 Pod」按 UID 打开实例。展示 Pod IP、节点、所属资源、普通及初始化容器和实际镜像 ID。Pod 列表和关联表的日志入口打开默认业务容器；容器行的日志入口定位指定容器。仅打开详情不会读取日志，外部 UID 链接默认进入详情标签。
 
 ### 工作负载详情字段
 
-打开「详情」标签时按 `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid/details` 单独读取工作负载，使用 Rock SA 的对象 `get` 权限。服务端复核团队身份、Namespace 授权及 UID，按名称和 UID 核对对象。读取失败时提示并允许重试，不将失败解释为未配置。列表、日志以及脱敏 YAML 不附带这份扩展数据。
+打开「详情」标签时按 `GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid/details` 单独读取工作负载，使用 Rock SA 的对象 `get` 权限。服务端复核团队身份、Namespace 授权及 UID，按名称和 UID 核对对象。读取失败时提示并允许重试，不将失败解释为未配置。列表、日志不附带这份扩展数据。
 
 - Pod：节点 IP、QoS、启动时间、调度器、DNS 与重启策略、终止宽限期；区分当前和上次退出记录。容器及控制器模板可按名称切换，展示 CPU/内存请求和限制、端口、拉取策略、探针方式与时序。请求和限制不是实时用量。
 - Deployment：当前和不可用副本数、滚动策略的百分比或绝对数、最短就绪秒数、进度超时、历史版本上限、配置与观测代次。StatefulSet、DaemonSet 采用各自的更新策略；Job 和 CronJob 按类型提供并行与重试、调度策略、执行时间。
@@ -111,8 +116,10 @@ RC.2 的 12 种对象包含 ReplicaSet，不含独立 Events。新目录是 **11
 
 ## 配置字段
 
+- ConfigMap 与 Secret 列表的 Table 只携带元数据，允许 `NAME DATA AGE` 和 Secret 的 `TYPE`。`DATA` 只能是非负整数计数，不返回字段名和值。协商仅可回退到 `PartialObjectMetadataList`，不请求完整配置列表。
 - Rock SA 需要对应类型的 `list`（列表）和 `get`（详情、YAML、验证及读取字段）权限。原生接口复核团队角色、Namespace 授权及资源 UID。Headlamp 使用独立身份，不受此处的字段验证约束。
 - ConfigMap 的 `details` 和 `yaml` 直接返回 `data`，`binaryData` 保持 Kubernetes 的 Base64 表示。不会识别或隐藏敏感内容，请勿将口令放入 ConfigMap。
+- Secret YAML 在服务端遮挡 `data` 和 `stringData` 的全部值，移除 `metadata.annotations` 和 `metadata.managedFields`，避免通过历史配置副本泄露字段值。
 - Secret 的 `details` 和 `yaml` 仅返回字段名与固定占位符。点击字段的「已隐藏」标签后，向该对象的 `POST .../challenge` 申请图形验证码，填写当前用户登录密码和验证码后通过 `POST .../reveal` 读取单个值。验证码有效期 2 分钟，绑定会话、用户、团队成员关系、Namespace、对象名、UID、资源版本和字段名。每个会话仅保留最新验证，提交一次即失效。对象有变更须刷新后重新验证。
 - 仅验证成功才展示和复制解码一次后的文本原文，非文本字节标注并以 HEX 展示和复制。一次只显示一个值，可手动隐藏；30 秒后或页面转入后台时自动隐藏。隐藏不会清除系统剪贴板。响应禁止缓存，服务日志不记录密码、验证码或字段值。部署时使用 HTTPS。
 
@@ -147,8 +154,9 @@ RC.2 的[对象事件](../../backend/internal/controlplane/resources/diagnostics
 
 - **接口：** `GET /v1/teams/:team_id/resources/namespaces/:namespace/events`。在[现有资源处理器](../../backend/internal/controlplane/httpapi/resources.go) 中仅当 `kind=events` 且 `action` 为空时分派至新增 `ResourceReader.ListEvents`。拒绝额外查询参数及事件对象的 YAML、日志、拓扑等操作。响应沿用 `items` 和 `observed_at`，禁止缓存。
 - **身份：** 四种有效团队角色均可读取授权范围内的摘要。校验会话、`X-Active-Team-Id` 与路径、成员身份和角色；读取前后复核授权、Namespace UID 及 Active 状态。仅用 `rock-server` 挂载的 ServiceAccount 短期 Token 和 CA，在目标 Namespace 执行 `list events`。缺少权限报告 RBAC 错误，不扩大默认授权，不借用兼容凭证。
-- **字段：** 每项仅返回事件 `uid`、`at`、`type`、`reason`、`count` 和 `object: {kind, name, uid}`。验证事件与目标引用属于当前 Namespace，校验目标 API 组、类型、名称与 UID。首版仅展示上述目录中的非 Secret 对象及 ReplicaSet 的事件，忽略未知、跨范围或无效引用。页面明确标识为「受支持资源事件」，不宣称完整审计历史。
-- **脱敏：** 类型限定 Normal、Warning、Other；复用既有原因白名单、次数与时间回退规则。不输出原文消息、自由文本、额外元数据、凭证或来源字段。时间倒序，同时间按事件 UID 稳定排序，缺失时间排末尾。事件引用不证明对象仍存活；仅在重新验证目标 UID 后定位，已删除或重建时提示变化。ReplicaSet 仅展示事件引用，不增加菜单。
+- **字段：** 每项返回事件 `uid`、`at`、`type`、`reason`、`count`、`object: {kind, name, uid}` 及集群提供的 `wide`。校验事件与目标的 Namespace、目标 API 组、类型、名称与 UID。仅展示有读取权限的受支持非 Secret 对象及 ReplicaSet 的事件，忽略未知、跨范围或无效引用。页面不是完整审计历史。
+- **原文可见性：** 授权范围内四种团队角色都可查看宽表的 `MESSAGE` 原文及 `SOURCE`（可能含来源主机）。消息按纯文本显示，点击展开，可能包含敏感信息。工作负载详情中的对象事件仍仅返回摘要，不附带原文或来源。
+- **定位：** 时间倒序，同时间按事件 UID 稳定排序，缺失时间排末尾。事件引用不证明对象仍存活；仅在重新验证目标 UID 后定位，已删除或重建时提示变化。ReplicaSet 仅展示事件引用，不增加菜单。
 - **边界：** 沿用 15 秒、每页 100 条、最多 25 页、每页 8 MiB 限制，超限整次失败。复用 401、403、409、413、503 错误语义。筛选在前端本次结果内完成，手动刷新，不新增 watch、数据库、集群代理或事件持久化。
 
 ## Rock 交付信息
@@ -166,5 +174,5 @@ RC.2 的[对象事件](../../backend/internal/controlplane/resources/diagnostics
 | [桌面导航](../../dev/controlplane/check-navigation.cjs) | 1280×720、1366×768、1440×900、1920×1080 验证展开和收起。两套外壳往返、刷新、切团队、重新登录、换账号、禁用存储；按钮有可访问名称和 `aria-expanded`，图标可区分，键盘可达，无整页横向溢出。 |
 | [资源页面](../../frontend/resources.test.cjs) | 概览、关系图、5 组 12 项顺序、无分类开关、按需读取、旧 Pod 链接、返回导航、慢响应与撤权、Secret 拒绝、ReplicaSet 拓扑、日志长行与跟随暂停、外部资源及交付链接。 |
 | [资源面包屑](../../dev/k3s/check-resources.mjs) | 在隔离 K3s 安装中，从 `rock-fault` 进入 Pod 详情，核对实例选择器和上级 UID；点击 `Pods` 并刷新后仍只显示该 Deployment 的副本。切换到零副本 `external-demo` 应显示空列表，连续后退恢复原列表和详情。在故障与恢复两种状态下分别验证。 |
-| 服务端 | 覆盖四角色、跨团队、Namespace 同名重建、分页中撤权、非法引用、恶意消息脱敏、超限失败；验证对象事件仍限 UID，四角色可读 Pod 日志并完成审计。 |
+| 服务端 | 覆盖四角色、跨团队、Namespace 同名重建、分页中撤权、非法引用、宽表原文与对象摘要隔离、超限失败；验证对象事件仍限 UID，四角色可读 Pod 日志并完成审计。 |
 | [K3s 原生回归](../../dev/k3s/check-resources.mjs) | 在 `rock-test` 以 Rock SA 定位异常 Pod，从 Events 核对事件，查看详情和恢复结果。无 Headlamp 依赖时通过，再验证兼容入口按配置独立可用。保留桌面截图、测试输出和隔离证据；不自动打标签或发布。 |

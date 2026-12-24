@@ -17,6 +17,8 @@ import (
 
 type ResourceReader interface {
 	Namespaces(uuid.UUID) ([]string, error)
+	IngressClasses(context.Context, uuid.UUID, string) ([]string, error)
+	ManifestYAML(context.Context, uuid.UUID, string, string, string, uuid.UUID) (string, error)
 	List(context.Context, uuid.UUID, string, string) ([]resources.Workload, error)
 	ListInfrastructure(context.Context, uuid.UUID, string, string) ([]resources.Infrastructure, error)
 	ListEvents(context.Context, uuid.UUID, string) ([]resources.Event, error)
@@ -184,19 +186,6 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 			return nil, resources.ErrKind
 		}
 	}
-	if (kind == "configmaps" || kind == "secrets") && (action == "details" || action == "yaml") {
-		view, err := d.Resources.Configuration(ctx, team, ns, kind, c.Param("name"), uid)
-		if err != nil {
-			return nil, err
-		}
-		if err := recheckResourceScope(c, d, s); err != nil {
-			return nil, err
-		}
-		if action == "yaml" {
-			return configurationYAML(view, ns, kind, c.Param("name"), uid)
-		}
-		return view, nil
-	}
 	if action == "logs" {
 		if kind != "pods" || !resourceLabel.MatchString(container) {
 			return nil, resources.ErrKind
@@ -253,8 +242,16 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 		return data, err
 	}
 	switch action {
+	case "yaml":
+		var manifest string
+		manifest, err = d.Resources.ManifestYAML(ctx, team, ns, kind, c.Param("name"), uid)
+		data = gin.H{"yaml": manifest}
 	case "details", "events", "metrics":
-		data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, resources.LogOptions{})
+		if action == "details" && (kind == "configmaps" || kind == "secrets") {
+			data, err = d.Resources.Configuration(ctx, team, ns, kind, c.Param("name"), uid)
+		} else {
+			data, err = d.Resources.Diagnose(ctx, team, ns, kind, c.Param("name"), uid, action, resources.LogOptions{})
+		}
 	case "topology":
 		if d.ResourceStore == nil {
 			return nil, resources.ErrUnavailable
@@ -265,14 +262,19 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 			err = d.ResourceStore.LinkResourceApplications(ctx, team, ns, &graph)
 		}
 		data = graph
-	case "", "yaml":
+	case "":
 		if kind == "" {
 			data, err = d.Resources.Namespaces(team)
-		} else if kind == "panorama" && action == "" {
+		} else if kind == "panorama" {
 			data, err = d.Resources.Panorama(ctx, team, ns, access)
 		} else {
 			var items any
 			switch {
+			case kind == "ingressclasses":
+				if !s.MembershipRole.CanDevelop() {
+					return nil, errResourceRole
+				}
+				items, err = d.Resources.IngressClasses(ctx, team, ns)
 			case kind == "events":
 				var events []resources.Event
 				events, err = d.Resources.ListEvents(ctx, team, ns)
@@ -282,11 +284,7 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 			default:
 				items, err = d.Resources.List(ctx, team, ns, kind)
 			}
-			if err == nil && action == "yaml" {
-				data, err = resourceYAML(items, ns, kind, c.Param("name"), uid)
-			} else {
-				data = gin.H{"items": items, "observed_at": time.Now().UTC()}
-			}
+			data = gin.H{"items": items, "observed_at": time.Now().UTC()}
 		}
 	default:
 		return nil, resources.ErrKind

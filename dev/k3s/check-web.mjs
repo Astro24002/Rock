@@ -234,6 +234,16 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
           for (const kind of kinds) {
             await select.selectOption(kind)
             assert.equal(await select.inputValue(),kind)
+            if (kind === 'Ingress' && await page.getByRole('combobox',{name:'后端服务'}).count()) {
+              await page.getByLabel('资源名称').fill('rock.check')
+              await page.getByLabel('域名').fill('demo.example.invalid')
+              await page.getByLabel('Ingress Class').fill(`missing-${nativeNS}`)
+              await page.getByRole('combobox',{name:'后端服务'}).click()
+              await page.getByRole('option',{name:'drill-service',exact:true}).click()
+              await page.getByRole('combobox',{name:'服务端口'}).click()
+              await page.getByRole('option',{name:'8080',exact:true}).click()
+              page.once('dialog',dialog => dialog.accept())
+            }
             await verify()
           }
           await select.selectOption('ConfigMap')

@@ -120,6 +120,8 @@ test('all resource forms round-trip and a failed batch never enables create', as
     if (path === '/v1/me') return data({id:'tester',display_name:'Test',native_resources:true})
     if (path === '/v1/me/teams') return data([{team_id:'a',name:'A',role:'admin'}])
     if (path.endsWith('/resources/namespaces')) return data(['dev'])
+    if (path.endsWith('/ingressclasses')) return data({items:['traefik']})
+    if (path.endsWith('/services')) return data({items:[{name:'web',ports:[{port:8080,name:'http',target_port:'9080'}]}]})
     if (path.endsWith('/preflight')) return data({plan_id:'invalid',items:[{status:'failed',message:'not permitted'}]})
     if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
     return assets(route,path)
@@ -134,6 +136,8 @@ test('all resource forms round-trip and a failed batch never enables create', as
     await select.selectOption(kind)
     assert.equal(await select.inputValue(),kind)
     if (kind === 'Service') {
+      await page.getByLabel('资源名称').fill('round.trip')
+      await page.getByText(/Service 名称不能包含点号/).waitFor()
       await mode('添加端口')
       assert.equal(await page.getByLabel('服务端口').nth(1).inputValue(),'81')
     }
@@ -141,7 +145,34 @@ test('all resource forms round-trip and a failed batch never enables create', as
       await mode('添加密钥')
       assert.equal(await page.getByLabel('密钥值 1').getAttribute('type'),'password')
     }
-    await page.getByLabel('资源名称').fill('round-trip')
+    const name = kind==='Ingress' ? 'round.trip' : 'round-trip'
+    await page.getByLabel('资源名称').fill(name)
+    if (kind === 'Ingress') {
+      const [cls,svc,port] = ['Ingress Class','后端服务','服务端口'].map(name=>page.getByRole('combobox',{name}))
+      for (const field of [cls,svc,port]) assert.equal(await field.inputValue(),'')
+      await cls.click()
+      await page.getByRole('option',{name:'traefik',exact:true}).click()
+      assert.equal(await cls.inputValue(),'traefik')
+      await cls.fill('custom')
+      await svc.click()
+      await page.getByRole('option',{name:'web',exact:true}).click()
+      await port.click()
+      assert.deepEqual(await page.locator('.mf-choice [role=option]').allTextContents(),['8080','http'])
+      if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/ingress.png`})
+      await port.press('ArrowDown')
+      await port.press('Enter')
+      await mode('JSON')
+      const spec = JSON.parse(await page.getByLabel('资源清单').inputValue()).spec
+      assert.equal(spec.ingressClassName,'custom')
+      assert.deepEqual(spec.rules[0].http.paths[0].backend.service,{name:'web',port:{number:8080}})
+      await mode('Form')
+      await cls.fill('')
+      await svc.fill('web.dev')
+      await page.getByText(/后端服务名称不能包含点号/).waitFor()
+      assert.equal(await port.inputValue(),'')
+      await svc.fill('custom-web')
+      await port.fill('admin')
+    }
     await mode('预检查')
     await page.getByText('not permitted').waitFor()
     assert.equal(await page.getByRole('button',{name:'创建资源'}).isEnabled(),false)
@@ -149,7 +180,11 @@ test('all resource forms round-trip and a failed batch never enables create', as
     await mode('JSON')
     const doc = JSON.parse(await page.getByLabel('资源清单').inputValue())
     assert.equal(doc.kind,kind)
-    assert.equal(doc.metadata.name,'round-trip')
+    assert.equal(doc.metadata.name,name)
+    if (kind === 'Ingress') {
+      assert.ok(!('ingressClassName' in doc.spec))
+      assert.deepEqual(doc.spec.rules[0].http.paths[0].backend.service,{name:'custom-web',port:{name:'admin'}})
+    }
     await mode('Form')
     assert.equal(await select.inputValue(),kind)
   }
@@ -255,6 +290,69 @@ test('ConfigMap text is visible; only a verified Secret key can be viewed and co
   assert.equal(await page.locator('.configuration-fields pre').count(),0)
 })
 
+test('wide workload lists keep one line and use the deployment selector and regular containers', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test'})
+  page.setDefaultTimeout(5000)
+  const created = '2026-12-20T12:00:00Z', observed_at = '2026-12-20T12:20:00Z'
+  const image = 'registry.example.com/sky/sky-api:1.8.3'
+  const containers = [{name:'setup',image:'init:1',init:true},{name:'api',image},{name:'proxy',image:'proxy:1'}]
+  const deployment = {name:'sky-api',uid:'d1',status:'NotReady',created,ready:2,desired:3,updated:3,available:2,containers,selector:'app=sky,tier=backend'}
+  const deployments = [deployment,{...deployment,name:'rock-server',uid:'d2',status:'Ready',ready:1,desired:1,updated:1,available:1,
+    containers:[{name:'server',image:'registry.example.com/rock/rock-server@sha256:'+'d'.repeat(64)}],selector:'app.kubernetes.io/component=server,app.kubernetes.io/name=rock'}]
+  const pod = {name:'sky-api-6cf84b7f59-ng4wt',uid:'p1',status:'NotReady',reason:'CrashLoopBackOff',created,ready:1,desired:2,
+    node:'worker-02',pod_ip:'10.42.2.18',restarts:6,containers}
+  const pods = [pod,{...pod,uid:'p2',name:'rock-server-75f5546c47-5nnsn',status:'Running',reason:'',node:'worker-01',pod_ip:'10.42.0.232',ready:2,restarts:0}]
+  const wide = (columns,values) => columns.split('|').map((column,i)=>({column,value:String(values[i])}))
+  for (const w of deployments) {
+    const regular = w.containers.filter(c=>!c.init)
+    w.wide = wide('NAME|READY|UP-TO-DATE|AVAILABLE|AGE|CONTAINERS|IMAGES|SELECTOR',
+      [w.name,`${w.ready}/${w.desired}`,w.updated,w.available,'20m',regular.map(c=>c.name),regular.map(c=>c.image),w.selector])
+  }
+  for (const p of pods) p.wide = wide('NAME|READY|STATUS|RESTARTS|AGE|IP|NODE|NOMINATED NODE|READINESS GATES',
+    [p.name,`${p.ready}/${p.desired}`,p.reason||p.status,p.restarts,'20m',p.pod_ip,p.node,'<none>','<none>'])
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = data => route.fulfill({json:{data}})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Alex Chen',native_resources:true})
+    if (path === '/v1/me/teams') return data([{team_id:'a',name:'星图研发',role:'admin'}])
+    if (path.endsWith('/resources/namespaces')) return data(['dev'])
+    if (path.endsWith('/deployments')) return data({items:deployments,observed_at})
+    if (path.endsWith('/pods')) return data({items:pods,observed_at})
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route,path)
+  })
+  for (const kind of ['pods','deployments']) {
+    await page.goto(`/runtime/resources?team=a&kind=${kind}&namespace=dev`)
+    const table = page.locator(`.list-${kind}`)
+    await table.waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    if (kind==='pods') assert.deepEqual(await table.locator('th').allTextContents(),[...pod.wide.map(c=>c.column),'LOGS'])
+    if (kind==='deployments') {
+      assert.deepEqual(await table.locator('th').allTextContents(),['NAME','READY','UP-TO-DATE','AVAILABLE','AGE','CONTAINERS','IMAGES','SELECTOR'])
+      assert.deepEqual(await table.locator('tbody tr').first().locator('td').allTextContents(),
+        ['sky-api','2/3','3','2','20m','api,proxy',image+',proxy:1',deployment.selector])
+      assert.equal(await table.locator('tbody tr:last-child td:nth-child(7)').getAttribute('title'),deployments[1].containers[0].image)
+    }
+    for (const width of [1100,1280,1440,1920]) {
+      await page.setViewportSize({width,height:900})
+      if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-${width}.png`})
+      const bounds = await table.evaluate(el=>({width:el.offsetWidth, viewport:el.parentElement.clientWidth,
+        columns:[...el.rows[0].cells].map(c=>c.offsetWidth), heights:[...el.tBodies[0].rows].map(r=>r.offsetHeight),
+        overflow:document.documentElement.scrollWidth-innerWidth}))
+      assert.equal(bounds.overflow,0)
+      assert.ok(bounds.heights.every(h=>h<48),JSON.stringify(bounds))
+      if (width>=1280) assert.ok(bounds.width<=bounds.viewport+1,JSON.stringify(bounds))
+      if (kind==='pods') assert.ok(bounds.columns[2]<160 && bounds.columns[0]>bounds.columns[2],JSON.stringify(bounds))
+    }
+    if (kind==='deployments') {
+      await page.getByLabel('搜索资源').fill('tier=backend')
+      assert.equal(await table.locator('tbody tr').count(),1)
+    }
+  }
+})
+
 test('standalone resource details preserve scoped lists and link controllers to container logs', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
@@ -312,7 +410,7 @@ test('standalone resource details preserve scoped lists and link controllers to 
   await row.click()
   await page.getByRole('table',{name:'关联 Pods'}).waitFor()
   assert.equal(await page.locator('.related-pods time').first().textContent(),'12m')
-  assert.deepEqual(await page.locator('.related-pods td:nth-child(5)').allTextContents(),[pod.pod_ip,'未分配'])
+  assert.deepEqual(await page.locator('.related-pods [data-label="Pod IP"]').allTextContents(),[pod.pod_ip,'未分配'])
   assert.equal(await search.count(),0)
   assert.equal(await page.locator('table.list-deployments').count(),0)
   await page.getByText('RollingUpdate').waitFor()
@@ -559,6 +657,10 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
     containers:[{name:'api', image:'local/api:test', image_id:'observed-image', ready:true, restarts:0}]}
   const events = ['current','old'].map((uid, i) => ({uid:'event-'+i, object:{uid, kind:'pods', name:pod.name},
     at, count:1, type:i ? 'Warning' : 'Normal', reason:i ? 'BackOff' : 'Started'}))
+  for (const e of events) e.wide = [
+    {column:'TYPE',value:e.type},{column:'REASON',value:e.reason},{column:'OBJECT',value:`Pod/${pod.name}`},
+    {column:'SOURCE',value:`kubelet, worker-${e.object.uid}`},{column:'MESSAGE',value:'<b>event</b> '+ 'message '.repeat(40) + e.uid},
+  ]
   let release, denied = false, topology = 0, grants = ['dev','qa']
   let logs = null
   const delay = new Promise(resolve => {release = resolve})
@@ -665,6 +767,15 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   await select('events')
   await page.getByText('Started').waitFor()
   release()
+  await page.getByLabel('搜索事件').fill('worker-current')
+  const message = page.locator('.event-message summary')
+  assert.equal(await message.count(),1)
+  assert.equal(await message.locator('b').count(),0)
+  const collapsed = (await message.boundingBox()).height
+  await message.click()
+  assert.ok((await message.boundingBox()).height>collapsed)
+  await page.getByLabel('搜索事件').fill('event-1')
+  assert.equal(await page.locator('.list-events tbody tr').count(),1)
   await page.getByLabel('事件类型').selectOption('Warning')
   await page.getByLabel('搜索事件').fill('backoff')
   await page.getByText(pod.name).click()

@@ -30,6 +30,8 @@ Use `http://127.0.0.1:18094` for test and `http://localhost:18095` for staging. 
 
 On fresh schema 56+ disposable resource drills, `ROCK_DRILL_RESOURCES=1 ROCK_DRILL_WORKSPACE=1` also exercises creation. The drill temporarily grants `create` on the ten supported types within the disposable namespace. All ten Form templates must pass Kubernetes dry-run. Only ConfigMaps and a Service are persisted via Form, JSON and YAML. The drill checks missing, changed and replayed receipts, conflict handling and UID navigation. Admin and developer each create a ConfigMap; release manager and viewer must receive 403 on both endpoints. The drill removes its extra binding before revocation checks.
 
+For builds with native Kubernetes wide tables, also set `ROCK_DRILL_WIDE=1`. This checks the server's columns against browser headers, Pod log actions, Deployment column order, configuration counts and Event message/source visibility. Optional `ROCK_DRILL_SCREENSHOTS` files may contain raw event messages and hostnames; keep them local.
+
 ### External grants on the development host
 
 The restricted Argo installer uses `rbac.create=false`. On this development K3s only, a platform administrator separately granted the `rock-server` SAs in `rock-test` and `rock-staging` full cluster control. This includes Secrets and writes outside those namespaces. Treat anyone able to modify these workloads or start Pods under these SAs as a cluster administrator. These grants are **not** prerequisites for tests, and the Rock namespace and log policies still apply.
@@ -125,8 +127,8 @@ For builds **after** RC.2 set `ROCK_DRILL_WORKSPACE=1` to require the Events dir
 ```bash
 export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...
 export ROCK_PLAYWRIGHT_MODULE=/absolute/path/to/node_modules/playwright
-candidate=rock-0.4.0-rc.7.tgz
-bash dev/k3s/drill-helm.sh "$candidate"
+candidate=rock-0.4.0-rc.8.tgz
+ROCK_DRILL_WORKSPACE=1 ROCK_DRILL_WIDE=1 bash dev/k3s/drill-helm.sh "$candidate"
 ROCK_DRILL_030_DIGEST=sha256:... ROCK_HEADLAMP_DIGEST=sha256:... bash dev/k3s/drill-helm.sh rock-0.3.0.tgz "$candidate"
 ROCK_RC2_DIGEST=sha256:... ROCK_DRILL_REQUIRE_METRICS=1 bash dev/k3s/drill-helm.sh rock-0.3.2-rc.2.tgz "$candidate"
 unset ROCK_DRILL_RESOURCES

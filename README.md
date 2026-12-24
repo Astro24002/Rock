@@ -70,6 +70,8 @@ With schema 54, self-registration is disabled. Platform admins belong to **平�
 
 **[v0.4.0-rc.7](docs/rock/releases/v0.4.0-rc.7.md):** Pod logs stream the last 200 lines by default (up to 5,000). Review namespace grants before upgrading: non-viewers can read ConfigMap contents. Only team admins and developers can see Secret keys and reveal a single decoded value after password and CAPTCHA verification. No database migration from RC.6 is required.
 
+**[v0.4.0-rc.8](docs/rock/releases/v0.4.0-rc.8.md):** Resource lists use Kubernetes wide columns. Ingress forms suggest classes, Services and ports. Review grants before upgrading: all four roles can read event messages and sources for authorized resources. Live YAML omits `metadata.managedFields` but exposes annotations and literal environment variables on non-Secret objects. Secret values remain masked. No database migration from RC.7 is required.
+
 > Since v0.3.2-rc.3, **Runtime → Headlamp** is visible by default. Without a configured token Secret it only shows a notice. In compatibility mode **all signed-in users share one Kubernetes identity**. Use only in an isolated cluster with trusted users. The server's own ServiceAccount is never a fallback for Headlamp.
 
 ## Optional development sandboxes

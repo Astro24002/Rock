@@ -1,5 +1,5 @@
 import { Box, Boxes, CalendarClock, Copy, Layers, ListChecks, Server } from '@lucide/vue'
-import type { ResourceKind } from './catalog'
+import type { ResourceKind, ResourceMetadata } from './catalog'
 
 export const workloadKinds: ResourceKind[] = [
   {path:'pods', label:'Pod', icon:Box},
@@ -22,10 +22,7 @@ interface Container {
   last_reason?: string
 }
 
-export interface Workload {
-  uid: string
-  name: string
-  created: string
+export interface Workload extends ResourceMetadata {
   owner?: string
   owner_uid?: string
   node?: string

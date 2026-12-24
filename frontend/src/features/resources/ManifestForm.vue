@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { Plus, Trash2 } from '@lucide/vue'
-import { formKinds, type Manifest } from './manifest'
+import { useSession } from '../../app/session'
+import { formKinds, ingressPath, type Fields, type Manifest } from './manifest'
+import IngressChoice from './IngressChoice.vue'
 import Field from './FormField.vue'
 import MapFields from './MapFields.vue'
 import WorkloadForm from './WorkloadForm.vue'
 
-const props = defineProps<{doc:Manifest}>()
+const props = defineProps<{doc:Manifest; namespace:string}>()
 const emit = defineEmits<{changeKind:[kind:string]}>()
 const spec = computed(() => props.doc.spec!)
 function changeKind(event:Event) {
@@ -23,8 +25,40 @@ function rename(event:Event) {
   if (selector && labels && selector.app === before && labels.app === before) selector.app = labels.app = name
   if (doc.kind === 'StatefulSet' && doc.spec?.serviceName === before) spec.value.serviceName = name
 }
-function newPath() {
-  return {path:'/',pathType:'Prefix',backend:{service:{name:'',port:{number:80}}}}
+interface Service {name:string; terminating?:boolean; ports?:{name?:string;port:number}[]}
+const session = useSession()
+const classes = shallowRef<string[]>([]), services = shallowRef<Service[]>([])
+const serviceNames = computed(() => services.value.map(s=>s.name).sort())
+watch(() => props.namespace, (ns,_,onCleanup) => {
+  if (props.doc.kind !== 'Ingress') return
+  let current = true
+  onCleanup(() => { current = false })
+  classes.value = []
+  services.value = []
+  const base = `/resources/namespaces/${encodeURIComponent(ns)}/`
+  // Suggestions are independent and optional: lack of cluster-wide class access
+  // must not prevent selecting a namespaced Service or typing a custom value.
+  session.api<{items:string[]}>(base+'ingressclasses').then(data => {
+    if (current) classes.value = (data.items || []).sort()
+  }).catch(() => {})
+  session.api<{items:Service[]}>(base+'services').then(data => {
+    if (current) services.value = (data.items || []).filter(s=>!s.terminating)
+  }).catch(() => {})
+}, {immediate:true})
+function ports(name?:string) {
+  const items = services.value.find(s=>s.name===name)?.ports || []
+  return [...new Set(items.flatMap(p => p.name ? [String(p.port), p.name] : [String(p.port)]))]
+}
+function setService(path:Fields, name:string) {
+  const service = (path.backend ??= {}).service ??= {}
+  if (service.name !== name) {
+    service.name = name
+    service.port = {}
+  }
+}
+function setPort(path:Fields, value:string) {
+  const service = (path.backend ??= {}).service ??= {}
+  service.port = !value ? {} : /^\d+$/.test(value) ? {number:Number(value)} : {name:value}
 }
 function addPort() {
   const ports = spec.value.ports ??= []
@@ -57,7 +91,8 @@ function addPort() {
           <option value="ClusterIP">ClusterIP</option><option value="None">Headless</option>
         </select></label>
       </template>
-      <Field v-if="doc.kind === 'Ingress'" :root="spec" path="ingressClassName" label="Ingress Class" />
+      <IngressChoice v-if="doc.kind === 'Ingress'" label="Ingress Class" hint="集群默认" :options="classes"
+        :model-value="spec.ingressClassName" @update:model-value="value => value ? spec.ingressClassName = value : delete spec.ingressClassName" />
       <label v-if="doc.kind === 'Secret'">Secret 类型<input readonly value="Opaque"></label>
     </div>
     <MapFields :root="doc.metadata" field="labels" label="标签" />
@@ -82,20 +117,21 @@ function addPort() {
     </div>
   </div>
   <div v-else-if="doc.kind === 'Ingress'" class="mf-section">
-    <div class="mf-title"><h3>路由规则</h3><button @click="(spec.rules ??= []).push({http:{paths:[newPath()]}})"><Plus :size="14" />添加规则</button></div>
+    <div class="mf-title"><h3>路由规则</h3><button @click="(spec.rules ??= []).push({http:{paths:[ingressPath()]}})"><Plus :size="14" />添加规则</button></div>
     <div v-for="(rule,i) in spec.rules" :key="i" class="mf-group">
       <div class="mf-row">
         <Field :root="rule" path="host" label="域名" hint="example.com" />
-        <button @click="((rule.http ??= {}).paths ??= []).push(newPath())"><Plus :size="14" />添加路径</button>
+        <button @click="((rule.http ??= {}).paths ??= []).push(ingressPath())"><Plus :size="14" />添加路径</button>
         <button title="删除规则" @click="spec.rules.splice(i,1)"><Trash2 :size="15" /></button>
       </div>
       <div v-for="(path,j) in rule.http?.paths" :key="j" class="mf-row">
         <Field :root="path" path="path" label="路径" />
         <Field :root="path" path="pathType" label="匹配类型" :options="['Prefix','Exact','ImplementationSpecific']" required />
         <template v-if="!path.backend?.resource">
-          <Field :root="path" path="backend.service.name" label="后端服务" required />
-          <Field v-if="path.backend?.service?.port?.name" :root="path" path="backend.service.port.name" label="端口名称" required />
-          <Field v-else :root="path" path="backend.service.port.number" label="服务端口" type="number" :min="1" :max="65535" required />
+          <IngressChoice required label="后端服务" hint="选择或输入服务" :options="serviceNames" :model-value="path.backend?.service?.name"
+            @update:model-value="setService(path,$event)" />
+          <IngressChoice required label="服务端口" hint="端口号或名称" :options="ports(path.backend?.service?.name)"
+            :model-value="path.backend?.service?.port?.name ?? path.backend?.service?.port?.number" @update:model-value="setPort(path,$event)" />
         </template>
         <button title="删除路径" @click="rule.http.paths.splice(j,1)"><Trash2 :size="15" /></button>
       </div>

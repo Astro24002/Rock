@@ -111,9 +111,9 @@ func (r *Reader) Panorama(ctx context.Context, team uuid.UUID, ns string, access
 			}
 			var err error
 			if IsInfrastructure(k) {
-				lists[i], err = readPages(ctx, c, ns, k, infrastructureGroups[k], panoramaInfrastructure)
+				lists[i], err = readPages(ctx, c, ns, k, infrastructureGroups[k], panoramaInfrastructure, nil)
 			} else {
-				lists[i], err = readPages(ctx, c, ns, k, workloadGroups[k], panoramaWorkload)
+				lists[i], err = readPages(ctx, c, ns, k, workloadGroups[k], panoramaWorkload, nil)
 			}
 			// A forbidden collection is unavailable, not empty. Namespace
 			// verification failures always invalidate the entire snapshot.

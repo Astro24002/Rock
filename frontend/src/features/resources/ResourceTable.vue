@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ScrollText, Search } from '@lucide/vue'
 import type { ResourceMetadata, ResourceViewProps } from './catalog'
 import { age, useWorkspace } from './workspace'
 import ResourceDetail from './ResourceDetail.vue'
+import WideTable from './WideTable.vue'
 
 const props = defineProps<ResourceViewProps<T> & {
   columns: string[]
@@ -28,7 +29,7 @@ const counts = computed(() => {
 const filtered = computed(() => {
   const q = state.query.trim().toLowerCase()
   return props.items.filter(item => (!state.status || props.statusOf?.(item) === state.status) &&
-    (!q || (props.matches ? props.matches(item, q) : item.name.toLowerCase().includes(q))))
+    (!q || item.wide?.some(cell=>cell.value.toLowerCase().includes(q)) || (props.matches ? props.matches(item, q) : item.name.toLowerCase().includes(q))))
 })
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length/pageSize)))
 const rows = computed(() => filtered.value.slice((state.page-1)*pageSize, state.page*pageSize))
@@ -62,6 +63,7 @@ onMounted(() => {
       <div v-else-if="!filtered.length" class="resource-state" role="status">
         没有符合筛选条件的 {{ kind.label }}。<button class="button" @click="state.query = ''; state.status = ''">清除筛选</button>
       </div>
+      <WideTable v-else-if="rows[0]?.wide" :kind="kind" :namespace="namespace" :rows="rows" />
       <table v-else :aria-label="kind.label + ' 列表'" :class="'list-' + kind.path">
         <thead><tr>
           <th>名称</th><th v-for="column in columns" :key="column">{{ column }}</th><th>存活时间</th><th v-if="kind.path === 'pods'">日志</th>
@@ -69,7 +71,7 @@ onMounted(() => {
         <tbody>
           <tr v-for="item in rows" :key="item.uid" class="workload-row">
             <td>
-              <button @click="navigate(kind.path, namespace, item.uid)">{{ item.name }}</button>
+              <button :title="item.name" @click="navigate(kind.path, namespace, item.uid)">{{ item.name }}</button>
               <span v-if="item.terminating" class="badge warning">Terminating</span>
             </td>
             <slot name="cells" :item="item" />

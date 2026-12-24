@@ -94,8 +94,11 @@ func testReader(t *testing.T, handler http.HandlerFunc) *Reader {
 	return testAPIReader(t, func(w http.ResponseWriter, req *http.Request) {
 		assert.Equal(t, http.MethodGet, req.Method)
 		accept := "application/json"
-		if strings.HasSuffix(req.URL.Path, "/secrets") || strings.HasSuffix(req.URL.Path, "/configmaps") {
+		if strings.HasSuffix(req.URL.Path, "/secrets") || strings.HasSuffix(req.URL.Path, "/configmaps") || strings.HasSuffix(req.URL.Path, "/ingressclasses") {
 			accept = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
+		}
+		if req.URL.Query().Get("includeObject") == "Object" || (accept == metadataList && strings.HasPrefix(req.Header.Get("Accept"), tableAccept)) {
+			accept = tableAccept + "," + accept
 		}
 		assert.Equal(t, accept, req.Header.Get("Accept"))
 		handler(w, req)
@@ -346,14 +349,14 @@ func TestPaginationAndReaderCredentialRotation(t *testing.T) {
 			assert.Equal(t, nsPath, req.RequestURI)
 			io.WriteString(w, activeNS)
 		case 2:
-			assert.Equal(t, podsPath+"?limit=100", req.RequestURI)
+			assert.Equal(t, podsPath+"?limit=100&includeObject=Object", req.RequestURI)
 			io.WriteString(w, `{"metadata":{"continue":"`+cursor+`"},"items":`+podItems+`}`)
 		case 3:
 			assert.Equal(t, podsPath, req.URL.Path)
-			assert.Equal(t, url.Values{"limit": {"100"}, "continue": {cursor}}, req.URL.Query())
+			assert.Equal(t, url.Values{"limit": {"100"}, "includeObject": {"Object"}, "continue": {cursor}}, req.URL.Query())
 			io.WriteString(w, strings.NewReplacer("api", "worker", podUID, uuid.NewString()).Replace(podPage))
 		case 6:
-			assert.Equal(t, podsPath+"?limit=100", req.RequestURI)
+			assert.Equal(t, podsPath+"?limit=100&includeObject=Object", req.RequestURI)
 			io.WriteString(w, `{"items":[]}`)
 		default:
 			t.Errorf("unexpected request %s", req.URL)

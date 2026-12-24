@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -38,36 +37,17 @@ func (r *Reader) configuration(ctx context.Context, team uuid.UUID, ns, kind, na
 	if (kind != "secrets" && kind != "configmaps") || !validObjectName(name) || uid == uuid.Nil {
 		return nil, ErrKind
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	nsID, err := r.diagnosticGrant(ctx, team, ns, uuid.Nil)
-	if err != nil {
-		return nil, err
-	}
-	c, err := r.connect(ns)
-	if err != nil {
-		return nil, err
-	}
-	defer c.client.CloseIdleConnections()
-	defer clear(c.token)
-	if err := c.verify(ctx, ns, nsID); err != nil {
-		return nil, err
-	}
-	var obj configurationObject
-	if err := c.get(ctx, "/api/v1/namespaces/"+ns+"/"+kind+"/"+name, "application/json", &obj); err != nil {
-		return nil, err
-	}
-	m := obj.Metadata
-	if m.Namespace != ns || m.Name != name || m.UID != uid || m.DeletionTimestamp != nil || m.ResourceVersion == "" {
-		return nil, ErrChanged
-	}
-	if err := c.verify(ctx, ns, nsID); err != nil {
-		return nil, err
-	}
-	if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
-		return nil, err
-	}
-	return &obj, nil
+	return withNamespaceRead(ctx, r, team, ns, func(ctx context.Context, c *connection) (*configurationObject, error) {
+		var obj configurationObject
+		if err := c.get(ctx, "/api/v1/namespaces/"+ns+"/"+kind+"/"+name, "application/json", &obj); err != nil {
+			return nil, err
+		}
+		m := obj.Metadata
+		if m.Namespace != ns || m.Name != name || m.UID != uid || m.DeletionTimestamp != nil || m.ResourceVersion == "" {
+			return nil, ErrChanged
+		}
+		return &obj, nil
+	})
 }
 
 func (r *Reader) Configuration(ctx context.Context, team uuid.UUID, ns, kind, name string, uid uuid.UUID) (Configuration, error) {

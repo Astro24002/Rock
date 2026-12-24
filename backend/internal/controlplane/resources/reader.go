@@ -225,7 +225,7 @@ var workloadGroups = map[string]string{
 }
 
 func (r *Reader) List(ctx context.Context, team uuid.UUID, ns, kind string) ([]Workload, error) {
-	return readList(ctx, r, team, ns, kind, workloadGroups[kind], object.workload)
+	return readList(ctx, r, team, ns, kind, workloadGroups[kind], object.workload, func(w *Workload, row []WideCell) { w.Wide = row })
 }
 
 type identity struct {
@@ -235,76 +235,100 @@ type identity struct {
 }
 
 // Keep the namespace fence, paging and revocation checks identical for all lists.
-func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind, group string, project func(T, string) (identity, V)) ([]V, error) {
+func readList[T, V any](ctx context.Context, r *Reader, team uuid.UUID, ns, kind, group string, project func(T, string) (identity, V), setWide func(*V, []WideCell)) ([]V, error) {
 	if group == "" {
 		return nil, ErrKind
 	}
-	grants, err := r.grants(ctx, team)
-	if err != nil {
-		return nil, err
-	}
-	access, ok := grants[ns]
-	if !ok {
-		return nil, ErrDenied
-	}
+	return withNamespaceRead(ctx, r, team, ns, func(ctx context.Context, c *connection) ([]V, error) {
+		return readPages(ctx, c, ns, kind, group, project, setWide)
+	})
+}
+
+func withNamespaceRead[T any](ctx context.Context, r *Reader, team uuid.UUID, ns string, read func(context.Context, *connection) (T, error)) (T, error) {
+	var zero T
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	nsID, err := r.diagnosticGrant(ctx, team, ns, uuid.Nil)
+	if err != nil {
+		return zero, err
+	}
 	c, err := r.connect(ns)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer c.client.CloseIdleConnections()
 	defer clear(c.token)
-	if err := c.verify(ctx, ns, access.UID); err != nil {
-		return nil, err
+	if err := c.verify(ctx, ns, nsID); err != nil {
+		return zero, err
 	}
-	items, err := readPages(ctx, c, ns, kind, group, project)
+	items, err := read(ctx, c)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	if err := c.verify(ctx, ns, access.UID); err != nil {
-		return nil, err
+	if err := c.verify(ctx, ns, nsID); err != nil {
+		return zero, err
 	}
-	if _, err := r.diagnosticGrant(ctx, team, ns, access.UID); err != nil {
-		return nil, err
+	if _, err := r.diagnosticGrant(ctx, team, ns, nsID); err != nil {
+		return zero, err
 	}
 	return items, nil
 }
 
+// IngressClass is cluster-scoped. Expose only names to an authorized creation form.
+func (r *Reader) IngressClasses(ctx context.Context, team uuid.UUID, ns string) ([]string, error) {
+	return withNamespaceRead(ctx, r, team, ns, func(ctx context.Context, c *connection) ([]string, error) {
+		type class struct{ Metadata identity }
+		return readPages(ctx, c, "", "ingressclasses", "/apis/networking.k8s.io/v1", func(v class, _ string) (identity, string) {
+			return v.Metadata, v.Metadata.Name
+		}, nil)
+	})
+}
+
 // Caller verifies the namespace and team grant around the whole read.
-func readPages[T, V any](ctx context.Context, c *connection, ns, kind, group string, project func(T, string) (identity, V)) ([]V, error) {
+func readPages[T, V any](ctx context.Context, c *connection, ns, kind, group string, project func(T, string) (identity, V), setWide func(*V, []WideCell)) ([]V, error) {
 	accept := "application/json"
-	if kind == "configmaps" || kind == "secrets" {
+	metadataOnly := kind == "configmaps" || kind == "secrets" || kind == "ingressclasses"
+	if metadataOnly {
 		accept = metadataList
 	}
 	items := []V{}
 	path := group + "/namespaces/" + ns + "/" + kind + "?limit=100"
+	if kind == "ingressclasses" {
+		path = group + "/ingressclasses?limit=100"
+	}
+	if setWide != nil {
+		accept = tableAccept + "," + accept
+		// Table defaults to Metadata. Never negotiate a full Secret or ConfigMap list.
+		if !metadataOnly {
+			path += "&includeObject=Object"
+		}
+	}
 	next := path
 	for pages := 0; ; pages++ {
 		if pages >= 25 {
 			return nil, ErrLimit
 		}
-		var page struct {
-			Kind, APIVersion string
-			Metadata         struct{ Continue string }
-			Items            []T
-		}
+		var page collectionPage[T]
 		if err := c.get(ctx, next, accept, &page); err != nil {
 			return nil, err
 		}
-		if accept == metadataList && (page.Kind != "PartialObjectMetadataList" || page.APIVersion != "meta.k8s.io/v1") {
-			return nil, ErrUnavailable
-		}
-		if page.Items == nil {
-			return nil, ErrUnavailable
+		rows, err := page.unpack(kind, setWide != nil, metadataOnly)
+		if err != nil {
+			return nil, err
 		}
 		if len(page.Items) > 100 {
 			return nil, ErrLimit
 		}
-		for _, obj := range page.Items {
+		for i, obj := range page.Items {
 			id, item := project(obj, kind)
 			if id.Namespace != ns || id.UID == uuid.Nil || id.Name == "" {
 				return nil, ErrUnavailable
+			}
+			if rows != nil {
+				if rows[i][0].Column != "NAME" || rows[i][0].Value != id.Name {
+					return nil, ErrUnavailable
+				}
+				setWide(&item, rows[i])
 			}
 			items = append(items, item)
 		}

@@ -12,7 +12,8 @@ import (
 )
 
 type Event struct {
-	UID uuid.UUID `json:"uid"`
+	UID  uuid.UUID  `json:"uid"`
+	Wide []WideCell `json:"wide,omitempty"`
 	DiagnosticEvent
 	Object EventObject `json:"object"`
 	at     time.Time
@@ -26,6 +27,7 @@ type EventObject struct {
 
 // Decode UIDs as strings so a malformed reference can be skipped independently.
 type eventRecord struct {
+	wide     []WideCell
 	Metadata struct {
 		Namespace, UID    string
 		CreationTimestamp time.Time
@@ -57,22 +59,29 @@ func (e eventRecord) summary() (DiagnosticEvent, time.Time) {
 func (c *connection) readEvents(ctx context.Context, ns string, q url.Values, visit func(eventRecord)) error {
 	path := "/api/v1/namespaces/" + ns + "/events?"
 	q.Set("limit", "100")
+	accept := "application/json"
+	wide := !q.Has("fieldSelector")
+	if wide {
+		q.Set("includeObject", "Object")
+		accept = tableAccept + "," + accept
+	}
 	for page := 0; page < 25; page++ {
-		var list struct {
-			Metadata struct{ Continue string }
-			Items    []eventRecord
-		}
-		if err := c.get(ctx, path+q.Encode(), "application/json", &list); err != nil {
+		var list collectionPage[eventRecord]
+		if err := c.get(ctx, path+q.Encode(), accept, &list); err != nil {
 			return err
 		}
-		if list.Items == nil {
-			return ErrUnavailable
+		rows, err := list.unpack("events", wide, false)
+		if err != nil {
+			return err
 		}
 		if len(list.Items) > 100 || len(list.Metadata.Continue) > 4096 {
 			return ErrLimit
 		}
-		for _, e := range list.Items {
+		for i, e := range list.Items {
 			if e.Metadata.Namespace == ns && e.InvolvedObject.Namespace == ns {
+				if rows != nil {
+					e.wide = rows[i]
+				}
 				visit(e)
 			}
 		}
@@ -84,8 +93,7 @@ func (c *connection) readEvents(ctx context.Context, ns string, q url.Values, vi
 	return ErrLimit
 }
 
-// Secret references stay excluded from the event feed for all roles.
-var eventKinds = map[string]struct{ version, path string }{
+var resourceKinds = map[string]struct{ version, path string }{
 	"Pod":                   {"v1", "pods"},
 	"Deployment":            {"apps/v1", "deployments"},
 	"ReplicaSet":            {"apps/v1", "replicasets"},
@@ -96,13 +104,15 @@ var eventKinds = map[string]struct{ version, path string }{
 	"Service":               {"v1", "services"},
 	"Ingress":               {"networking.k8s.io/v1", "ingresses"},
 	"ConfigMap":             {"v1", "configmaps"},
+	"Secret":                {"v1", "secrets"},
 	"PersistentVolumeClaim": {"v1", "persistentvolumeclaims"},
 }
 
 func (e eventRecord) project() (Event, bool) {
 	ref := e.InvolvedObject
-	kind, ok := eventKinds[ref.Kind]
-	if !ok || ref.APIVersion != kind.version || !validObjectName(ref.Name) {
+	kind, ok := resourceKinds[ref.Kind]
+	// Secret references stay excluded from the event feed for all roles.
+	if !ok || ref.Kind == "Secret" || ref.APIVersion != kind.version || !validObjectName(ref.Name) {
 		return Event{}, false
 	}
 	if ref.Kind == "Service" && (len(ref.Name) > 63 || strings.Contains(ref.Name, ".")) {
@@ -117,7 +127,7 @@ func (e eventRecord) project() (Event, bool) {
 		return Event{}, false
 	}
 	summary, at := e.summary()
-	return Event{UID: uid, DiagnosticEvent: summary, Object: EventObject{Kind: kind.path, Name: ref.Name, UID: objectUID}, at: at}, true
+	return Event{UID: uid, Wide: e.wide, DiagnosticEvent: summary, Object: EventObject{Kind: kind.path, Name: ref.Name, UID: objectUID}, at: at}, true
 }
 
 func (r *Reader) ListEvents(ctx context.Context, team uuid.UUID, ns string) ([]Event, error) {

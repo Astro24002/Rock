@@ -109,7 +109,7 @@ func (r *Reader) Topology(ctx context.Context, team uuid.UUID, ns, kind, name st
 			case <-ctx.Done():
 				return
 			}
-			items, err := readList(ctx, r, team, ns, k, workloadGroups[k], projectTopology)
+			items, err := readList(ctx, r, team, ns, k, workloadGroups[k], projectTopology, nil)
 			if err != nil {
 				cancel(err)
 				return

@@ -1,6 +1,8 @@
 # Rock Helm Chart
 
-本文对应开发分支，已发布版本见 [v0.4.0-rc.7 安装手册](https://github.com/Astro24002/Rock/blob/v0.4.0-rc.7/charts/rock/README.md)和 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+本文对应开发分支，已发布版本见 [v0.4.0-rc.8 安装手册](https://github.com/Astro24002/Rock/blob/v0.4.0-rc.8/charts/rock/README.md)和 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
+
+**RC.8 升级前复核：** 四种角色可查看获授权资源的事件正文与来源。除 Secret 外，资源 YAML 保留注解和明文环境变量。请先检查这些位置是否含有敏感信息。
 
 **RC.7 升级前复核：** 非只读成员现在可见 ConfigMap 原文，团队管理员和开发人员可逐字段验证后查看 Secret。审查已授权 Namespace 和 Rock 服务账号的读取范围，避免把平台自身的凭证暴露给业务团队。使用 HTTPS，日志代理须支持 SSE。
 
@@ -14,16 +16,16 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 `runtimeObserver` 和 `runtimeLogs` 独立控制采样与日志，均默认关闭。采样在只读预演的权限上需要目标命名空间内的 ReplicaSet、Pod 列表权限；日志另需 `get pods/log`。Chart 不给目标集群授权。当前只适用于单副本及隔离测试环境，参见[运行数据](../../docs/rock/operations.md#运行数据)。
 
-RC.5 至 RC.7 数据库版本均为 **56**（已发布 RC.4 为 55）。`telemetry.prometheusURL`、`telemetry.lokiURL`、`telemetry.alertmanagerURL`、`telemetry.jaegerURL` 为空时分别停用对应查询。填写受信任的 HTTPS 基地址，不带用户信息、凭证或查询串；身份认证交给受控网关，采集侧必须提供三个范围标签，Jaeger 另需组件标签。`runtimeLogs` 不控制 Loki。参见 [D6 接入与观测](../../docs/rock/operations.md#d6-接入与观测)。
+RC.5 至 RC.8 数据库版本均为 **56**（已发布 RC.4 为 55）。`telemetry.prometheusURL`、`telemetry.lokiURL`、`telemetry.alertmanagerURL`、`telemetry.jaegerURL` 为空时分别停用对应查询。填写受信任的 HTTPS 基地址，不带用户信息、凭证或查询串；身份认证交给受控网关，采集侧必须提供三个范围标签，Jaeger 另需组件标签。`runtimeLogs` 不控制 Loki。参见 [D6 接入与观测](../../docs/rock/operations.md#d6-接入与观测)。
 
 新装默认部署单实例 MariaDB，也可接入自有 MariaDB。两种模式都需要集群可拉取的镜像和预先创建的 Secret。Argo Workflows 由平台管理员另行接入。当前 Docker Workspace Worker 和 Web IDE / SSH Gateway 需要单独部署，此包不会挂载 Docker Socket 或创建用户工作区 Pod。
 
 ## 准备镜像
 
-[v0.4.0-rc.7](../../docs/rock/releases/v0.4.0-rc.7.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
+[v0.4.0-rc.8](../../docs/rock/releases/v0.4.0-rc.8.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
 
 ```bash
-VERSION=0.4.0-rc.7
+VERSION=0.4.0-rc.8
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -36,8 +38,8 @@ CHART=./rock-$VERSION.tgz
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.7" .
-docker push "$IMAGE:0.4.0-rc.7"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.8" .
+docker push "$IMAGE:0.4.0-rc.8"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -278,17 +280,17 @@ kind: Role
 metadata: {name: rock-workload-reader, namespace: demo}
 rules:
   - apiGroups: [""]
-    resources: [services, persistentvolumeclaims, events]
+    resources: [events]
     verbs: [list]
   - apiGroups: [""]
-    resources: [pods, configmaps]
+    resources: [pods, configmaps, services, persistentvolumeclaims]
     verbs: [get, list]
   - apiGroups: [metrics.k8s.io]
     resources: [pods]
     verbs: [get]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
-    verbs: [list]
+    verbs: [get, list]
   - apiGroups: [apps]
     resources: [deployments, replicasets, daemonsets, statefulsets]
     verbs: [get, list]
@@ -306,7 +308,11 @@ roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rock-workload-r
 
 **Pod 日志。** 仅在允许排障的命名空间增加 Role 规则 `{apiGroups: [""], resources: [pods/log], verbs: [get]}`。四种团队角色均可查看，按快照或连接审计，默认末 200 行、不限时间，最多 5000 行。当前实例使用 SSE 跟随；上次实例只读快照。不受 D4 绑定实例日志开关控制。敏感行过滤不能识别所有业务秘密，业务应避免输出凭证。缺少 metrics API 或样本时显示不可用。
 
-**配置读取。** 只读成员不能访问 ConfigMap 和 Secret。其他角色可直接查看 ConfigMap 数据。仅团队管理员和开发人员可查看 Secret 键名；查看单个值须验证登录密码和图形验证码。列表使用 `PartialObjectMetadataList`，详情和 YAML 通过 `get` 读取。见[字段权限](../../docs/rock/resource-workspace.md#配置字段)。
+**资源 YAML。** 每类对象的 YAML 需要 `get`。所有资源均省略 `metadata.managedFields`，非 Secret 保留其他字段，包括明文环境变量与注解。创建 Ingress 时，服务与端口候选使用命名空间内的 `list services`。如需 Class 候选，由平台管理员额外为 Rock SA 授予集群级 `list ingressclasses.networking.k8s.io`；未授权仍可手填或留空，Chart 不自动授予。
+
+**配置读取。** 只读成员不能访问 ConfigMap 和 Secret。其他角色可直接查看 ConfigMap 数据。仅团队管理员和开发人员可查看 Secret 键名；查看单个值须验证登录密码和图形验证码。列表使用元数据宽表（`DATA` 为数量）或 `PartialObjectMetadataList`，详情和 YAML 通过 `get` 读取。见[字段权限](../../docs/rock/resource-workspace.md#配置字段)。
+
+**事件可见性。** 团队的四种角色均可查看已授权资源的 Events 宽表，包含消息原文和来源主机。请勿在事件中写入敏感信息。
 
 Kubernetes RBAC 的 `list secrets` 实际可读取该 Namespace 内完整的 Secret，不能把权限限制为元数据。只有在能接受该服务账号具有完整读取权限时，才在对应命名空间另行授予 `apiGroups: [""]`、`resources: [secrets]`、`verbs: [get, list]`。不要使用集群级 Secret 授权。其他资源查询不需要 Secret 权限。
 
@@ -335,8 +341,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.4.0-rc.7.tgz" -n rock
-python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.7.tgz"
+helm template rock "$OUT/rock-0.4.0-rc.8.tgz" -n rock
+python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.8.tgz"
 ```
 
 [Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

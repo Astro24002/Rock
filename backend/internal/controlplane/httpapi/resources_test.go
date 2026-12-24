@@ -94,6 +94,27 @@ func (r *resourceStub) Namespaces(id uuid.UUID) ([]string, error) {
 	return []string{"dev"}, r.err
 }
 
+func (r *resourceStub) IngressClasses(_ context.Context, id uuid.UUID, ns string) ([]string, error) {
+	r.calls++
+	require.Equal(r.t, httpTeamID, id)
+	require.Equal(r.t, "dev", ns)
+	return []string{"traefik"}, r.err
+}
+
+func (r *resourceStub) ManifestYAML(_ context.Context, id uuid.UUID, ns, kind, name string, uid uuid.UUID) (string, error) {
+	r.calls++
+	require.Equal(r.t, httpTeamID, id)
+	require.Equal(r.t, "dev", ns)
+	if uid != r.uid {
+		return "", resources.ErrChanged
+	}
+	if r.afterRead != nil {
+		r.afterRead()
+	}
+	label := map[string]string{"pods": "Pod", "configmaps": "ConfigMap", "secrets": "Secret"}[kind]
+	return "kind: " + label + "\nmetadata:\n  name: " + name + "\n", r.err
+}
+
 func (r *resourceStub) List(_ context.Context, id uuid.UUID, ns, kind string) ([]resources.Workload, error) {
 	r.calls++
 	require.Equal(r.t, httpTeamID, id)
@@ -294,6 +315,14 @@ func TestResourceConfigurationRoles(t *testing.T) {
 				d.Resources = stub
 			}})
 			path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/"
+			classes := performRequest(r, "GET", path+"ingressclasses", "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+			if role == team.RoleAdmin || role == team.RoleDeveloper {
+				require.Equal(t, 200, classes.Code)
+				require.Contains(t, classes.Body.String(), "traefik")
+			} else {
+				require.Equal(t, 403, classes.Code)
+				require.Zero(t, stub.calls)
+			}
 			w := performRequest(r, "GET", path+"panorama", "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
 			require.Equal(t, 200, w.Code)
 			for _, kind := range []string{"configmaps", "secrets"} {

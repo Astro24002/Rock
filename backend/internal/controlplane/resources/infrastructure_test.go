@@ -157,7 +157,7 @@ func TestNetworkAndStorageViews(t *testing.T) {
 					io.WriteString(w, activeNS)
 					return
 				}
-				assert.Equal(t, tc.base+"/namespaces/dev/"+tc.kind+"?limit=100", req.RequestURI)
+				assert.Equal(t, tc.base+"/namespaces/dev/"+tc.kind+"?limit=100&includeObject=Object", req.RequestURI)
 				io.WriteString(w, `{"items":[{"metadata":{"uid":"`+podUID+`","name":"demo","namespace":"dev"},"spec":`+tc.spec+`,"status":`+tc.status+`}]}`)
 			})
 			items, err := r.ListInfrastructure(t.Context(), testTeam, "dev", tc.kind)

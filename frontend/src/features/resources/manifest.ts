@@ -66,6 +66,10 @@ export function highlight(text:string, format:Format) {
 
 export const formKinds = ['Deployment','StatefulSet','DaemonSet','Job','CronJob','Service','Ingress','ConfigMap','Secret','PersistentVolumeClaim']
 
+export function ingressPath() {
+  return {path:'/',pathType:'Prefix',backend:{service:{name:'',port:{}}}}
+}
+
 export function example(kind:string): Manifest {
   if (kind === 'PersistentVolumeClaim') kind = 'PVC'
   const name = 'demo-' + kind.toLowerCase()
@@ -82,8 +86,7 @@ export function example(kind:string): Manifest {
     case 'Job': return {...core,apiVersion:'batch/v1',spec:job}
     case 'CronJob': return {...core,apiVersion:'batch/v1',spec:{schedule:'0 0 * * *',suspend:true,jobTemplate:{spec:job}}}
     case 'Service': return {...core,spec:{selector:{app:'demo-deployment'},ports:[{port:80,targetPort:8080}]}}
-    case 'Ingress': return {...core,apiVersion:'networking.k8s.io/v1',spec:{rules:[{host:'demo.example.invalid',http:{paths:[{
-      path:'/',pathType:'Prefix',backend:{service:{name:'demo-service',port:{number:80}}}}]}}]}}
+    case 'Ingress': return {...core,apiVersion:'networking.k8s.io/v1',spec:{rules:[{http:{paths:[ingressPath()]}}]}}
     case 'Secret': return {...core,type:'Opaque',stringData:{}}
     case 'PVC': return {...core,kind:'PersistentVolumeClaim',spec:{accessModes:['ReadWriteOnce'],resources:{requests:{storage:'1Gi'}}}}
     default: return {apiVersion:'v1',kind:'ConfigMap',metadata:{name:'demo-config'},data:{message:'hello'}}

@@ -357,6 +357,14 @@ html:has(.resource-workspace){scroll-behavior:auto}
 .manifest-form button{display:inline-flex;align-items:center;justify-content:center;gap:4px;color:var(--accent);background:none;border:none;border-radius:4px;padding:5px;min-height:28px;font-weight:600;font-size:12px;justify-self:start}
 .manifest-form .mf-row>button{min-height:34px;min-width:30px}
 .manifest-form button:hover{background:#edf7f4}
+.mf-choice{position:relative;min-width:0}
+.manifest-form .mf-choice input:not([type=checkbox]){padding-right:27px}
+.mf-choice svg{position:absolute;bottom:10px;right:8px;color:var(--muted);pointer-events:none}
+.mf-choice [role=listbox]{position:absolute;z-index:3;top:calc(100% + 4px);left:0;width:100%;min-width:145px;max-height:148px;overflow:auto;padding:4px;border:1px solid var(--line);border-radius:5px;background:white;box-shadow:0 4px 14px #1236381a}
+.mf-choice [role=listbox].above{top:auto;bottom:38px}
+.mf-choice [role=listbox] span{display:block;padding:6px;color:var(--muted);font-size:12px}
+.manifest-form .mf-choice button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;padding:7px;color:var(--ink);font-size:13px;font-weight:400}
+.mf-choice button.active,.mf-choice button[aria-selected=true]{background:#edf7f4;color:var(--accent)}
 .manifest-form button[title]{color:var(--muted)}
 .manifest-form .mf-row>button[title]:hover{color:var(--red);background:var(--red-soft)}
 .manifest-form details{padding-top:10px;border-top:1px solid #edf1f3}
@@ -378,19 +386,39 @@ html:has(.resource-workspace){scroll-behavior:auto}
 .workloads table{border-collapse:collapse;table-layout:fixed;width:100%;text-align:left;font-variant-numeric:tabular-nums}
 .workloads td,.workloads th{padding:12px 10px;border-bottom:1px solid var(--nav-rule)}
 .workloads th{background:#f5f8f9;color:#52636c;font-size:12px;font-weight:500;padding-block:10px}
-.workloads th:first-child:not(:nth-last-child(2)){width:30%}
-.workloads th:last-child{width:108px}
-.workloads .list-deployments th:first-child{width:21%}
-.list-deployments th:nth-child(2){width:15%}
-.list-deployments th:nth-child(6){width:22%}
-.workloads .list-pods th:first-child:not(:nth-last-child(2)){width:auto}
-.list-pods th:nth-child(2){width:clamp(112px,17%,195px)}
-.list-pods th:nth-child(3){width:68px}
-.list-pods th:nth-child(4){width:88px}
-.list-pods th:nth-child(5){width:144px}
-.list-pods th:nth-child(6){width:13%}
-.list-pods th:nth-child(7){width:84px}
-.workloads :is(.list-pods,.container-list) th:last-child{width:52px}
+.workloads th:first-child:not(:nth-last-child(2)):where(:not([data-field])){width:30%}
+.workloads th:last-child:where(:not([data-field])){width:108px}
+.workload-wide{overflow-x:auto}
+.workloads :is(.workload-wide table,.list-pods){table-layout:auto;white-space:nowrap;overflow-wrap:normal}
+.workloads .list-pods th:first-child:not(:nth-last-child(2)){width:34%}
+.workloads .list-pods :is(th:nth-child(3),th:last-child){width:1%}
+.workload-wide :is(th,td){padding:7px clamp(6px,1cqi,13px)}
+.workload-wide th{font:600 12px/22px var(--font-code)}
+.workload-wide .workload-row button{white-space:nowrap}
+.workload-wide .workload-row:hover,.workload-wide .workload-row:hover [data-field=LOGS]{background:#f5f9fa}
+.workload-wide [data-field=LOGS]{position:sticky;right:0;text-align:center;box-shadow:-1px 0 var(--nav-rule)}
+.workload-wide td[data-field=LOGS]{background:white}
+.workload-wide table:has(th[data-field=IMAGES],th[data-field=MESSAGE]) th{width:1%}
+.workload-wide table thead th[data-field=IMAGES]{width:60%;min-width:155px}
+.workload-wide table thead th[data-field=SELECTOR]{width:40%;min-width:120px}
+.workload-wide table thead th[data-field=MESSAGE]{width:100%;min-width:230px}
+.workload-wide td:is([data-field=IMAGES],[data-field=SELECTOR],[data-field=MESSAGE]){max-width:0;overflow:hidden;text-overflow:ellipsis}
+.workload-wide td:is([data-field=CONTAINERS],[data-field=SOURCE],[data-field=OBJECT],[data-field=SUBOBJECT]){max-width:clamp(145px,18cqi,290px);overflow:hidden;text-overflow:ellipsis}
+.workload-wide td[data-field=OBJECT] button{display:block;overflow:hidden;text-overflow:ellipsis}
+.wide-images,.wide-images>span{display:flex;min-width:0;overflow:hidden}
+.wide-images .image-short{flex-shrink:0;max-width:100%}
+.wide-images>span>span{overflow:hidden;text-overflow:ellipsis}
+.wide-images>span>span:last-child{flex-shrink:0;max-width:100%}
+.event-message summary{display:flex;align-items:baseline;gap:4px;cursor:pointer;list-style:none}
+.event-message summary svg{flex:none;align-self:start;margin-top:3px;color:var(--muted)}
+.event-message summary span{overflow:hidden;text-overflow:ellipsis}
+.event-message[open] summary span{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.event-message[open] summary svg{transform:rotate(90deg)}
+@container (max-width:1060px){
+  .workload-wide .list-pods :is(th,td){padding-inline:4px;font-size:12px}
+  .workload-wide .list-pods th:is([data-field="NOMINATED NODE"],[data-field="READINESS GATES"]){white-space:normal;line-height:15px}
+}
+.workloads .container-list th:last-child{width:52px}
 .workloads .container-list th:first-child{width:22%}
 .container-list th:nth-child(2),.container-list th:nth-child(5){width:23%}
 .container-selected{background:#f6fbfa}
@@ -418,8 +446,7 @@ html:has(.resource-workspace){scroll-behavior:auto}
 .workload-detail .resource-dot .resource-gloss{display:inline-block}
 .workloads .workload-detail .container-list th:last-child{width:98px;text-align:center}
 .workloads .workload-detail .list-pods th:last-child{width:64px;text-align:center}
-.workload-detail .list-pods{min-width:740px}
-.workload-detail .list-pods :is(th,td):nth-child(n+3){padding-inline:5px}
+.workload-detail .list-pods :is(th,td):not(:first-child){padding-inline:7px}
 .workload-detail .list-pods th .resource-gloss{display:block;white-space:nowrap}
 .workloads .workload-detail .container-list th:first-child{width:18%}
 .workload-detail .container-list th:nth-child(5){width:20%}
@@ -432,7 +459,7 @@ html:has(.resource-workspace){scroll-behavior:auto}
 .resource-dot{display:inline-flex;gap:6px;align-items:center;color:var(--muted);font-size:12px}
 .resource-dot:before{content:'';flex:none;background:currentColor;width:7px;height:7px;border-radius:50%}
 .resource-dot.success{color:var(--green)}
-.resource-dot.warning,.list-deployments .resource-dot.error{color:var(--amber)}
+.resource-dot.warning{color:var(--amber)}
 .workloads .badge,.workloads .count-badge{font-size:12px;white-space:normal}
 .workload-row button{color:var(--accent);font-weight:600;text-align:left;padding:4px 0;width:100%}
 .workload-row button:hover{text-decoration:underline}
@@ -494,7 +521,7 @@ html:has(.resource-workspace){scroll-behavior:auto}
 .resource-tools select{width:190px;text-overflow:ellipsis}
 .resource-tools .button{display:grid;place-items:center;padding:0;width:36px}
 .workload-detail .resource-state{min-height:52px;border:0;justify-content:start}
-.resource-output{max-height:360px;overflow:auto;white-space:pre-wrap;tab-size:4;margin:6px 0 0;padding:12px;background:var(--surface);border:1px solid var(--line);font:13px/1.6 var(--font-code)}
+.resource-output{max-height:max(380px,calc(100dvh - 305px));overflow:auto;white-space:pre;tab-size:4;margin:6px 0 0;padding:12px;background:var(--surface);border:1px solid var(--line);font:13px/1.6 var(--font-code)}
 .pod-log{display:flex;flex-direction:column;gap:10px;min-width:0}
 .pod-log header{flex-wrap:wrap;gap:6px 8px;color:#465862;font-size:12px}
 .pod-log header>div{margin-left:auto;gap:3px}
@@ -590,8 +617,8 @@ body:has(.log-dialog[open]){overflow:hidden}
 .resource-binding a{white-space:nowrap}
 .event-scroll{overflow:auto}
 .event-scroll table{min-width:680px}
-.event-list th:nth-child(2){width:100px}
-.event-list th:nth-child(4){width:60px}
+.event-scroll th:nth-child(2){width:100px}
+.event-scroll th:nth-child(4){width:60px}
 @media(max-width:760px){
   .resource-nav{display:flex;gap:12px;overflow:auto;margin-bottom:12px;padding:8px}
   .resource-nav>div{display:flex;align-items:center}
@@ -603,11 +630,6 @@ body:has(.log-dialog[open]){overflow:hidden}
   .workload-detail :is(td,th){padding-inline:6px}
   .resource-facts>div{padding-inline:10px}
   .workloads .workload-detail .container-list th:last-child{width:66px}
-  .list-pods th:nth-child(3){width:60px}
-  .list-pods th:nth-child(4){width:76px}
-  .list-pods th:nth-child(5){width:130px}
-  .list-pods th:nth-child(7){width:64px}
-  .workload-detail .list-pods :is(th,td):is(:nth-child(4),:nth-child(7)){width:84px}
   .resource-title h1{max-width:calc(100% - 52px)}
   .resource-tools>div{gap:0 6px}
   .resource-tools>div button{font-size:12px}
