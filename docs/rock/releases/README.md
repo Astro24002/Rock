@@ -221,3 +221,19 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 两次构建的附件分别通过 `SHA256SUMS` 校验。公开 OCI Chart 与 Release 附件逐字节一致，Chart 契约通过，GHCR 镜像配置与离线归档匹配。升级前已备份数据库和 Helm 配置，服务端预演通过。
 - 07:50 定时任务和 07:52 首次手动检查读取校验文件时收到 404，均在升级前停止。公开下载恢复后，Argo `rock-staging-fmxsf` 校验公开制品与源码提交，将 `rock-staging` 从 RC.7 升至 RC.8（Helm revision 8）。服务与数据库就绪、零重启。Schema 56 未标脏，团队、成员和 Namespace 授权表校验值一致，PVC、服务账号、平台和数据库 Secret UID 保留。健康、就绪、4 个页面、35 个静态资源及匿名访问拒绝通过。
 - 隔离新装使用公开 OCI Chart 和同摘要本地镜像副本，启用 `ROCK_DRILL_WIDE=1`、`ROCK_DRILL_REQUIRE_METRICS=1`。验证原生宽表、事件正文和来源、资源 YAML 省略 `metadata.managedFields`、Secret 遮挡、Ingress 表单与预检、Pod 日志与指标、故障恢复、四种角色权限、审计、撤权和交付重放。临时安装、命名空间和临时集群角色及绑定均已清理。
+
+### v0.4.0-rc.9
+
+2026-12-24 UTC，提交 `9dcac65` 通过[只读验证](https://github.com/Astro24002/Rock/actions/runs/51570566184)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51571361444)。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.9)不改变 Latest（v0.3.1）。见[版本说明与升级指引](v0.4.0-rc.9.md)。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| OCI Chart 清单 | `d054825fbe7e2674c646d8f1e5de5b2a02fef104a545264d7d69ffab10cfe20a` |
+| `rock-0.4.0-rc.9.tgz` | `f7e8b568c375b5afb19ec8f4cf617e6aaffc033a82f836fc005ab5b9daaf905a` |
+| `rock-server:0.4.0-rc.9` 镜像清单 | `1b5eeda926078f9291d265a7a8642888f73b729d90e9310805ae39df4720a3bb` |
+| `rock-server-0.4.0-rc.9-linux-amd64.tar.gz` | `f2a4c114b50228495c7c8cfd28f349240dd4e8aeb6012da077dd381242091556` |
+
+- 试跑和预发布附件分别通过 `SHA256SUMS` 校验。公开 OCI Chart 与 Release 附件逐字节一致，Chart 契约及 Helm 服务端预演通过。前端资源工作区 13 项浏览器测试通过。
+- 升级前备份 RC.8 数据库、Helm 配置、数据库凭证及平台密钥环。在隔离的 MariaDB 12.3.2 恢复备份并执行 57、58 两份迁移 SQL，团队、成员和授权表校验值一致。额外尝试直接导入 MariaDB 11.4 时出现重复外键名错误（errno 121），不要将数据库降级作为回退方式。
+- Argo `rock-staging-btz85` 核对公开制品、镜像配置及源码提交后，将 `rock-staging` 从 RC.8 升至 RC.9（Helm revision 9）。Schema 56 → 58，`dirty=0`，保留配置为 10 条、14 天、删除后 7 天。团队、成员、Namespace 授权表校验值与升级前一致，PVC、服务账号和两枚 Secret UID 保留。服务与数据库就绪，零重启。定时任务 `rock-rc-check-1798110600` 再次确认健康、就绪、4 个页面、36 个静态资源和匿名 401。
+- 隔离新装 `rock-helm-drill-4gjp9` 使用公开 OCI Chart 和相同摘要的本地镜像副本。Chromium 完成预检、双栏对比与保存，kubectl 回读确认 Deployment 镜像 `v2`、CPU `100m`、内存 `1Gi`，Service 目标端口 9081，Ingress 路径 `/edited`。验证外部变更采集、11 次 ConfigMap 变更仅保留最近 10 条、Secret 不存配置正文、Pod 日志与指标、四种角色权限、审计、撤权、故障恢复及交付重放。临时安装、命名空间、集群角色及绑定已清理。
