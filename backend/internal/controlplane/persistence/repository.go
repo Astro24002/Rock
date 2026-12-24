@@ -40,6 +40,9 @@ var bootstrapProcessLock sync.Mutex
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
 func AutoMigrateForTest(db *gorm.DB) error {
+	if err := db.AutoMigrate(&historySetting{}, &resourceHead{}, &resources.Snapshot{}); err != nil {
+		return err
+	}
 	if err := db.AutoMigrate(&namespaceGrant{}, &namespaceGrantEvent{}, &namespacePolicyImport{}, &resources.ResourceSubmission{}); err != nil {
 		return err
 	}

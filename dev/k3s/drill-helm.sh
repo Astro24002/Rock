@@ -40,7 +40,7 @@ if [[ $resources == 1 ]]; then
   target=$("$helm" show chart "${upgrade:-$chart}")
   grep -Fxq 'name: rock' <<<"$target"
   grep -Eq '^version: 0\.4\.0(-rc\.[1-9][0-9]*)?$' <<<"$target"
-  grep -Eq '^  rock\.dev/database-schema: "?5[3456]"?$' <<<"$target"
+  grep -Eq '^  rock\.dev/database-schema: "?5[345678]"?$' <<<"$target"
   if [[ -n $oldServer ]]; then
     [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
   elif [[ -n $upgrade ]]; then
@@ -282,7 +282,7 @@ use_chart_schema() {
   # Helm rollback restores the old image, not the migrated database.
   local version
   version=$("$helm" show chart "$1" | awk '/rock.dev\/database-schema:/ {gsub(/"/, "", $2); print $2}')
-  if [[ $version =~ ^5[3456]$ ]] && ((version > schema)); then schema=$version; fi
+  if [[ $version =~ ^5[345678]$ ]] && ((version > schema)); then schema=$version; fi
 }
 check_replay() {
   [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == "$schema" ]]

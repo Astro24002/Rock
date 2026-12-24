@@ -8,8 +8,20 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"rock/internal/controlplane/credential"
+	"rock/internal/controlplane/delivery"
 	"rock/internal/controlplane/resources"
 )
+
+func (r *Repository) CheckUnclaimed(ctx context.Context, ns, kind, name string) error {
+	var count int64
+	if err := r.db.WithContext(ctx).Model(&delivery.Claim{}).Where("namespace=? AND kind=? AND name=?", ns, kind, name).Count(&count).Error; err != nil {
+		return err
+	}
+	if count != 0 {
+		return resources.ErrManaged
+	}
+	return nil
+}
 
 func (r *Repository) CreationGrant(ctx context.Context, team uuid.UUID, ns string) (resources.Grant, error) {
 	var g namespaceGrant

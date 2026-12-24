@@ -127,6 +127,13 @@ func run(level *slog.LevelVar) error {
 		browser.Run(ctx)
 	}()
 	defer func() { stop(); <-syncDone }()
+	historyDone := make(chan struct{})
+	go func() {
+		defer close(historyDone)
+		history := resources.History{Reader: resources.NewManaged(repository), Store: repository, Vault: vault}
+		history.Run(ctx)
+	}()
+	defer func() { stop(); <-historyDone }()
 	ciDone := make(chan struct{})
 	go func() {
 		defer close(ciDone)
@@ -212,7 +219,9 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	reader := resources.NewManaged(repository)
 	return httpapi.NewRouter(httpapi.Dependencies{
 		Resources:           reader,
+		ResourceHistory:     &resources.History{Reader: reader, Store: repository, Vault: vault},
 		ResourceCreator:     &resources.Creator{Reader: reader, Store: repository},
+		ResourceEditor:      &resources.Editor{Reader: reader, Store: repository},
 		NamespaceReader:     reader,
 		NamespaceStore:      repository,
 		ResourceStore:       projectStore,

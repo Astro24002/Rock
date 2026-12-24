@@ -88,6 +88,7 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/workbench.css", serve("workbench.css", "text/css; charset=utf-8"))
 	router.GET("/system-argo.js", serve("system-argo.js", "text/javascript; charset=utf-8"))
 	router.GET("/project-quotas.js", serve("project-quotas.js", "text/javascript; charset=utf-8"))
+	router.GET("/history-settings.js", serve("history-settings.js", "text/javascript; charset=utf-8"))
 	router.GET("/namespace-grants.js", serve("namespace-grants.js", "text/javascript; charset=utf-8"))
 	router.GET("/environment-registry.js", serve("environment-registry.js", "text/javascript; charset=utf-8"))
 	router.GET("/styles.css", serve("styles.css", "text/css; charset=utf-8"))

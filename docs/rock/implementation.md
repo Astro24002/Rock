@@ -11,6 +11,8 @@
 | 先 R3 | v0.3.0 | Rock 登录后直接使用 Headlamp，在隔离 K3s 上定位异常 Pod、查看事件和日志、确认恢复。 |
 | 后 R4 | v0.4.0 | 从同一入口使用 Rock 原生核心功能，按团队和角色完成同一排障。移除 Headlamp 及临时管理员凭证后独立验收。 |
 
+**[RC.9](releases/v0.4.0-rc.9.md)：** [资源变更历史](resource-workspace.md#资源变更历史)使用 Schema 58，默认每个资源保留 10 条、最多 14 天、删除后 7 天。R4-18 实现受控局部变更，R4-19 以 Deployment、Service、Ingress 三类作为[详情页样板](resource-workspace.md#详情页局部变更)。YAML 永久只读。未开放整对象覆盖、历史回退或 Kubernetes Audit 对接。
+
 **[RC.8](releases/v0.4.0-rc.8.md)：** [原生资源宽表](resource-workspace.md#资源列表与独立详情)、事件正文与来源、实时 YAML 和 Ingress 表单候选已预发布，通过[公开制品升级与隔离新装复测](releases/README.md#v040-rc8)。Schema 56 不变，升级前须复核事件及 YAML 中的敏感信息。
 
 **[RC.7](releases/v0.4.0-rc.7.md)：** Pod 日志流式跟随、5000 行窗口、Pod IP、全景图默认隐藏 Idle 和[配置字段权限](resource-workspace.md#配置字段)已预发布，通过[公开制品升级与隔离新装复测](releases/README.md#v040-rc7)。Schema 56 不变，升级前须复核已有 Namespace 授权和配置内容的可见性。

@@ -27,6 +27,7 @@
   <script src="/workbench.js" defer></script>
   <script src="/system-argo.js" defer></script>
   <script src="/project-quotas.js" defer></script>
+  <script src="/history-settings.js" defer></script>
   <script src="/namespace-grants.js" defer></script>
   <script src="/environment-registry.js" defer></script>
   <script src="/ai-models.js" defer></script>
@@ -343,6 +344,17 @@
                 <button class="button primary" type="submit" disabled>保存配额</button>
               </form>
               <p id="quota-status" role="status"></p>
+            </section>
+            <section class="system-argo-section">
+              <h2>Kubernetes 资源变更历史</h2>
+              <form id="history-settings" class="system-argo-form">
+                <label class="field">每个资源最多保留（个版本）<input name="versions" type="number" min="1" max="50" required></label>
+                <label class="field">自采集起保留（天）<input name="days" type="number" min="1" max="365" required></label>
+                <label class="field">删除后最多保留（天）<input name="deleted_days" type="number" min="1" max="365" required></label>
+                <button class="button primary" type="submit" disabled>保存历史策略</button>
+              </form>
+              <p class="field-help">以最先达到的限制为准。缩短期限后，已清理的历史无法恢复。</p>
+              <p id="history-status" role="status"></p>
             </section>
             <section class="system-argo-section" aria-labelledby="system-argo-title">
               <div class="section-heading"><div class="ci-title"><h2 id="system-argo-title">Argo Workflows</h2><span id="system-argo-status" class="badge neutral">未配置</span></div><div class="admin-actions"><button id="system-argo-refresh" class="button" type="button">刷新</button><button id="system-argo-check" class="button" type="button" disabled>检查连接</button></div></div>

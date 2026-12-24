@@ -59,6 +59,18 @@ if (role === 'revoked') {
   const logs = await read(root(team) + path, fixed || role !== 'viewer' ? 200 : 403)
   if (fixed || role !== 'viewer') assert.ok(logs.logs.includes('rock-drill-recovered'))
   const endpoint = `${root(team)}/${ns}`
+  if (process.env.ROCK_DRILL_EDITS==='1') {
+    const allowed=role==='admin'||role==='developer'
+    const item=(await read(`${endpoint}/services`)).items.find(i=>i.name==='drill-service')
+    const path=`${endpoint}/services/drill-service/${item.uid}`
+    const live=await read(`${path}/edit`,allowed?200:403)
+    const response=await fetch(`${base}${path}/changes/preflight`,{
+      method:'POST',redirect:'error',signal:AbortSignal.timeout(30000),
+      headers:{cookie,origin,'X-Active-Team-Id':team,'X-Rock-CSRF':'1','Content-Type':'application/json'},
+      body:JSON.stringify({resourceVersion:live?.resourceVersion||'1',section:'port:0',values:{targetPort:'9090'}}),
+    })
+    assert.equal(response.status,allowed?200:403,`${role}: edit preflight`)
+  }
   if (fixed) {
     let fields = false
     for (const [kind, name] of [['configmaps','drill-config'],['secrets','drill-secret']]) {
@@ -67,6 +79,10 @@ if (role === 'revoked') {
       const item = list?.items.find(item => item.name === name)
       if (status === 200) assert.ok(item?.uid)
       const view = await read(`${endpoint}/${kind}/${name}/${item?.uid || uid}/yaml`, status)
+      if (process.env.ROCK_DRILL_HISTORY==='1') {
+        const history=await read(`${endpoint}/${kind}/${name}/${item?.uid || uid}/history`,status)
+        if (status===200) assert.equal(history.versions.length,kind==='secrets'?2:10)
+      }
       if (status === 200) {
         assert.ok(view.yaml.includes(name))
         assert.ok(!JSON.stringify(list).includes('private-drill-'))

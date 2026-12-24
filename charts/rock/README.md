@@ -1,5 +1,9 @@
 # Rock Helm Chart
 
+预发布版 `0.4.0-rc.9` 使用 Schema 58，升级前备份数据库和凭证密钥环。新增[资源变更历史](../../docs/rock/resource-workspace.md#资源变更历史)，在已授权 Namespace 采集配置（包括 ConfigMap 正文），需 SA 可以 get 目标 Namespace、list/watch 对应资源。Chart 不增加集群级授权。缺少密钥环时不采集。
+
+历史策略默认每个资源 10 条、最多 14 天、删除后最多 7 天。从 Schema 57 升级时，仅 `5/14/7` 这一组旧值会改为 `10/14/7`。此前手动保存的同值策略无法与旧默认值区分，如需保持 5 条，请在升级后重新保存。
+
 本文对应开发分支，已发布版本见 [v0.4.0-rc.8 安装手册](https://github.com/Astro24002/Rock/blob/v0.4.0-rc.8/charts/rock/README.md)和 [v0.3.1 安装手册](https://github.com/Astro24002/Rock/blob/v0.3.1/charts/rock/README.md)。新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
 **RC.8 升级前复核：** 四种角色可查看获授权资源的事件正文与来源。除 Secret 外，资源 YAML 保留注解和明文环境变量。请先检查这些位置是否含有敏感信息。
@@ -22,10 +26,10 @@ RC.5 至 RC.8 数据库版本均为 **56**（已发布 RC.4 为 55）。`telemet
 
 ## 准备镜像
 
-[v0.4.0-rc.8](../../docs/rock/releases/v0.4.0-rc.8.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
+[v0.4.0-rc.9](../../docs/rock/releases/v0.4.0-rc.9.md) 的 Chart 默认指向 GHCR 的 Linux amd64 镜像。请显式选择预发布版本，勿搭配旧镜像。
 
 ```bash
-VERSION=0.4.0-rc.8
+VERSION=0.4.0-rc.9
 IMAGE=ghcr.io/astro24002/rock-server
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
@@ -38,8 +42,8 @@ CHART=./rock-$VERSION.tgz
 ```bash
 IMAGE=registry.example.com/rock/rock-server
 CHART=./charts/rock
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.8" .
-docker push "$IMAGE:0.4.0-rc.8"
+docker build -f backend/Dockerfile.controlplane -t "$IMAGE:0.4.0-rc.9" .
+docker push "$IMAGE:0.4.0-rc.9"
 ```
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
@@ -238,6 +242,10 @@ ingress:
 
 服务自身日志不依赖 `runtimeLogs`、业务 Pod 日志授权或外部日志系统。初始化问题请分别检查 `-c wait-database` 和 `-c migrate`。
 
+## 原生资源局部变更
+
+RC.9 提供[详情页局部变更](../../docs/rock/resource-workspace.md#详情页局部变更)。升级前核对团队、环境及 SA 权限。Deployment、Service、Ingress 三类样板需要 `get/patch` 目标资源，修改副本需 `list` HPA，修改 Ingress 后端需 `get` Service。不要求 cluster-admin，Chart 不额外授予其他 Namespace 写权限。
+
 ## 原生资源只读访问
 
 「运行环境 → 资源管理」位于 `/runtime/resources`。Schema 55 起，授权保存在 Rock 数据库，新装无需配置 ConfigMap。原生读取仅使用 Rock 主容器挂载的 ServiceAccount 短期 Token 和集群 CA，独立检查 Rock 团队权限、Namespace UID 和 Kubernetes RBAC，不使用 Headlamp 或交付凭证。
@@ -341,8 +349,8 @@ headlamp:
 helm lint charts/rock --strict
 OUT=$(mktemp -d)
 helm package charts/rock --destination "$OUT"
-helm template rock "$OUT/rock-0.4.0-rc.8.tgz" -n rock
-python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.8.tgz"
+helm template rock "$OUT/rock-0.4.0-rc.9.tgz" -n rock
+python3 dev/k3s/check-chart.py "$OUT/rock-0.4.0-rc.9.tgz"
 ```
 
 [Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。

@@ -70,6 +70,17 @@ rules:
   - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [get]}
 YAML
 k create rolebinding workload-reader --role=workload-reader --serviceaccount="$ns:rock-server"
+if ((schema >= 58)) && [[ -z $upgrade ]]; then
+  k patch role workload-reader --type=json -p='[
+    {"op":"add","path":"/rules/-","value":{"apiGroups":["apps"],"resources":["deployments"],"resourceNames":["external-demo"],"verbs":["patch"]}},
+    {"op":"add","path":"/rules/-","value":{"apiGroups":[""],"resources":["services"],"resourceNames":["drill-service"],"verbs":["patch"]}},
+    {"op":"add","path":"/rules/-","value":{"apiGroups":["networking.k8s.io"],"resources":["ingresses"],"resourceNames":["drill-ingress"],"verbs":["patch"]}},
+    {"op":"add","path":"/rules/-","value":{"apiGroups":["autoscaling"],"resources":["horizontalpodautoscalers"],"verbs":["list"]}}]'
+  export ROCK_DRILL_EDITS=1
+fi
+if ((schema >= 57)); then
+  k patch role workload-reader --type=json -p='[{"op":"add","path":"/rules/-","value":{"apiGroups":["","apps","batch","networking.k8s.io"],"resources":["pods","secrets","configmaps","services","persistentvolumeclaims","deployments","daemonsets","statefulsets","cronjobs","jobs","ingresses"],"verbs":["watch"]}}]'
+fi
 # A crash loop may already have lost its previous log to container GC. Keep a
 # separate once-restarted Pod running, with different output on each start.
 k get deployment rock-fault -o json | jq '{apiVersion:"v1",kind:"Pod",metadata:{name:"drill-previous"},spec:.spec.template.spec} |
@@ -84,7 +95,7 @@ if ((schema >= 56)) && [[ -z $upgrade ]]; then
   export ROCK_DRILL_CREATE=1 ROCK_DRILL_ROLE_CREATE=1
 fi
 k create deployment external-demo --image=example.invalid/demo:v1 --replicas=0 --dry-run=client -o json |
-  jq '.spec.template.spec.containers[0].env=[{name:"DEMO",value:"private-drill-marker"}]' | k create -f -
+  jq '.spec.template.spec.automountServiceAccountToken=false | .spec.template.spec.containers[0].env=[{name:"DEMO",value:"private-drill-marker"}]' | k create -f -
 # Exercise YAML for otherwise empty kinds without launching any additional Pods.
 k get deployment external-demo -o json | jq --arg ns "$ns" '
   .spec.template.spec as $pod |
@@ -156,6 +167,28 @@ if [[ ${ROCK_DRILL_CREATE:-0} == 1 ]]; then
   unset ROCK_DRILL_CREATE
 fi
 unset ROCK_DRILL_ASSIGN
+if ((schema >= 57)); then
+  history_count() {
+    sql "SELECT COUNT(*) FROM resource_snapshots s JOIN resource_heads h ON h.scope=s.scope WHERE h.uid='$1' AND s.origin='$2'"
+  }
+  cm_uid=$(k get configmap drill-config -o jsonpath='{.metadata.uid}')
+  secret_uid=$(k get secret drill-secret -o jsonpath='{.metadata.uid}')
+  for _ in {1..30}; do
+    if [[ $(history_count "$cm_uid" LIST) == 1 && $(history_count "$secret_uid" LIST) == 1 ]]; then break; fi
+    sleep 1
+  done
+  [[ $(history_count "$cm_uid" LIST) == 1 && $(history_count "$secret_uid" LIST) == 1 ]]
+  for n in {1..11}; do k annotate --overwrite configmap drill-config "history-check=change-$n"; done
+  k annotate secret drill-secret history-check=metadata-only
+  for _ in {1..15}; do
+    if [[ $(history_count "$cm_uid" MODIFIED) == 10 && $(history_count "$secret_uid" MODIFIED) == 1 ]]; then break; fi
+    sleep 1
+  done
+  [[ $(history_count "$cm_uid" MODIFIED) == 10 && $(history_count "$cm_uid" LIST) == 0 ]]
+  [[ $(history_count "$secret_uid" MODIFIED) == 1 ]]
+  [[ $(sql "SELECT COUNT(*) FROM resource_snapshots s JOIN resource_heads h ON h.scope=s.scope WHERE h.kind IN ('pods','secrets') AND s.ciphertext IS NOT NULL") == 0 ]]
+  export ROCK_DRILL_HISTORY=1
+fi
 adminID=$(sql "SELECT user_id FROM team_memberships WHERE team_id='$ROCK_DRILL_TEAM' AND role='admin' AND status='active'")
 [[ $adminID =~ ^[0-9a-f-]{36}$ ]]
 audit_count() {
@@ -166,6 +199,12 @@ audit_count() {
 recover_fault
 export ROCK_DRILL_OLD_UID=$oldUID ROCK_DRILL_OLD_NAME=$oldName ROCK_DRILL_POD_UID=$newUID ROCK_DRILL_POD_NAME=$newName
 check rock-server 80 server
+if [[ ${ROCK_DRILL_EDITS:-0} == 1 && ${ROCK_DRILL_HISTORY:-0} == 1 ]]; then
+  k get deploy external-demo -o json | jq -e '.spec.replicas==0 and (.spec.template.spec.containers[0] | .image=="example.invalid/demo:v2" and .resources.requests.cpu=="100m" and .resources.requests.memory=="1Gi" and .env[0].value=="private-drill-marker")' >/dev/null
+  k get service drill-service -o json | jq -e '.spec.ports[0].targetPort==9081 and .spec.ports[0].port==8080' >/dev/null
+  k get ingress drill-ingress -o json | jq -e '.spec.rules[0].http.paths[0] | .path=="/edited" and .backend.service.name=="drill-service"' >/dev/null
+  [[ $(sql "SELECT COUNT(*) FROM resource_submissions WHERE status='updated' AND namespace='$ns' AND items NOT LIKE '%private-drill-%' AND items NOT LIKE '%example.invalid%' AND digest=''") == 3 ]]
+fi
 [[ $(audit_count "$adminID" "$newUID" read) -gt 0 ]]
 [[ $(audit_count "$adminID" "$oldUID" denied) -ge 2 ]]
 

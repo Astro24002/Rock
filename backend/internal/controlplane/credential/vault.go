@@ -33,6 +33,22 @@ type Envelope struct {
 	Ciphertext []byte `json:"-"`
 }
 
+// Resource snapshots can include environment variables and ConfigMap values.
+func (v *Vault) SealSnapshot(binding string, data []byte) (Envelope, error) {
+	if v == nil || binding == "" || len(data) == 0 {
+		return Envelope{}, ErrUnavailable
+	}
+	aad := []byte("rock.resource-history.v1\x00" + binding)
+	return Envelope{KeyID: v.active, Ciphertext: v.keys[v.active].Seal(nil, nil, data, aad)}, nil
+}
+
+func (v *Vault) OpenSnapshot(binding string, stored Envelope) ([]byte, error) {
+	if v == nil || binding == "" || v.keys[stored.KeyID] == nil {
+		return nil, ErrUnavailable
+	}
+	return v.keys[stored.KeyID].Open(nil, nil, stored.Ciphertext, []byte("rock.resource-history.v1\x00"+binding))
+}
+
 func NewVault(ring Keyring) (*Vault, error) {
 	if len(ring.Keys) == 0 || len(ring.Keys) > 16 || len(ring.IdempotencyKey) != 32 || ring.Keys[ring.ActiveKeyID] == nil {
 		return nil, errors.New("invalid credential keyring")

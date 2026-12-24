@@ -15,6 +15,7 @@
     "@lezer/json": "^1.0.3",
     "@lezer/yaml": "^1.1.0",
     "@lucide/vue": "^1.0.0",
+    "diff": "^8.0.4",
     "pinia": "^3.0.4",
     "vue": "^3.5.0",
     "vue-router": "^4.6.5",

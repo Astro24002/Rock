@@ -28,6 +28,54 @@
 
 日志须有 `get pods/log` 权限且按次审计。配置类列表只请求宽表和元数据，详情按下述规则读取。无权访问的配置类型不展示在目录、概览、全景图或事件中。上述规则只约束原生资源管理，不改变应用日志、发布审批或 Headlamp 兼容模式。
 
+## 资源变更历史
+
+RC.9（Schema 58）。`rock-server` 使用现有 SA 在已授权 Namespace 内分页 List，再从列表的 `resourceVersion` 开始 Watch，不需要用户保持在线。每 15 秒复核授权；写入事务锁定并核对团队、Namespace UID 和授权修订。查询沿用当前成员、角色、Namespace UID 和 SA 列表权限。团队转移和同名重建不继承其他团队或旧 UID 的快照。
+
+| 对象 | 留存内容 |
+| --- | --- |
+| Deployment、StatefulSet、DaemonSet、Job、CronJob、Service、Ingress、PVC、ConfigMap | 基线及后续配置变更。去掉 status、运行时元数据、last-applied 和 Deployment revision 注解，以规范化 JSON 摘要去重。 |
+| Secret | 变更时间、类型及资源版本，不保存配置正文、注解、字段或值。 |
+| Pod | 首次观察与删除，不为容器状态刷新创建快照。 |
+| ReplicaSet、Event | 不采集配置历史。 |
+
+资源详情 → History（变更历史）按采集时间倒序展示。`manager` 是 managedFields 中最近的非子资源管理器，仅是工具线索，不能证明是谁发起的。kubectl、Helm 或其他平台的变更走同一通道。断线优先续传；游标过期、进程重启等需要重新 List 时仅补采最后可见状态，标记「基线 / 补采」。完整列表确认缺失时才补记删除。不能恢复采集前或断线期间已消失的中间版本，不替代 Kubernetes Audit。
+
+平台管理 → 系统配置 → Kubernetes 资源变更历史：`GET/PUT /v1/admin/settings/resource-history`，默认 `{"versions":10,"days":14,"deleted_days":7}`。每个 UID 最多 10 条（含基线），采集起最多 14 天，观察到删除后最多 7 天，取最早截止点。条数上限在写入时执行，读取立即过滤超限记录，启动和每小时清理到期数据。修改策略不恢复已清理版本。在线对象仅长期保留去重摘要及范围标识；清理不写集群。
+
+「对比上一条」打开只读双栏视图：左侧是相邻旧版，右侧是选中版本。两侧标明采集时间和 `resourceVersion`，行号独立、滚动同步，增删行以空位对齐，支持跳转到上一处和下一处差异。单条 YAML 预览不加载其他版本。
+
+`GET /v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid/history` 不返回正文。按需用 `?version=<id>` 读取一份配置，浏览器动态对比相邻版本。已删除资源不在在线列表中，保留期内仍可用原 UID 访问该接口。快照 gzip 压缩后由 Rock 凭证密钥环加密，轮换须保留旧解密密钥。变更历史不执行更新或回退。
+
+## 详情页局部变更
+
+RC.9（R4-18 / R4-19）：**已有资源只在 Details（详情）修改。实时 YAML、历史 YAML、历史双栏对比永久只读。** 新增资源的清单输入不用于覆盖同名对象。详情页通过面包屑返回列表，移除重复的返回按钮。标题右侧从左到右为「修改配置」「刷新」。
+
+点击「修改配置」直接在详情页原位编辑，未开放的字段仍然只读。可在同一对象的多个分区修改，切换容器保留草稿。编辑时标题操作固定在顶部，禁用刷新及其他标签。取消丢弃草稿，不写集群。点击「预检」后仅当集群接受变更时展示只读双栏确认，左侧为当前值，右侧为集群预检后的值，只列实际变化。返回修改保留草稿，须重新预检；「确认保存」一次写入，成功后自动刷新详情。
+
+Deployment、Service 和 Ingress 的 Status（状态）始终只读。Deployment 当前副本 `status.replicas` 留在 Status。Spec（部署配置）中的 `spec.replicas` 支持左右按钮逐个增减和直接输入；到 0 时禁用减号。调整只修改草稿。
+
+容器模板的 `IMAGE_NAME` 必填，包含仓库端口和路径。`IMAGE_TAG` 与 `IMAGE_DIGEST` 独立可选，分别填写标签和完整摘要（如 `sha256:…`），省略分隔符 `:` 和 `@`。只有摘要时标签显示 `-`，两者都没有时显示 `latest（默认）`，不自动写入标签。摘要默认缩略，可展开查看、编辑、清空，复制始终得到完整摘要。
+
+修改标签且原摘要仍在时，须为对应容器选择「保留摘要」或「解除锁定」才能预检。保留后再修改标签须重新选择；解除只清空当前草稿的摘要。提交和双栏确认均使用完整的 `image` 引用。集群预检检查资源配置，不保证镜像存在或可拉取。
+
+Resources 的 CPU、内存请求和限制分别选择单位。数值框仅接受非负数，不接受单位文本。CPU 可选 `m`（毫核）或 `Core`（核，提交时无后缀），最小精度为 1 毫核；内存默认只提供 `Mi`、`Gi`、`Ti`。已有值使用其他单位时，仅在该字段保留其原单位选项。空项默认选择 `m` 或 `Mi`。切换单位保留输入的数字，不自动换算；只选单位而未填数字不新增配置，清空已有数值表示删除。预检以完整资源量提交，仅发送已改动的字段。
+
+| 样板 | 单次可改内容 | 边界 |
+| --- | --- | --- |
+| Deployment | `spec.replicas`、一个普通容器的 `image` 或该容器 CPU/内存 `requests`、`limits` | 副本数取期望值；HPA 接管时拒绝手动扩缩。镜像要求显式 `automountServiceAccountToken: false`，拒绝自定义 SA、宿主命名空间、敏感挂载及高权限容器等。清空已配置的资源项表示删除该值。 |
+| Service | 一个现有 ClusterIP 服务端口的 `port`、`targetPort` | 保留协议、端口名、选择器和分配地址。目标端口支持数字和名称。不会级联更新调用方。 |
+| Ingress | 一个现有 HTTP Path 的 `path`、`pathType` 和 `backend.service` 名称与端口 | 后端候选来自同一 Namespace；核验 TCP 服务端口号或名称，不接受 ExternalName。保留 Host、TLS、Class、默认后端和其他路径。 |
+
+只允许业务团队管理员和开发人员，环境保护与新增资源一致。带控制器归属、Rock 管理标记、交付名称占用或 Argo CD 跟踪标记时拒绝直改；识别到 Helm 时警告下次升级可能覆盖。只在隔离的业务 Namespace 授予操作权。SA 需 `get` Namespace，`get/patch` 目标类型；副本预检还需 `list horizontalpodautoscalers.autoscaling`，Ingress 需 `get services`，候选列表需 `list services`。不自动扩展 RBAC。
+
+接口基址 `/v1/teams/:team_id/resources/namespaces/:namespace/:kind/:name/:uid`：
+
+1. `GET .../edit` 实时读取 UID 和 `resourceVersion`，仅投影可修改的分区和值。禁止浏览器传入原始 PATCH、清单、任意 JSON 路径或不属于该分区的字段。
+2. `POST .../changes/preflight` 使用 `{resourceVersion,changes:[{section,values}]}`，仅提交修改字段，单对象最多 32 个不同分区。兼容单项 `{resourceVersion,section,values}`，两种结构不可混用。后端按当前对象生成一个 JSON Patch，对 UID 与资源版本执行 `test`，集群 `dryRun=All` 成功且存在实际差异才签发一次性凭证。
+3. `POST .../changes/apply` 重送原请求并附 `plan_id`。重新读取、预检，核对目标、差异、用户、成员、团队、Namespace UID、授权修订及 5 min 时效后原子消费凭证，写前复查权限。版本冲突须重新读取，不强制覆盖。请求结果不明时先刷新核对，不自动重试。
+4. `resource_submissions` 记录身份、资源、分区、版本与结果，不存字段原文；配置历史通过独立 Watch 采集。成功表示 API Server 接受变更，不代表滚动发布完成或流量已通。暂不提供历史回填、整对象回退或批量修改。
+
 ## 新增资源
 
 [RC.5](releases/v0.4.0-rc.5.md)（Schema 56）在「运行环境 → 资源管理」提供「新增资源」，默认打开 Form。类型列表的快捷入口预选对应模板，Pods 与 Events 页的通用入口默认 Deployment。另支持 YAML 多文档、JSON 单对象或数组、文件导入、格式化和预览。单文件上限 256 KiB，每批 1 至 10 项。

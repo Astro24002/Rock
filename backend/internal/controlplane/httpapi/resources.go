@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -37,6 +38,63 @@ type ResourceStore interface {
 
 type ResourceCreator interface {
 	Submit(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string, resources.CreationRequest, func() error) (resources.CreationResult, error)
+}
+
+type ResourceEditor interface {
+	Edit(context.Context, resources.EditTarget, *resources.EditRequest, func() error) (resources.EditResult, error)
+}
+
+func editResource(d Dependencies, dry bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		s := scopeFrom(c)
+		if s.ActiveTeamID == nil || s.MembershipID == nil || s.MembershipRole == nil || !s.MembershipRole.CanDevelop() {
+			writeError(c, 403, "TEAM_ACCESS_DENIED", "需要团队管理员或开发人员权限")
+			return
+		}
+		uid, err := uuid.Parse(c.Param("uid"))
+		if err != nil || uid.String() != c.Param("uid") || c.Request.URL.RawQuery != "" {
+			writeError(c, 400, "INVALID_RESOURCE_EDIT", "资源标识无效")
+			return
+		}
+		var input *resources.EditRequest
+		if c.Request.Method == http.MethodPost {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+			input = &resources.EditRequest{}
+			if decodeCommand(c, input) != nil || input.Version == "" || (len(input.Changes) == 0 && (input.Section == "" || len(input.Values) == 0)) || (input.PlanID == nil) != dry || !dry && *input.PlanID == uuid.Nil {
+				writeError(c, 400, "INVALID_RESOURCE_EDIT", "请检查变更字段和预检查凭证")
+				return
+			}
+		}
+		target := resources.EditTarget{Team: *s.ActiveTeamID, Actor: s.ActorUserID, Member: *s.MembershipID, Namespace: c.Param("namespace"), Collection: c.Param("kind"), Name: c.Param("name"), UID: uid}
+		out, err := d.ResourceEditor.Edit(c.Request.Context(), target, input, func() error { return recheckResourceScope(c, d, s) })
+		switch err {
+		case nil:
+			writeSuccess(c, 200, out)
+		case errResourceLogin:
+			writeError(c, 401, "AUTHENTICATION_REQUIRED", "登录已失效")
+		case errResourceRole, resources.ErrDenied, resources.ErrCreationProtected:
+			writeError(c, 403, "EDIT_DENIED", "当前团队权限或环境保护策略不允许直接修改资源。")
+		case resources.ErrRBAC:
+			writeError(c, 403, "EDIT_RBAC", "集群拒绝操作，请核对服务账号权限及准入策略。")
+		case resources.ErrManaged:
+			writeError(c, 403, "EDIT_MANAGED", "资源由 Rock 或其他控制器管理，请在对应的管理入口修改。")
+		case resources.ErrScaled:
+			writeError(c, 403, "EDIT_HPA", "副本数由 HPA 管理，不能直接修改。")
+		case resources.ErrUnsafeImage:
+			writeError(c, 403, "EDIT_IMAGE", "Pod 模板可能挂载凭证或具有额外权限，不允许直接更换镜像。")
+		case resources.ErrPlan, resources.ErrChanged:
+			writeError(c, 409, "EDIT_CHANGED", "资源已变化或预检查已失效，请重新读取后再操作。")
+		case resources.ErrBackend:
+			writeError(c, 400, "EDIT_BACKEND", "请选择同一命名空间中存在的 Service 及其 TCP 端口。")
+		case resources.ErrNoChange:
+			writeError(c, 400, "EDIT_UNCHANGED", "实际配置没有变化。")
+		case resources.ErrKind:
+			writeError(c, 400, "EDIT_INVALID", "不支持该变更或集群校验未通过，请核对字段格式及取值。")
+		default:
+			writeError(c, 503, "EDIT_UNAVAILABLE", "无法确认操作结果，请刷新资源核对。")
+		}
+	}
 }
 
 func createResources(d Dependencies, dry bool) gin.HandlerFunc {
@@ -78,10 +136,41 @@ var (
 	errResourceAudit = errors.New("resource audit unavailable")
 )
 
+func historyPolicy(store resources.HistoryStore) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		ctx := c.Request.Context()
+		var p resources.HistoryPolicy
+		var err error
+		if c.Request.Method == http.MethodPut {
+			if decodeCommand(c, &p) != nil || !p.Valid() {
+				writeError(c, 400, "INVALID_HISTORY_POLICY", "版本数须为 1–50，保留天数须为 1–365，删除后期限不得超过总期限")
+				return
+			}
+			err = store.SetHistoryPolicy(ctx, sessionFrom(c).User.ID, p)
+		} else {
+			p, err = store.HistoryPolicy(ctx)
+		}
+		if errors.Is(err, resources.ErrDenied) {
+			writeError(c, 403, "ADMIN_REQUIRED", "需要平台管理员权限")
+			return
+		}
+		if err != nil {
+			writeError(c, 503, "HISTORY_UNAVAILABLE", "历史保留设置暂不可用")
+			return
+		}
+		writeSuccess(c, 200, p)
+	}
+}
+
 func resourceHandler(d Dependencies) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
-		if c.Request.URL.RawQuery != "" && c.Param("action") != "logs" {
+		if d.ResourceEditor != nil && c.Param("action") == "edit" && c.Param("container") == "" {
+			editResource(d, true)(c)
+			return
+		}
+		if c.Request.URL.RawQuery != "" && c.Param("action") != "logs" && c.Param("action") != "history" {
 			writeError(c, 400, "INVALID_RESOURCE_QUERY", "不支持的资源查询参数")
 			return
 		}
@@ -242,6 +331,18 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 		return data, err
 	}
 	switch action {
+	case "history":
+		if d.ResourceHistory == nil {
+			return nil, resources.ErrUnavailable
+		}
+		var version uint64
+		if query := c.Request.URL.RawQuery; query != "" {
+			version, err = strconv.ParseUint(c.Query("version"), 10, 64)
+			if err != nil || version == 0 || query != "version="+strconv.FormatUint(version, 10) {
+				return nil, resources.ErrKind
+			}
+		}
+		data, err = d.ResourceHistory.Read(ctx, team, ns, kind, c.Param("name"), uid, version)
 	case "yaml":
 		var manifest string
 		manifest, err = d.Resources.ManifestYAML(ctx, team, ns, kind, c.Param("name"), uid)

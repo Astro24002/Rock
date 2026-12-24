@@ -1,0 +1,276 @@
+package resources
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func (h *History) Run(ctx context.Context) {
+	refresh := time.NewTicker(15 * time.Second)
+	cleanup := time.NewTicker(time.Hour)
+	defer refresh.Stop()
+	defer cleanup.Stop()
+	var wg sync.WaitGroup
+	workers := map[uuid.UUID]context.CancelFunc{}
+	defer func() {
+		for _, stop := range workers {
+			stop()
+		}
+		wg.Wait()
+	}()
+	prune := func() {
+		if err := h.Store.PruneHistory(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+			slog.Error("resource history cleanup failed")
+		}
+	}
+	reconcile := func() {
+		if h.Vault == nil {
+			return
+		}
+		grants, err := h.Store.NamespaceGrants(ctx, uuid.Nil)
+		if err != nil {
+			grants = nil
+			slog.Warn("resource history grants unavailable")
+		}
+		active := map[uuid.UUID]bool{}
+		for _, g := range grants {
+			if g.Revision == uuid.Nil || g.Team == uuid.Nil || g.UID == uuid.Nil || !namespaceName.MatchString(g.Namespace) {
+				continue
+			}
+			active[g.Revision] = true
+			if workers[g.Revision] != nil {
+				continue
+			}
+			worker, stop := context.WithCancel(ctx)
+			workers[g.Revision] = stop
+			for _, k := range resourceKinds {
+				if historyGroup(k.path) != "" {
+					wg.Go(func() { h.observe(worker, g, k.path) })
+				}
+			}
+		}
+		for id, stop := range workers {
+			if !active[id] {
+				stop()
+				delete(workers, id)
+			}
+		}
+	}
+	prune()
+	reconcile()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-refresh.C:
+			reconcile()
+		case <-cleanup.C:
+			prune()
+		}
+	}
+}
+
+type historyStream struct {
+	*History
+	grant          Grant
+	kind, path, rv string
+	digests        map[uuid.UUID]string
+}
+
+func (h *History) observe(ctx context.Context, g Grant, kind string) {
+	w := historyStream{History: h, grant: g, kind: kind, path: historyGroup(kind) + "/namespaces/" + g.Namespace + "/" + kind, digests: map[uuid.UUID]string{}}
+	delay := time.Second
+	for ctx.Err() == nil {
+		started := time.Now()
+		err := w.cycle(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil && time.Since(started) > 10*time.Second {
+			delay = time.Second
+			continue
+		}
+		if err == ErrChanged || err == ErrRBAC {
+			w.rv = ""
+		}
+		if delay == time.Second || delay == time.Minute {
+			slog.Warn("resource history stream interrupted", "namespace", g.Namespace, "kind", kind, "relist", w.rv == "")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, time.Minute)
+	}
+}
+
+func (w *historyStream) cycle(ctx context.Context) error {
+	c, err := w.Reader.connect(w.grant.Namespace)
+	if err != nil {
+		return err
+	}
+	defer c.client.CloseIdleConnections()
+	defer clear(c.token)
+	if err := c.verify(ctx, w.grant.Namespace, w.grant.UID); err != nil {
+		return err
+	}
+	if w.rv == "" {
+		if err := w.list(ctx, c); err != nil {
+			return err
+		}
+	}
+	client := *c.client
+	client.Timeout = 100 * time.Second
+	req, err := http.NewRequestWithContext(ctx, "GET", c.endpoint+w.path+"?watch=true&allowWatchBookmarks=true&timeoutSeconds=90&resourceVersion="+url.QueryEscape(w.rv), nil)
+	if err != nil {
+		return ErrUnavailable
+	}
+	req.Header.Set("Authorization", "Bearer "+string(c.token))
+	req.Header.Set("Accept", "application/json")
+	if w.kind == "secrets" || w.kind == "pods" {
+		req.Header.Set("Accept", "application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1")
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return ErrUnavailable
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case 410, 404:
+		return ErrChanged
+	case 401, 403:
+		return ErrRBAC
+	case 200:
+	default:
+		return ErrUnavailable
+	}
+	stream := bufio.NewScanner(res.Body)
+	stream.Buffer(nil, 8<<20)
+	for stream.Scan() {
+		var event struct {
+			Type   string
+			Object json.RawMessage
+		}
+		if json.Unmarshal(stream.Bytes(), &event) != nil {
+			return ErrChanged
+		}
+		switch event.Type {
+		case "BOOKMARK":
+			var mark struct {
+				Metadata struct{ ResourceVersion string }
+			}
+			if json.Unmarshal(event.Object, &mark) != nil || mark.Metadata.ResourceVersion == "" {
+				return ErrChanged
+			}
+			w.rv = mark.Metadata.ResourceVersion
+		case "ADDED", "MODIFIED", "DELETED":
+			s, data, err := snapshot(w.grant, w.kind, event.Type, event.Object)
+			if err != nil {
+				return err
+			}
+			if event.Type == "DELETED" || w.digests[s.UID] != s.Digest {
+				if err := c.verify(ctx, w.grant.Namespace, w.grant.UID); err != nil {
+					return err
+				}
+				if event.Type == "DELETED" {
+					if err := w.Store.RemoveObject(ctx, w.grant, w.kind, s.UID, s.ObservedAt); err != nil {
+						return err
+					}
+					delete(w.digests, s.UID)
+				} else if err := w.record(ctx, s, data); err != nil {
+					return err
+				}
+			}
+			w.rv = s.ResourceVersion
+		default:
+			return ErrChanged
+		}
+	}
+	if stream.Err() != nil {
+		return ErrChanged
+	}
+	return nil
+}
+
+func (w *historyStream) record(ctx context.Context, s Snapshot, data []byte) error {
+	if err := w.seal(&s, data); err != nil {
+		return err
+	}
+	if err := w.Store.Capture(ctx, w.grant, s); err != nil {
+		return err
+	}
+	w.digests[s.UID] = s.Digest
+	return nil
+}
+
+func (w *historyStream) list(ctx context.Context, c *connection) error {
+	accept := "application/json"
+	if w.kind == "secrets" || w.kind == "pods" {
+		accept = metadataList
+	}
+	limit := "50"
+	if w.kind == "configmaps" {
+		limit = "4"
+	}
+	seen := map[uuid.UUID]bool{}
+	var cursor, rv string
+	for {
+		var page struct {
+			Metadata struct{ ResourceVersion, Continue string }
+			Items    []json.RawMessage
+		}
+		q := url.Values{"limit": {limit}}
+		if cursor != "" {
+			q.Set("continue", cursor)
+		}
+		if err := c.get(ctx, w.path+"?"+q.Encode(), accept, &page); err != nil {
+			return err
+		}
+		if page.Items == nil || page.Metadata.ResourceVersion == "" || (rv != "" && rv != page.Metadata.ResourceVersion) {
+			return ErrChanged
+		}
+		rv = page.Metadata.ResourceVersion
+		if err := c.verify(ctx, w.grant.Namespace, w.grant.UID); err != nil {
+			return err
+		}
+		for _, raw := range page.Items {
+			s, data, err := snapshot(w.grant, w.kind, "LIST", raw)
+			if err != nil {
+				return err
+			}
+			seen[s.UID] = true
+			if w.digests[s.UID] != s.Digest {
+				if err := w.record(ctx, s, data); err != nil {
+					return err
+				}
+			}
+		}
+		if page.Metadata.Continue == "" {
+			break
+		}
+		if cursor == page.Metadata.Continue {
+			return ErrChanged
+		}
+		cursor = page.Metadata.Continue
+	}
+	// Only a complete consistent list can prove an object was removed while offline.
+	if err := w.Store.MarkMissing(ctx, w.grant, w.kind, seen, time.Now().UTC()); err != nil {
+		return err
+	}
+	for uid := range w.digests {
+		if !seen[uid] {
+			delete(w.digests, uid)
+		}
+	}
+	w.rv = rv
+	return nil
+}

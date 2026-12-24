@@ -167,6 +167,8 @@ if candidate.startswith('0.4.'):
     meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
     released = chart.endswith('.tgz') and candidate in ('0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.3')
     schema = '53' if released else ('56' if managed_rbac else '55')
+    if managed_rbac and not re.fullmatch(r'0\.4\.0-rc\.[1-8]', candidate):
+        schema = '58'
     assert meta['annotations']['rock.dev/database-schema'] == schema
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate

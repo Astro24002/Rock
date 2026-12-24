@@ -1,0 +1,89 @@
+package resources
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"rock/internal/controlplane/credential"
+)
+
+type historyRecorder struct {
+	HistoryStore
+	rows    []Snapshot
+	deleted uuid.UUID
+	seen    map[uuid.UUID]bool
+}
+
+func (r *historyRecorder) Capture(_ context.Context, _ Grant, s Snapshot) error {
+	r.rows = append(r.rows, s)
+	return nil
+}
+func (r *historyRecorder) MarkMissing(_ context.Context, _ Grant, _ string, seen map[uuid.UUID]bool, _ time.Time) error {
+	r.seen = seen
+	return nil
+}
+func (r *historyRecorder) RemoveObject(_ context.Context, _ Grant, _ string, uid uuid.UUID, _ time.Time) error {
+	r.deleted = uid
+	return nil
+}
+func (r *historyRecorder) ReadHistory(_ context.Context, _ Grant, _, _ string, _ uuid.UUID, _ uint64, _ time.Time) (HistoryResult, error) {
+	return HistoryResult{Versions: r.rows[1:]}, nil
+}
+
+func TestHistoryWatch(t *testing.T) {
+	g := Grant{Namespace: "dev", Team: testTeam, UID: uuid.MustParse(nsUID)}
+	obj := func(rv, value string) string {
+		return fmt.Sprintf(`{"metadata":{"namespace":"dev","name":"api","uid":"%s","resourceVersion":"%s","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"do-not-store"},"managedFields":[{"manager":"helm","time":"2026-12-01"},{"manager":"controller","subresource":"status","time":"2026-12-02"}]},"data":{"foo":"%s"},"status":{"counter":"%s"}}`, podUID, rv, value, rv)
+	}
+	r := testAPIReader(t, func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.URL.Path == nsPath:
+			io.WriteString(w, activeNS)
+		case req.URL.Query().Get("watch") == "true":
+			assert.Equal(t, "1", req.URL.Query().Get("resourceVersion"))
+			fmt.Fprintln(w, `{"type":"MODIFIED","object":`+obj("2", "first")+`}`)
+			fmt.Fprintln(w, `{"type":"MODIFIED","object":`+obj("3", "second")+`}`)
+			fmt.Fprintln(w, `{"type":"DELETED","object":`+obj("4", "second")+`}`)
+		case req.URL.Query().Get("limit") == "1":
+			io.WriteString(w, `{}`)
+		default:
+			io.WriteString(w, `{"metadata":{"resourceVersion":"1"},"items":[`+obj("1", "first")+`]}`)
+		}
+	})
+	vault, err := credential.NewVault(credential.Keyring{ActiveKeyID: "test", Keys: map[string][]byte{"test": bytes.Repeat([]byte{1}, 32)}, IdempotencyKey: make([]byte, 32)})
+	require.NoError(t, err)
+	store := &historyRecorder{}
+	h := &History{Store: store, Vault: vault, Reader: r}
+	w := historyStream{History: h, grant: g, kind: "configmaps", path: nsPath + "/configmaps", digests: map[uuid.UUID]string{}}
+	require.NoError(t, w.cycle(t.Context()))
+	require.Len(t, store.rows, 2)
+	require.True(t, store.seen[uuid.MustParse(podUID)])
+	require.Equal(t, uuid.MustParse(podUID), store.deleted)
+	require.Equal(t, "4", w.rv)
+	require.Equal(t, "helm", store.rows[1].Manager)
+	require.NotContains(t, string(store.rows[1].Ciphertext), "second")
+	read := func() (HistoryResult, error) {
+		return h.Read(t.Context(), testTeam, "dev", "configmaps", "api", uuid.MustParse(podUID), 1)
+	}
+	result, err := read()
+	require.NoError(t, err)
+	require.Contains(t, result.YAML, "foo: second")
+	for _, key := range []string{"do-not-store", "managedFields", "status:"} {
+		require.NotContains(t, result.YAML, key)
+	}
+	store.rows[1].Ciphertext[0] ^= 1
+	_, err = read()
+	require.ErrorIs(t, err, ErrUnavailable)
+	s, data, err := snapshot(g, "secrets", "LIST", []byte(obj("9", "sensitive")))
+	require.NoError(t, err)
+	require.Empty(t, data)
+	require.Empty(t, s.Manager)
+}

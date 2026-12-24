@@ -3,18 +3,20 @@ import type { ContainerDetails } from './workloadDetails'
 import ResourceFact from './ResourceFact.vue'
 import ResourceColumns from './ResourceColumns.vue'
 import ResourceSection from './ResourceSection.vue'
+import EditField from './EditField.vue'
+import { fields } from './resourceEdit'
 
 defineProps<{info: ContainerDetails}>()
 const probes = {startup:'启动', readiness:'就绪', liveness:'存活'}
+const limits = [['requests','cpu'],['requests','memory'],['limits','cpu'],['limits','memory']] as const
 </script>
 
 <template>
   <ResourceSection sub name="Resources" label="资源请求与限制">
     <dl class="resource-facts resource-limits">
-      <ResourceFact field="requests.cpu" label="CPU 请求">{{ info.requests?.cpu || '未设置' }}</ResourceFact>
-      <ResourceFact field="limits.cpu" label="CPU 限制">{{ info.limits?.cpu || '未设置' }}</ResourceFact>
-      <ResourceFact field="requests.memory" label="内存请求">{{ info.requests?.memory || '未设置' }}</ResourceFact>
-      <ResourceFact field="limits.memory" label="内存限制">{{ info.limits?.memory || '未设置' }}</ResourceFact>
+      <ResourceFact v-for="[group,key] in limits" :key="group+key" :field="group+'.'+key" :label="fields[group+'.'+key]">
+        <EditField :section="'resources:'+info.name" :field="group+'.'+key">{{ info[group]?.[key] || '未设置' }}</EditField>
+      </ResourceFact>
     </dl>
   </ResourceSection>
   <ResourceSection v-if="info.probes?.length" sub name="Probes" label="健康检查">

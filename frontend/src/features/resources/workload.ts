@@ -11,7 +11,7 @@ export const workloadKinds: ResourceKind[] = [
   {path:'cronjobs', label:'CronJob', icon:CalendarClock},
 ]
 
-interface Container {
+export interface Container {
   name: string
   image: string
   image_id?: string
@@ -54,6 +54,15 @@ export function statusGroup(w: Workload) {
 
 export function shortImage(image:string) {
   return image.slice(image.lastIndexOf('/')+1).replace(/(@sha256:[a-f0-9]{12})[a-f0-9]+$/, '$1…')
+}
+
+export function splitImage(image:string) {
+  const [repository, digest=''] = image.split('@')
+  // A colon in the registry address is not a tag separator.
+  const colon = repository.lastIndexOf(':')
+  const tagged = colon > repository.lastIndexOf('/')
+  return {IMAGE_NAME:tagged ? repository.slice(0,colon) : repository,
+    IMAGE_TAG:tagged ? repository.slice(colon+1) : '', IMAGE_DIGEST:digest}
 }
 
 export function tone(status: string) {

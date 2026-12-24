@@ -229,7 +229,9 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   await tab(standalone ? '详情' : '概览')
   await detail.getByText(pod.uid, {exact:true}).waitFor()
   if (standalone && !old) {
-    await button('返回 Pods').click()
+    const podsLink=page.locator('.breadcrumb').getByRole('link',{name:'Pods',exact:true})
+    if (await podsLink.count()) await podsLink.click()
+    else await button('返回 Pods').click()
     await page.locator('.list-pods').waitFor()
     if (await page.locator('.breadcrumb a').count()) {
       assert.equal(new URL(page.url()).searchParams.get('owner_uid'),deployment.uid)
@@ -315,11 +317,23 @@ export async function checkResources(page, me, origin, team, ns) {
       assert.equal((await get(`/${ns}/${kind}`, 403)).error.code, 'RESOURCE_READER_DENIED', kind)
     }
     const path = `/${ns}/pods/${process.env.ROCK_DRILL_POD_NAME}/${process.env.ROCK_DRILL_POD_UID}`
+    if (process.env.ROCK_DRILL_HISTORY==='1') await get(`${path}/history`,403)
     for (const action of ['logs/demo','events','metrics','yaml','topology']) await get(`${path}/${action}`, 403)
     await page.getByRole('alert').filter({hasText:'读取权限'}).waitFor()
     assert.equal(await page.getByRole('table').count(), 0)
     console.log('Resources: revoked reader denied, no stale rows')
   } else {
+    if (process.env.ROCK_DRILL_HISTORY==='1') {
+      await page.goto(`${origin}/admin/settings`)
+      const policy=page.locator('#history-settings')
+      const save=policy.getByRole('button',{name:'保存历史策略'})
+      await policy.locator('button:enabled').waitFor()
+      assert.deepEqual(await policy.locator('input').evaluateAll(list=>list.map(el=>el.valueAsNumber)),[10,14,7])
+      await save.click()
+      await page.getByText('历史策略已保存。',{exact:true}).waitFor()
+      await page.goto(`${origin}/runtime/resources?team=${team}`)
+      await page.locator('.resource-nav').waitFor()
+    }
     const lists = {}
     for (const {kind} of kinds) {
       const {items, observed_at} = (await get(`/${ns}/${kind}`)).data
@@ -393,9 +407,13 @@ export async function checkResources(page, me, origin, team, ns) {
     await page.locator('.workload-detail').getByText(pod.uid, {exact:true}).waitFor()
     await page.getByRole('button', {name:workspace ? 'Deployments' : 'Deployment', exact:true}).click()
     await page.getByRole('button', {name:'external-demo'}).click()
-    await page.locator('.workload-detail').getByText('example.invalid/demo:v1').waitFor()
+    await page.locator('.workload-detail').getByText(/^example\.invalid\/demo(:v1)?$/).first().waitFor()
     const standalone = await page.locator('.workload-detail h1').count()
-    if (standalone) await page.getByRole('button',{name:'返回 Deployments'}).click()
+    if (standalone) {
+      const link=page.locator('.breadcrumb').getByRole('link',{name:'Deployments',exact:true})
+      if (await link.count()) await link.click()
+      else await page.getByRole('button',{name:'返回 Deployments'}).click()
+    }
     await page.getByRole('searchbox', {name:'搜索资源'}).fill('no-such-deployment')
     await page.getByRole('button', {name:'清除筛选'}).click()
     await page.getByRole('button', {name:'刷新资源管理'}).click()
@@ -452,6 +470,78 @@ export async function checkResources(page, me, origin, team, ns) {
         console.log('Configuration: ConfigMap data, masked Secret keys, captcha and rejected reveal OK')
       }
       checkRedaction(await page.content(), label,kind)
+      if (process.env.ROCK_DRILL_EDITS==='1' && process.env.ROCK_DRILL_HISTORY==='1' && ['deployments','services','ingresses'].includes(kind)) {
+        await page.getByRole('button',{name:'修改配置'}).click()
+        const dialog=page.getByRole('dialog',{name:'确认变更'})
+        const input=key=>page.locator(`.edit-field input[data-field="${key}"]`)
+        await page.getByRole('button',{name:'预检',exact:true}).waitFor()
+        assert.equal(await page.getByRole('dialog').count(),0)
+        const status=page.locator('.resource-section').filter({has:page.getByRole('button',{name:/^Status（状态）/})})
+        assert.equal(await status.count(),1)
+        assert.equal(await status.locator('input, select, textarea').count(),0)
+        const run=async (key,value,expected=value)=>{
+          await input(key).fill(value)
+          if (process.env.ROCK_DRILL_SCREENSHOTS) {
+            await page.evaluate(()=>window.scrollTo(0,0))
+            await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-inline.png`,fullPage:true})
+          }
+          await page.getByRole('button',{name:'预检',exact:true}).click()
+          await page.locator('.resource-title [role=alert],.edit-ok').waitFor()
+          assert.deepEqual(await page.locator('.resource-title [role=alert]').allTextContents(),[])
+          await dialog.locator('.changed').getByText(expected,{exact:true}).waitFor()
+          checkRedaction(await dialog.innerText(),kind)
+        }
+        if (kind==='deployments') {
+          assert.equal(await input('IMAGE_NAME').inputValue(),'example.invalid/demo')
+          assert.equal(await input('IMAGE_TAG').inputValue(),'v1')
+          await run('replicas','1')
+          await dialog.getByRole('button',{name:'返回修改'}).click()
+          await input('replicas').fill('0')
+          const digest='sha256:'+'a'.repeat(64)
+          await page.locator('.template-list .digest-toggle').click()
+          await run('IMAGE_DIGEST',digest,'example.invalid/demo:v1@'+digest)
+          await dialog.getByRole('button',{name:'返回修改'}).click()
+          await page.getByRole('button',{name:'清空摘要'}).click()
+          await page.locator('.template-list .digest-toggle').click()
+          const unit=key=>page.locator(`.quantity-field select[data-unit="${key}"]`)
+          assert.equal(await unit('requests.cpu').inputValue(),'m')
+          await input('requests.cpu').fill('100')
+          await unit('requests.memory').selectOption('Gi')
+          await input('requests.memory').fill('1')
+          await run('IMAGE_TAG','v2','example.invalid/demo:v2')
+          await dialog.getByText('100m',{exact:true}).waitFor()
+          await dialog.getByText('1Gi',{exact:true}).waitFor()
+        } else if (kind==='services') await run('targetPort','9081')
+        else await run('path','/edited')
+        if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-edit.png`})
+        await dialog.getByRole('button',{name:'确认保存'}).click()
+        await dialog.waitFor({state:'hidden'})
+        await page.getByRole('button',{name:'修改配置'}).waitFor()
+        await page.locator('.workload-detail h1').filter({hasText:name}).waitFor()
+        console.log(`Edit: ${kind} preflight, compare and apply OK`)
+      }
+      if (process.env.ROCK_DRILL_HISTORY==='1' && ['configmaps','secrets'].includes(kind)) {
+        const history=`/${ns}/${kind}/${name}/${item.uid}/history`
+        const {versions}= (await get(history)).data
+        assert.equal(versions.length,kind==='secrets'?2:10)
+        await page.getByRole('button',{name:'变更历史',exact:true}).click()
+        const table=page.getByRole('table',{name:'历史版本'})
+        await table.waitFor()
+        if (kind==='secrets') {
+          assert.equal(await table.getByRole('button').count(),0)
+          await get(`${history}?version=${versions[0].id}`,409)
+        } else {
+          await table.getByRole('button',{name:/查看历史 YAML/}).first().click()
+          await page.locator('.resource-history pre').filter({hasText:'change-11'}).waitFor()
+          await page.getByRole('button',{name:'关闭预览'}).click()
+          await table.getByRole('button',{name:'对比上一条'}).first().click()
+          await page.locator('.resource-history .added').filter({hasText:'change-11'}).waitFor()
+          await page.locator('.resource-history .removed').filter({hasText:'change-10'}).waitFor()
+          if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/history.png`})
+          await page.keyboard.press('Escape')
+        }
+        console.log(`History: ${kind} external watch, retention and preview OK`)
+      }
       if (kind === 'ingresses') {
         await page.getByText(`${ns}.invalid`).first().waitFor()
         await page.getByText('drill-service').first().waitFor()
@@ -461,6 +551,7 @@ export async function checkResources(page, me, origin, team, ns) {
       }
       await page.getByRole('button', {name:'YAML', exact:true}).click()
       await page.locator('.workload-detail pre').filter({hasText:name}).waitFor()
+      assert.equal(await page.locator('.workload-detail').getByRole('button',{name:'修改配置'}).count(),0)
       checkRedaction(await page.content(), `${label} YAML`,kind,kind!=='secrets')
       if (kind==='ingresses' && process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/ingress-yaml.png`})
     }

@@ -72,6 +72,8 @@ Schema 54 起关闭自助注册。平台管理员属于「平台管理」，创�
 
 **[v0.4.0-rc.8](docs/rock/releases/v0.4.0-rc.8.md)：** 资源列表对齐 `kubectl get -o wide`，Ingress 表单提供 Class、Service 和端口候选。升级前请复核授权：四种角色可查看获授权资源的事件正文与来源。资源 YAML 省略 `metadata.managedFields`，非 Secret 保留注解和明文环境变量，Secret 值仍遮挡。由 RC.7 升级无需数据库迁移。
 
+**[v0.4.0-rc.9](docs/rock/releases/v0.4.0-rc.9.md)：** 支持资源历史双栏对比及 Deployment、ClusterIP Service、Ingress 详情页局部修改，保存前必须通过集群预检并确认。YAML 保持只读。Schema 从 56 升至 58，升级前备份数据库和凭证密钥环，复核 Namespace 授权。加密快照可能包含 ConfigMap 正文及明文环境变量。
+
 > 自 v0.3.2-rc.3 起，「运行环境 → Headlamp」默认可见，未配置凭证时仅显示提示。兼容模式下**所有登录用户共用同一个 Kubernetes 身份**，仅限可信隔离集群试用。Headlamp 不使用 Rock 的 ServiceAccount 兜底。
 
 ## 可选的开发沙箱

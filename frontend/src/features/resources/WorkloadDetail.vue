@@ -9,6 +9,8 @@ import { useSession } from '../../app/session'
 import { message } from '../../api/client'
 import { localTime, type WorkloadDetails } from './workloadDetails'
 import ContainerDetails from './ContainerDetails.vue'
+import EditField from './EditField.vue'
+import ContainerTemplate from './ContainerTemplate.vue'
 import ResourceFact from './ResourceFact.vue'
 import ResourceSection from './ResourceSection.vue'
 import ResourceColumns from './ResourceColumns.vue'
@@ -97,7 +99,7 @@ const replicas = computed(() => props.graph?.nodes.filter(n => n.kind === 'repli
         </template>
       </template>
       <template v-else>
-        <ResourceFact :field="kind.path === 'daemonsets' ? 'desiredNumberScheduled' : 'spec.replicas'" label="期望副本">{{ item.desired }}</ResourceFact>
+        <ResourceFact v-if="!deployment" :field="kind.path === 'daemonsets' ? 'desiredNumberScheduled' : 'spec.replicas'" label="期望副本">{{ item.desired }}</ResourceFact>
         <ResourceFact v-if="deployment" field="updatedReplicas" label="已更新副本">{{ item.updated ?? '未知' }}</ResourceFact>
         <ResourceFact :field="kind.path === 'daemonsets' ? 'numberReady' : 'readyReplicas'" label="就绪副本">{{ item.ready }} / {{ item.desired }} <progress v-if="item.desired" :value="item.ready" :max="item.desired" /></ResourceFact>
         <template v-if="deployment">
@@ -111,9 +113,12 @@ const replicas = computed(() => props.graph?.nodes.filter(n => n.kind === 'repli
       <ResourceFact v-if="item.reason" field="reason" label="状态原因"><KubeValue :value="item.reason" /></ResourceFact>
     </dl>
   </ResourceSection>
-  <ResourceSection v-if="extra?.strategy || item.strategy" :icon="RefreshCw" :name="deployment ? 'strategy' : 'updateStrategy'" label="更新策略">
+  <ResourceSection v-if="deployment || extra?.strategy || item.strategy" :icon="deployment ? Settings2 : RefreshCw" :name="deployment ? 'Spec' : 'updateStrategy'" :label="deployment ? '部署配置' : '更新策略'">
     <dl class="resource-facts">
-      <ResourceFact field="type" label="策略类型"><KubeValue :value="extra?.strategy || item.strategy || '未指定'" /></ResourceFact>
+      <ResourceFact v-if="deployment" field="spec.replicas" label="期望副本">
+        <EditField section="replicas" field="replicas">{{ item.desired }}</EditField>
+      </ResourceFact>
+      <ResourceFact :field="deployment?'strategy.type':'type'" label="策略类型"><KubeValue :value="extra?.strategy || item.strategy || '未指定'" /></ResourceFact>
       <ResourceFact v-if="extra?.max_surge" field="maxSurge" label="最大额外副本">{{ extra.max_surge }}</ResourceFact>
       <ResourceFact v-if="extra?.max_unavailable" field="maxUnavailable" label="最大不可用副本">{{ extra.max_unavailable }}</ResourceFact>
       <ResourceFact v-if="extra?.min_ready_seconds != null" field="minReadySeconds" label="最短就绪时间">{{ extra.min_ready_seconds }}s</ResourceFact>
@@ -158,11 +163,8 @@ const replicas = computed(() => props.graph?.nodes.filter(n => n.kind === 'repli
     </ResourceSection>
     <ResourceSection :icon="Boxes" name="Containers" label="容器模板" :count="containers.length">
       <table class="template-list" aria-label="容器模板">
-        <ResourceColumns :columns="[['NAME','容器名称'],['IMAGE','镜像']]" />
-        <tbody><tr v-for="c in containers" :key="c.name" class="workload-row" :class="{'container-selected':selected === c}">
-          <td><button :aria-pressed="selected === c" @click="selected = c">{{ c.name }}<span v-if="c.init" class="badge">Init（初始化）</span></button></td>
-          <td>{{ c.image }}</td>
-        </tr></tbody>
+        <ResourceColumns :columns="[['NAME','容器名称'],['IMAGE_NAME','镜像名称'],['IMAGE_TAG','标签'],['IMAGE_DIGEST','摘要']]" />
+        <ContainerTemplate v-for="c in containers" :key="c.name" :container="c" :selected="selected === c" @select="selected = c" />
       </table>
     </ResourceSection>
   </template>

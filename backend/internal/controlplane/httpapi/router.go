@@ -17,6 +17,7 @@ import (
 	"rock/internal/controlplane/project"
 	"rock/internal/controlplane/projectci"
 	"rock/internal/controlplane/repobrowse"
+	"rock/internal/controlplane/resources"
 	controlscope "rock/internal/controlplane/scope"
 	"rock/internal/controlplane/team"
 	controlweb "rock/internal/controlplane/web"
@@ -96,6 +97,8 @@ type Dependencies struct {
 	Resources                      ResourceReader
 	ResourceStore                  ResourceStore
 	ResourceCreator                ResourceCreator
+	ResourceEditor                 ResourceEditor
+	ResourceHistory                *resources.History
 	NamespaceStore                 NamespaceStore
 	NamespaceReader                NamespaceReader
 	HeadlampURL                    string
@@ -211,6 +214,10 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	admin := authenticated.Group("/admin", h.requirePlatformAdmin)
 	admin.GET("/users", h.listAccountUsers)
 	admin.GET("/settings/argo", h.getSystemArgo)
+	if dependencies.ResourceHistory != nil {
+		admin.GET("/settings/resource-history", historyPolicy(dependencies.ResourceHistory.Store))
+		admin.PUT("/settings/resource-history", historyPolicy(dependencies.ResourceHistory.Store))
+	}
 	admin.GET("/settings/project-quotas/:team_id", h.adminProjectQuota)
 	admin.PUT("/settings/project-quotas/:team_id", h.adminProjectQuota)
 	admin.PATCH("/settings/argo", idempotencyKeyMiddleware(), platformCommandScopeMiddleware(), h.configureSystemArgo)
@@ -252,6 +259,11 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 		if dependencies.ResourceCreator != nil {
 			teamScoped.POST("/resources/namespaces/:namespace/preflight", requireDevelopment, createResources(dependencies, true))
 			teamScoped.POST("/resources/namespaces/:namespace/create", requireDevelopment, createResources(dependencies, false))
+		}
+		if dependencies.ResourceEditor != nil {
+			edit := teamScoped.Group("/resources/namespaces/:namespace/:kind/:name/:uid/changes", requireDevelopment)
+			edit.POST("/preflight", editResource(dependencies, true))
+			edit.POST("/apply", editResource(dependencies, false))
 		}
 	}
 	discovery := teamScoped.Group("/discovery", requireTeamAdmin)

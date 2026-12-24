@@ -1,24 +1,27 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, type ShallowRef } from 'vue'
-import { ArrowLeft, RefreshCw } from '@lucide/vue'
+import { ListChecks, Pencil, RefreshCw } from '@lucide/vue'
 import { ApiError, message } from '../../api/client'
 import { useSession } from '../../app/session'
-import { menuLabel, type ResourceKind, type ResourceMetadata } from './catalog'
+import type { ResourceKind, ResourceMetadata } from './catalog'
 import { tone, type Workload } from './workload'
 import KubeValue from './KubeValue.vue'
 import { useWorkspace } from './workspace'
 import { highlight } from './manifest'
 import ResourceBreadcrumb from './ResourceBreadcrumb.vue'
-import { parents, scopeQuery } from './resourceTrail'
+import { parents } from './resourceTrail'
 import WorkloadDetail from './WorkloadDetail.vue'
 import ResourceTopology, { type Topology } from './ResourceTopology.vue'
 import PodLogs from './PodLogs.vue'
 import ConfigurationData from './ConfigurationData.vue'
+import ResourceHistory, { type HistoryData } from './ResourceHistory.vue'
+import ResourceEdit from './ResourceEdit.vue'
+import { createResourceEdit } from './resourceEdit'
 
-const labels = {overview:'详情', events:'事件', logs:'日志', metrics:'指标', yaml:'YAML', topology:'拓扑'}
-const tabNames = {overview:'Details', events:'Events', logs:'Logs', metrics:'Metrics', yaml:'YAML', topology:'Topology'}
+const labels = {overview:'详情', events:'事件', logs:'日志', metrics:'指标', yaml:'YAML', topology:'拓扑', history:'变更历史'}
+const tabNames = {overview:'Details', events:'Events', logs:'Logs', metrics:'Metrics', yaml:'YAML', topology:'Topology', history:'History'}
 type Action = keyof typeof labels
-type Detail = {yaml:string} |
+type Detail = HistoryData | {yaml:string} |
   {events:{type:string; reason:string; count:number; at:string}[]} |
   {metrics:{container:string; cpu:string; memory:string}[]; sampled_at:string}
 
@@ -35,10 +38,15 @@ const tabs = computed(() => {
   if (pod.value) actions.push('logs','events','metrics')
   else if (workload.value) actions.push('events')
   if (workload.value) actions.push('topology')
+  if (!['replicasets','events'].includes(props.kind.path)) actions.push('history')
   actions.push('yaml')
   return actions
 })
 const active = ref<Action>('overview')
+const {edit,start,cancel,submit,changes} = createResourceEdit(resourcePath.value,props.namespace,props.kind.path==='ingresses',refresh)
+const editable = computed(() => session.canCreateResources && ['deployments','services','ingresses'].includes(props.kind.path)
+  && !('terminating' in props.item && props.item.terminating)
+  && (props.kind.path !== 'services' || ('service_type' in props.item && props.item.service_type === 'ClusterIP')))
 const container = ref('')
 
 // Related Pods and the topology tab share a single UID-checked graph.
@@ -107,25 +115,34 @@ onBeforeUnmount(() => {
 <template>
   <article class="workload-detail">
   <ResourceBreadcrumb :namespace="namespace" :kind="kind" :item="item" :ancestors="ancestors" :logs="active === 'logs'" />
-  <header class="resource-title">
+  <header class="resource-title" :class="{'editing-resource':edit.live}">
     <span class="resource-symbol"><component :is="kind.icon" :size="20" /></span>
     <h1>{{ item.name }}</h1>
     <span v-if="workload" class="resource-dot badge" :class="tone(workload.status)">
       <template v-if="!workload.phase || workload.phase !== workload.status">Rock · </template><KubeValue :value="workload.status" />
     </span>
     <span v-else-if="'terminating' in item && item.terminating" class="badge warning">Terminating（终止中）</span>
-    <button class="button" aria-label="刷新资源详情" title="刷新资源详情" @click="refresh"><RefreshCw :size="15" /></button>
-    <button class="button" @click="$router.push({query:{team:session.team?.team_id, namespace, kind:kind.path, ...scopeQuery(ancestors.at(-1))}})"><ArrowLeft :size="15" />返回 {{ menuLabel(kind) }}</button>
+    <template v-if="active==='overview' && editable">
+      <button v-if="!edit.live" class="button" :disabled="edit.busy" @click="start"><Pencil :size="14" />{{ edit.busy?'读取中…':'修改配置' }}</button>
+      <template v-else>
+        <button class="button" :disabled="edit.busy" @click="cancel">取消</button>
+        <button v-if="edit.stale" class="button primary" @click="start">重新读取</button>
+        <button v-else class="button primary" :disabled="edit.busy || !changes.length" @click="submit"><ListChecks :size="16" />{{ edit.busy?'预检中…':'预检' }}</button>
+      </template>
+    </template>
+    <button class="button" aria-label="刷新资源详情" title="刷新资源详情" :disabled="edit.busy || !!edit.live" @click="refresh"><RefreshCw :size="15" /></button>
+    <p v-if="active==='overview' && edit.error" role="alert">{{ edit.error }}</p>
   </header>
   <p class="resource-subtitle"><span>{{ kind.label }} / {{ namespace }}</span><span>creationTimestamp<span class="resource-gloss">（创建时间）</span>{{ new Date(item.created).toLocaleString('zh-CN') }}</span></p>
   <div class="resource-tools">
     <div role="group" aria-label="资源详情">
-      <button v-for="tab in tabs" :key="tab" :aria-label="labels[tab]" :aria-pressed="active === tab" @click="select(tab)">{{ tabNames[tab] }}<span v-if="tab !== 'yaml'" class="resource-gloss">（<span>{{ labels[tab] }}</span>）</span></button>
+      <button v-for="tab in tabs" :key="tab" :aria-label="labels[tab]" :aria-pressed="active === tab" :disabled="tab!==active && (edit.busy || !!edit.live)" @click="select(tab)">{{ tabNames[tab] }}<span v-if="tab !== 'yaml'" class="resource-gloss">（<span>{{ labels[tab] }}</span>）</span></button>
     </div>
     <button v-if="active !== 'overview' && active !== 'logs'" class="button" :disabled="loading"
       :title="'刷新' + labels[active]" :aria-label="'刷新' + labels[active]" @click="load"><RefreshCw :size="15" /></button>
   </div>
   <template v-if="active === 'overview'">
+    <ResourceEdit v-if="edit.preview" :namespace="namespace" :kind="kind.label" :name="item.name" @save="submit" />
     <WorkloadDetail v-if="workload" :item="workload" :kind="kind" :namespace="namespace" :graph="graph?.data" :path="resourcePath"
       @logs="name => select('logs', name)" />
     <template v-else>
@@ -141,7 +158,8 @@ onBeforeUnmount(() => {
   <p v-else-if="loading" role="status">正在读取{{ labels[active] }}…</p>
   <p v-else-if="active === 'logs' && !container">暂无可选容器。</p>
   <template v-else-if="detail">
-    <template v-if="'yaml' in detail">
+    <ResourceHistory v-if="'versions' in detail" :history="detail" :kind="kind.path" :name="item.name" :path="resourcePath" />
+    <template v-else-if="'yaml' in detail">
       <strong v-if="kind.path==='secrets'">YAML（字段值已隐藏）</strong>
       <pre class="resource-output manifest-paint" tabindex="0"><span v-for="(part,i) in yamlTokens" :key="i" :class="part.style">{{ part.text }}</span></pre>
     </template>
