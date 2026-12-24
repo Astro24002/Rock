@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ import (
 
 func TestRepositoryBackedCreateTeamConcurrentReplayAndConflict(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
-	db, repo := newCommandDB(t)
+	db, repo := newConcurrentCommandDB(t)
 	actorID := seedCommandUser(t, db, "actor@example.com")
 	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
 	actor := platformActor(actorID, "request-concurrent")
@@ -75,7 +76,7 @@ func TestRepositoryBackedCreateTeamDuplicateSlugPersistsExpectedFailureWithoutOu
 
 func TestRepositoryBackedConcurrentDifferentPayloadsReturnOneConflict(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
-	db, repo := newCommandDB(t)
+	db, repo := newConcurrentCommandDB(t)
 	actorID := seedCommandUser(t, db, "actor@example.com")
 	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
 	actor := platformActor(actorID, "request-concurrent-conflict")
@@ -260,7 +261,7 @@ func TestRepositoryBackedGrantResolvesOmittedEffectiveAtBeforeExpiryAndHashesOri
 
 func TestRepositoryBackedConcurrentGrantsPersistMembershipAlreadyActiveFailure(t *testing.T) {
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
-	db, repo := newCommandDB(t)
+	db, repo := newConcurrentCommandDB(t)
 	actorID, targetID, teamID := seedCommandUser(t, db, "actor@example.com"), seedCommandUser(t, db, "target@example.com"), seedCommandTeam(t, db, "target")
 	service := NewService(repo, allowAuthorizer{}, fixedClock{now})
 	actor := platformActor(actorID, "request-concurrent-grant")
@@ -330,8 +331,23 @@ func (transactionOnlyStore) FindTeam(context.Context, uuid.UUID) (team.Team, err
 func newCommandDB(t *testing.T) (*gorm.DB, *persistence.Repository) {
 	t.Helper()
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared&_foreign_keys=on&_busy_timeout=5000", uuid.NewString())
+	return openCommandDB(t, dsn)
+}
+
+func newConcurrentCommandDB(t *testing.T) (*gorm.DB, *persistence.Repository) {
+	t.Helper()
+	// Shared-cache table locks bypass SQLite's busy timeout. WAL lets independent
+	// connections read committed operations while another command writes.
+	return openCommandDB(t, filepath.Join(t.TempDir(), "commands.db")+"?_journal_mode=WAL&_foreign_keys=on&_busy_timeout=5000")
+}
+
+func openCommandDB(t *testing.T, dsn string) (*gorm.DB, *persistence.Repository) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
 	require.NoError(t, persistence.AutoMigrateForTest(db))
 	return db, persistence.NewRepository(db)
 }
