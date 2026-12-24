@@ -206,3 +206,18 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 只读验证和发布附件分别通过 `SHA256SUMS`。公开 OCI Chart 与 GitHub 附件逐字节一致，Chart 契约检查通过。升级前备份数据库和 Helm 配置，服务端预演通过。
 - 05:40 的定时任务在附件发布前请求校验文件收到 404，未执行升级。发布后 Argo `rock-staging-rkx29` 核对公开制品和源提交，将 `rock-staging` 从 RC.6 升至 RC.7（Helm revision 7）。镜像摘要匹配，服务和数据库就绪且零重启。Schema 56 未标脏，团队、成员、Namespace 授权表校验值不变；PVC、数据库和平台 Secret、服务账号 UID 保留。健康、就绪、4 个页面、35 个静态资源和匿名请求拒绝检查通过。
 - 隔离新装使用公开 OCI Chart 与同摘要的本地镜像副本。Chromium 验证 Pod IP、SSE 增量、上次实例默认末 200 行、ConfigMap 原文、Secret 遮挡与无效验证拒绝。正确验证、解码与复制另由 Go 和浏览器测试覆盖。启用 `ROCK_DRILL_REQUIRE_METRICS=1` 通过原生资源诊断、故障恢复、四角色授权、审计、创建预检、撤权和交付重放。临时安装与命名空间已删除。
+
+### v0.4.0-rc.8
+
+2026-12-24 UTC，提交 `c0b1b66` 通过[只读验证](https://github.com/Astro24002/Rock/actions/runs/51538255749)和[标签发布](https://github.com/Astro24002/Rock/actions/runs/51539308781)。[GitHub 预发布](https://github.com/Astro24002/Rock/releases/tag/v0.4.0-rc.8)不改变 Latest（v0.3.1）。见[版本说明与升级前可见性检查](v0.4.0-rc.8.md)。
+
+| 对象 | SHA-256 |
+| --- | --- |
+| OCI Chart 清单 | `8ae65bf381b61603e7bb2734d28d62a859d50403646963a53793c329ee331d4e` |
+| `rock-0.4.0-rc.8.tgz` | `b862f1474f7704028ce6007ab277bfb425b5964b8497128c6425ef821539eb80` |
+| `rock-server:0.4.0-rc.8` 镜像清单 | `b36555c27f79842e7c2180473d0970d20fc47db9a20b2f4892722af8e26fa9a4` |
+| `rock-server-0.4.0-rc.8-linux-amd64.tar.gz` | `bd7b88410f21d1663b9cfd25045bf270672adc49b3d06710b164b8bcfeef1010` |
+
+- 两次构建的附件分别通过 `SHA256SUMS` 校验。公开 OCI Chart 与 Release 附件逐字节一致，Chart 契约通过，GHCR 镜像配置与离线归档匹配。升级前已备份数据库和 Helm 配置，服务端预演通过。
+- 07:50 定时任务和 07:52 首次手动检查读取校验文件时收到 404，均在升级前停止。公开下载恢复后，Argo `rock-staging-fmxsf` 校验公开制品与源码提交，将 `rock-staging` 从 RC.7 升至 RC.8（Helm revision 8）。服务与数据库就绪、零重启。Schema 56 未标脏，团队、成员和 Namespace 授权表校验值一致，PVC、服务账号、平台和数据库 Secret UID 保留。健康、就绪、4 个页面、35 个静态资源及匿名访问拒绝通过。
+- 隔离新装使用公开 OCI Chart 和同摘要本地镜像副本，启用 `ROCK_DRILL_WIDE=1`、`ROCK_DRILL_REQUIRE_METRICS=1`。验证原生宽表、事件正文和来源、资源 YAML 省略 `metadata.managedFields`、Secret 遮挡、Ingress 表单与预检、Pod 日志与指标、故障恢复、四种角色权限、审计、撤权和交付重放。临时安装、命名空间和临时集群角色及绑定均已清理。
