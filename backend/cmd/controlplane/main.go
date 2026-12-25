@@ -86,9 +86,6 @@ func run(level *slog.LevelVar) error {
 	clock := systemClock{}
 	repository := persistence.NewRepository(db)
 	legacy := resources.New(os.Getenv("ROCK_RESOURCE_POLICY_FILE"))
-	if err := repository.EnsurePlatformTeam(context.Background(), clock.Now().UTC(), legacy.Namespaces); err != nil {
-		return fmt.Errorf("initialize platform team: %w", err)
-	}
 	if err := repository.ImportNamespacePolicy(context.Background(), legacy.LegacyGrants); err != nil {
 		return fmt.Errorf("import legacy namespace policy: %w", err)
 	}

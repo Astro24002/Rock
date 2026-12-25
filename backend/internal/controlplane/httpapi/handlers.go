@@ -147,7 +147,7 @@ func (h handlers) myTeams(c *gin.Context) {
 	selected := 0
 	for i := range contexts {
 		result = append(result, membershipDTO(contexts[i]))
-		if contexts[i].Team.Platform || (!contexts[selected].Team.Platform && contexts[i].Membership.CreatedAt.Before(contexts[selected].Membership.CreatedAt)) {
+		if contexts[i].Membership.CreatedAt.Before(contexts[selected].Membership.CreatedAt) {
 			selected = i
 		}
 	}
@@ -610,8 +610,6 @@ func writeCommandError(c *gin.Context, err error) bool {
 		writeError(c, http.StatusConflict, "WORKSPACE_STATE_CONFLICT", "workspace state does not allow this action")
 	case errors.Is(err, command.ErrMembershipAlreadyActive):
 		writeError(c, http.StatusConflict, "MEMBERSHIP_ALREADY_ACTIVE", "membership is already active")
-	case errors.Is(err, team.ErrLastMembership):
-		writeError(c, http.StatusConflict, "LAST_MEMBERSHIP", "assign another permanent team first")
 	case errors.Is(err, command.ErrMembershipNotActive):
 		writeError(c, http.StatusConflict, "MEMBERSHIP_NOT_ACTIVE", "membership is not active")
 	case errors.Is(err, command.ErrIdempotencyConflict):

@@ -2,7 +2,6 @@
 // Shared by the platform directory and team-administration.js.
 const membershipUI=(()=>{
   const errors={
-    LAST_MEMBERSHIP:'这是该用户最后一个长期有效的团队，请先为其分配其他团队。',
     MEMBERSHIP_ALREADY_ACTIVE:'该用户已是团队成员。',
     MEMBERSHIP_NOT_ACTIVE:'成员关系已失效，请刷新成员列表。',
     CONCURRENT_MODIFICATION:'成员信息已变更，请刷新成员列表后重试。'
@@ -24,11 +23,9 @@ const membershipUI=(()=>{
       group.append(label);
       return input;
     });
-    group.addEventListener('change',event=>{
-      if(!event.target.checked)return;
-      for(const input of inputs){
-        if(input!==event.target&&(input.value==='viewer'||event.target.value==='viewer'))input.checked=false;
-      }
+    group.addEventListener('change',()=>{
+      const roles=read();
+      for(const input of inputs)input.checked=roles.includes(input.value);
     });
     if(id){
       group.id=id;
@@ -36,7 +33,7 @@ const membershipUI=(()=>{
     }
     function read(){
       const roles=options.filter((role,index)=>inputs[index].checked);
-      return roles.includes('viewer')&&roles.length>1?[]:roles;
+      return teamRoles({roles});
     }
     return {group,read};
   }

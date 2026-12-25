@@ -11,6 +11,10 @@ fault=${ROCK_DRILL_FAULT:-0}
 headlamp=${ROCK_DRILL_HEADLAMP:-0}
 resources=${ROCK_DRILL_RESOURCES:-0}
 manual=${ROCK_DRILL_FIRST_LOGIN:-0}
+platformOnly=${ROCK_DRILL_PLATFORM_ONLY:-0}
+if [[ $platformOnly == 1 ]]; then
+  [[ $manual == 0 && -z $upgrade && $headlamp == 0 && $tls == 0 && ${ROCK_DRILL_PRIVATE_HTTP:-0} == 0 ]]
+fi
 [[ $manual == 0 || $manual == 1 ]]
 bootstrap=true
 export ROCK_DRILL_FIXTURE=0
@@ -152,7 +156,7 @@ printf '%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(openssl ran
       (if $login=="admin" then empty else secret("rock-bootstrap";{"admin-password.txt":$admin,"bootstrap.json":({
         user:{id:"11111111-1111-4111-8111-111111111111",email:"admin@example.com",display_name:"Admin"},
         team:{id:"22222222-2222-4222-8222-222222222222",slug:"platform-team",name:"Platform"},
-        platform_admin:true,grant_reference:"helm-drill"}|tojson)}) end)]}' | k create -f -
+        platform_admin:true,grant_reference:"helm-drill"}|if env.ROCK_DRILL_PLATFORM_ONLY=="1" then del(.team) else . end|tojson)}) end)]}' | k create -f -
 if [[ -z $bundled ]]; then
   k create deployment db --image="$registry/helm-mariadb:11.4" --dry-run=client -o json |
     jq '.spec.template.spec.automountServiceAccountToken=false |
@@ -250,6 +254,12 @@ seed_fixture() {
   k wait --for=jsonpath='{.status.phase}'=Succeeded pod/drill-login --timeout=75s
   k delete pod drill-login --wait=true
   k delete secret rock-bootstrap
+  if [[ $platformOnly == 1 ]]; then
+    [[ $(sql 'SELECT COUNT(*) FROM teams') == 0 && $(sql 'SELECT COUNT(*) FROM team_memberships') == 0 ]]
+    printf '%s' "$password" | node dev/k3s/check-platform-login.mjs "http://$(k get svc rock-server -o jsonpath='{.spec.clusterIP}'):80"
+    ROCK_DRILL_TEAM=$(sql "SELECT id FROM teams WHERE slug='drill-business'")
+    [[ $ROCK_DRILL_TEAM =~ ^[0-9a-f-]{36}$ ]]
+  fi
   echo 'Login: disposable fixture ready, no interactive challenge required'
 }
 manual_login() {

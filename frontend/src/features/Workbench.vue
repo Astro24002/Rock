@@ -88,13 +88,19 @@ onUnmounted(() => { disposed = true; clearTimeout(timer) })
 </script>
 
 <template>
-  <section data-page="/workbench" class="wb-page">
+  <section v-if="session.noTeams" data-page="/workbench" id="no-team" aria-labelledby="no-team-title">
+    <Users :size="36" aria-hidden="true" />
+    <h1 id="no-team-title">尚未加入团队</h1>
+    <p>请联系管理员将你加入团队。</p>
+    <a class="button" href="/settings/identity">个人设置</a>
+  </section>
+  <section v-else data-page="/workbench" class="wb-page">
     <div class="wb-heading"><h1>交付工作台</h1><time>{{ updated && '更新于 ' + updated }}</time>
       <button title="刷新工作台" aria-label="刷新工作台" :disabled="busy || !session.team" @click="refresh"><RefreshCw :size="17" /></button>
     </div>
     <div id="wb-body">
       <div v-if="!session.team" class="wb-chooser">
-        <h2>{{ session.teams.length ? '选择团队' : '暂无可用团队' }}</h2>
+        <h2>选择团队</h2>
         <button v-for="t in session.teams" :key="t.team_id" class="wb-choice" @click="$emit('pick', t.team_id)">
           <span class="wb-icon"><Users /></span>{{ t.name }}<small>{{ roleText(t) }}</small><span class="wb-icon"><ChevronRight /></span>
         </button>

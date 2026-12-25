@@ -21,7 +21,6 @@ import (
 )
 
 var (
-	ErrTeamRequired           = errors.New("active team required")
 	ErrInvalidCredentials     = errors.New("invalid email or password")
 	ErrInvalidSession         = errors.New("invalid browser session")
 	ErrEmailExists            = errors.New("email already exists")

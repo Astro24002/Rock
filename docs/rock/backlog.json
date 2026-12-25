@@ -74,7 +74,7 @@
     {"id":"R4-19","priority":"P0","status":"done","evidence":"evidence/R4-19.md","needs":["R4-18"],"req":["REQ-12","REQ-14","REQ-16"],"title":"Deployment、Service、Ingress 三种详情页样板","accept":"详情页原位编辑，集群预检、只读双栏确认后按对象一次保存并刷新；YAML 只读。隔离 K3s 验证三类资源变更不覆盖其他字段。"},
 
     {"id":"R5-01","priority":"P0","status":"done","evidence":"evidence/R5-01.md","needs":["R4-19"],"req":["REQ-17"],"title":"独立平台工作区与返回路径","accept":"两个前端入口均可切换；刷新、失权、搜索、折叠和禁用存储安全，平台不加载团队业务。"},
-    {"id":"R5-02","priority":"P0","status":"doing","local":"doing","owner":"Codex","needs":["R5-01"],"req":["REQ-18"],"title":"平台身份与业务成员分离","accept":"空库无平台团队，升级保留有效成员；零团队登录、默认偏好、多角色并集和自授审计回归。"},
+    {"id":"R5-02","priority":"P0","status":"done","evidence":"evidence/R5-02.md","needs":["R5-01"],"req":["REQ-18"],"title":"平台身份与业务成员分离","accept":"空库无平台团队，升级保留有效成员；零团队登录、默认偏好、多角色并集和自授审计回归。"},
     {"id":"R5-03","priority":"P0","status":"todo","needs":["R5-02"],"req":["REQ-18"],"title":"账号生命周期和多设备会话","accept":"禁用、强退、改密轮换及指定设备退出有效，最后管理员并发保护，账号可不分配团队。"},
     {"id":"R5-04","priority":"P0","status":"todo","needs":["R5-02"],"req":["REQ-18"],"title":"团队生命周期和成员管理","accept":"允许空团队，禁用阻止新投递，删除阻塞检查完整，成员解除不删用户，项目限额可配置。"},
     {"id":"R5-05","priority":"P0","status":"todo","needs":["R5-04"],"req":["REQ-19"],"title":"环境类型与团队授权","accept":"四内置、全局或指定授权、团队内新增并授权；使用中不可撤权删除，重复并发无泄漏。"},

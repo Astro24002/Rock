@@ -285,13 +285,15 @@ func (r *Repository) ApplyBootstrap(ctx context.Context, seed bootstrap.Seed) (b
 			if err := tx.Create(&user).Error; err != nil {
 				return fmt.Errorf("create bootstrap user: %w", err)
 			}
-			teamRecord := rowFromTeam(seed.Team)
-			if err := tx.Create(&teamRecord).Error; err != nil {
-				return fmt.Errorf("create bootstrap team: %w", err)
-			}
-			membership := rowFromMembership(seed.Membership)
-			if err := tx.Omit("Team", "User").Create(&membership).Error; err != nil {
-				return fmt.Errorf("create bootstrap membership: %w", err)
+			if seed.Team.ID != uuid.Nil {
+				teamRecord := rowFromTeam(seed.Team)
+				if err := tx.Create(&teamRecord).Error; err != nil {
+					return fmt.Errorf("create bootstrap team: %w", err)
+				}
+				membership := rowFromMembership(seed.Membership)
+				if err := tx.Omit("Team", "User").Create(&membership).Error; err != nil {
+					return fmt.Errorf("create bootstrap membership: %w", err)
+				}
 			}
 
 			result = bootstrap.Result{UserID: seed.User.ID, TeamID: seed.Team.ID, MembershipID: seed.Membership.ID}
@@ -738,28 +740,20 @@ func (r *Repository) RevokeMembership(ctx context.Context, id uuid.UUID, expecte
 	if current.Version != expectedVersion || current.Status != team.MembershipStatusActive {
 		return team.Membership{}, ErrMembershipVersionConflict
 	}
-	// Lock the user's effective memberships together so concurrent removals cannot leave zero teams.
-	var members []membershipRow
-	if err := effectiveMembershipQuery(r.db.WithContext(ctx), current.UserID, at).Clauses(clause.Locking{Strength: "UPDATE"}).Find(&members).Error; err != nil {
-		return team.Membership{}, err
-	}
-	remaining := false
-	for _, m := range members {
-		if m.ID != id.String() && m.ExpiresAt == nil {
-			remaining = true
+	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&membershipRow{}).
+			Where("id = ? AND version = ? AND status = ?", id.String(), expectedVersion, string(team.MembershipStatusActive)).
+			Updates(map[string]any{"status": string(team.MembershipStatusRevoked), "version": expectedVersion + 1, "updated_at": at.UTC()})
+		if result.Error != nil {
+			return fmt.Errorf("revoke membership: %w", result.Error)
 		}
-	}
-	if !remaining {
-		return team.Membership{}, team.ErrLastMembership
-	}
-	result := r.db.WithContext(ctx).Model(&membershipRow{}).
-		Where("id = ? AND version = ? AND status = ?", id.String(), expectedVersion, string(team.MembershipStatusActive)).
-		Updates(map[string]any{"status": string(team.MembershipStatusRevoked), "version": expectedVersion + 1, "updated_at": at.UTC()})
-	if result.Error != nil {
-		return team.Membership{}, fmt.Errorf("revoke membership: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return team.Membership{}, ErrMembershipVersionConflict
+		if result.RowsAffected != 1 {
+			return ErrMembershipVersionConflict
+		}
+		return tx.Model(&userRow{}).Where("id = ? AND default_membership_id = ?", current.UserID, id).UpdateColumn("default_membership_id", nil).Error
+	})
+	if err != nil {
+		return team.Membership{}, err
 	}
 	return r.FindActiveOrAnyMembership(ctx, id)
 }
@@ -869,9 +863,7 @@ func activeMemberships(db *gorm.DB, now time.Time) *gorm.DB {
 		Select("team_memberships.*").
 		Joins("JOIN users ON users.id = team_memberships.user_id").
 		Joins("JOIN teams ON teams.id = team_memberships.team_id").
-		Where(`teams.platform_marker IS NULL OR EXISTS (SELECT 1 FROM platform_role_bindings b
-             WHERE b.user_id = team_memberships.user_id AND b.role='platform_admin' AND b.scope='platform'
-             AND b.status='active' AND b.effective_at <= ? AND (b.expires_at IS NULL OR b.expires_at > ?))`, now.UTC(), now.UTC()).
+		Where("teams.platform_marker IS NULL").
 		Where("users.status = ?", string(identity.UserStatusActive)).
 		Where("teams.status = ?", string(team.TeamStatusActive)).
 		Where("team_memberships.status = ?", string(team.MembershipStatusActive)).

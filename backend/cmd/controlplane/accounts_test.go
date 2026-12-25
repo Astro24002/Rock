@@ -162,7 +162,6 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	revoke := func() *httptest.ResponseRecorder {
 		return request("POST", "/v1/teams/"+manifest.Team.ID.String()+"/memberships/"+membershipID+"/revoke", map[string]int{"expected_version": 1}, admin, "http://example.com")
 	}
-	require.Equal(t, 409, revoke().Code)
 	require.Equal(t, 200, request("POST", "/v1/teams", map[string]string{"slug": "other", "name": "Other"}, admin, "http://example.com").Code)
 	var other string
 	require.NoError(t, db.Table("teams").Select("id").Where("slug='other'").Scan(&other).Error)
@@ -186,7 +185,29 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	require.Len(t, remaining, 1)
 	require.Equal(t, true, remaining[0].(map[string]any)["is_default"])
 	require.Equal(t, 403, setDefault(manifest.Team.ID.String()).Code)
+	lastID := remaining[0].(map[string]any)["membership_id"].(string)
+	require.Equal(t, 200, request("POST", "/v1/teams/"+other+"/memberships/"+lastID+"/revoke", map[string]int{"expected_version": 1}, admin, "http://example.com").Code)
+	require.Equal(t, []any{}, decode(request("GET", "/v1/me/teams", nil, user, ""))["data"])
+	require.Equal(t, 403, setDefault(other).Code)
+	require.Equal(t, 403, request("GET", "/v1/admin/overview", nil, user, "").Code)
+	for _, cookie := range []*http.Cookie{admin, user} {
+		req := httptest.NewRequest("GET", "/v1/teams/"+other+"/projects", nil)
+		req.AddCookie(cookie)
+		req.Header.Set("X-Active-Team-Id", other)
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		require.Equal(t, 403, resp.Code, resp.Body.String())
+	}
+	self := request("POST", "/v1/teams/"+other+"/memberships", map[string]any{"user_id": manifest.User.ID, "roles": []string{"viewer", "release_manager", "developer"}}, admin, "http://example.com", "self-grant")
+	require.Equal(t, 200, self.Code, self.Body.String())
+	var events int64
+	require.NoError(t, db.Table("operations").Where("idempotency_key = ? AND team_id = ? AND actor_user_id = target_user_id AND actor_user_id = ? AND status = 'succeeded' AND scope_type = 'platform'", "self-grant", other, manifest.User.ID).Count(&events).Error)
+	require.Equal(t, int64(1), events)
+	m, err := repo.FindEffectiveMembership(t.Context(), manifest.User.ID, uuid.MustParse(other), now)
+	require.NoError(t, err)
+	require.Equal(t, "developer,release_manager", string(m.Membership.Role))
 	second := login(create["email"], create["password"])
+	require.Equal(t, []any{}, decode(request("GET", "/v1/me/teams", nil, second, ""))["data"])
 	changed := request("POST", "/v1/me/password", map[string]string{"current_password": create["password"], "new_password": "changed-user-password-8821"}, user, "http://example.com")
 	require.Equal(t, 200, changed.Code, changed.Body.String())
 	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)

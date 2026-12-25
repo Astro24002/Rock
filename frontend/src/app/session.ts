@@ -17,13 +17,15 @@ export interface Project {
 
 export function roles(member?: Membership) {
   const values = member?.roles?.length ? member.roles : [member?.role]
-  return (Object.keys(labels) as Role[]).filter(role => values.includes(role))
+  const assigned = (Object.keys(labels) as Role[]).filter(role => values.includes(role))
+  return assigned.length > 1 ? assigned.filter(role => role !== 'viewer') : assigned
 }
 export const roleText = (team: Team) => team.platform ? '平台管理员' : roles(team).map(role => labels[role]).join('、')
 
 export const useSession = defineStore('session', () => {
   const user = ref<User>()
   const teams = ref<Team[]>([])
+  const noTeams = computed(() => !!user.value && !teams.value.length)
   const team = ref<Team>()
   const error = ref('')
   const denied = ref(false)
@@ -65,12 +67,14 @@ export const useSession = defineStore('session', () => {
           request<User>('/v1/me', {signal:active}), request<Team[]>('/v1/me/teams', {signal:active}),
         ])
         if (active.aborted) return
+        if (!Array.isArray(memberships)) throw new Error('Invalid memberships')
         user.value = me
-        teams.value = memberships || []
+        teams.value = memberships
         let stored: string | null = null
         try {
           if (!sessionStorage.getItem('rock.fresh-login')) stored = sessionStorage.getItem(key())
           sessionStorage.removeItem('rock.fresh-login')
+          if (noTeams.value) sessionStorage.removeItem('rock.business-return.' + me.id)
         } catch { /* optional */ }
         if (linked === undefined && teams.value.some(t => t.team_id === stored)) linked = stored
         if (linked === undefined) linked = teams.value.find(t => t.is_default)?.team_id
@@ -79,7 +83,7 @@ export const useSession = defineStore('session', () => {
         return
       }
     }
-    if (linked !== undefined || !team.value) select(linked)
+    if (linked !== undefined || !team.value) select(noTeams.value ? undefined : linked)
   }
   function login(expired = false) {
     try {
@@ -101,6 +105,6 @@ export const useSession = defineStore('session', () => {
     const result = await api<Project[]>('/projects')
     if (!active.aborted) projects.value = result || []
   }
-  return {user, teams, team, error, denied, admin, publisher, canCreateResources:canDevelop, canReadSecrets:canDevelop, canReadConfiguration, projects, generation, signal, resourceView,
+  return {user, teams, noTeams, team, error, denied, admin, publisher, canCreateResources:canDevelop, canReadSecrets:canDevelop, canReadConfiguration, projects, generation, signal, resourceView,
     initialize, select, login, api, loadProjects, reset}
 })

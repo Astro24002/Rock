@@ -91,10 +91,6 @@ func (h *loginHandlers) login(c *gin.Context) {
 }
 
 func (h handlers) finishLogin(c *gin.Context, value account.Session, raw string, err error) {
-	if errors.Is(err, account.ErrTeamRequired) {
-		writeError(c, 403, "TEAM_REQUIRED", "contact an administrator to assign a team")
-		return
-	}
 	if errors.Is(err, account.ErrInvalidCredentials) {
 		writeError(c, 401, "INVALID_CREDENTIALS", "email or password is incorrect")
 		return

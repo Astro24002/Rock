@@ -45,14 +45,15 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 	teamName := strings.TrimSpace(manifest.Team.Name)
 	grantReference := strings.TrimSpace(manifest.GrantReference)
 
-	if manifest.User.ID == uuid.Nil || manifest.Team.ID == uuid.Nil {
-		return Seed{}, fmt.Errorf("%w: user and team ids are required", ErrInvalidManifest)
+	platformOnly := manifest.PlatformAdmin && manifest.Team.ID == uuid.Nil && slug == "" && teamName == ""
+	if manifest.User.ID == uuid.Nil || (!platformOnly && manifest.Team.ID == uuid.Nil) {
+		return Seed{}, fmt.Errorf("%w: missing user or team id", ErrInvalidManifest)
 	}
 	parsedAddress, err := mail.ParseAddress(email)
 	if err != nil || parsedAddress.Address != email {
 		return Seed{}, fmt.Errorf("%w: email is invalid", ErrInvalidManifest)
 	}
-	if displayName == "" || teamName == "" {
+	if displayName == "" || (!platformOnly && teamName == "") {
 		return Seed{}, fmt.Errorf("%w: display names are required", ErrInvalidManifest)
 	}
 	if resourceUsername == "" {
@@ -61,8 +62,7 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 	if !resourceUsernamePattern.MatchString(resourceUsername) {
 		return Seed{}, fmt.Errorf("%w: resource username is invalid", ErrInvalidManifest)
 	}
-	platform := manifest.PlatformAdmin && slug == team.PlatformSlug && teamName == team.PlatformName
-	if !slugPattern.MatchString(slug) || (!platform && team.Reserved(slug,teamName)) {
+	if !platformOnly && (!slugPattern.MatchString(slug) || team.Reserved(slug, teamName)) {
 		return Seed{}, fmt.Errorf("%w: team slug is invalid", ErrInvalidManifest)
 	}
 	if grantReference == "" {
@@ -74,16 +74,17 @@ func makeSeed(manifest Manifest, now time.Time) (Seed, error) {
 			ID: manifest.User.ID, Email: email, DisplayName: displayName, ResourceUsername: resourceUsername, Status: identity.UserStatusActive,
 			ProfileVersion: 1, CreatedAt: now, UpdatedAt: now,
 		},
-		Team: team.Team{
-			Platform: platform,
+	}
+	if !platformOnly {
+		seed.Team = team.Team{
 			ID: manifest.Team.ID, Slug: slug, Name: teamName, Status: team.TeamStatusActive,
 			ConfigVersion: 1, CreatedAt: now, UpdatedAt: now,
-		},
-		Membership: team.Membership{
+		}
+		seed.Membership = team.Membership{
 			ID: uuid.New(), TeamID: manifest.Team.ID, UserID: manifest.User.ID, Role: team.RoleAdmin,
 			Status: team.MembershipStatusActive, EffectiveAt: now, Source: "bootstrap", Version: 1,
 			CreatedAt: now, UpdatedAt: now,
-		},
+		}
 	}
 	if manifest.PlatformAdmin {
 		seed.PlatformRoleBinding = &team.PlatformRoleBinding{

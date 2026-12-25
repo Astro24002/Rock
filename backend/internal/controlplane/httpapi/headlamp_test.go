@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"rock/internal/controlplane/account"
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/identity"
+	"rock/internal/controlplane/team"
 	"rock/internal/controlplane/testkit"
 )
 
@@ -25,6 +27,12 @@ type proxySessions struct {
 }
 
 var trialSession = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+
+type noTeamReader struct{ *fakeReader }
+
+func (noTeamReader) ListEffectiveMemberships(context.Context, uuid.UUID, time.Time) ([]team.MembershipContext, error) {
+	return nil, nil
+}
 
 func (s proxySessions) FindBrowserSession(_ context.Context, hash [32]byte, _ time.Time) (account.Session, error) {
 	if hash != account.HashSession(trialSession) {
@@ -92,6 +100,10 @@ func TestHeadlampProxy(t *testing.T) {
 	require.Equal(t, 404, request("GET", "/headlamp/", nil).Code)
 	d.HeadlampDisabled = false
 	d.Resources = &resourceStub{t: t}
+	d.Teams = team.NewService(noTeamReader{reader}, d.Accounts.Clock)
+	router = httpapi.NewRouter(d)
+	require.Equal(t, 403, request("GET", "/headlamp/", nil).Code)
+	d.Teams = team.NewService(reader, d.Accounts.Clock)
 	router = httpapi.NewRouter(d)
 	requireJSONData(t, request("GET", "/v1/me", nil), "native_resources", true)
 	requireJSONData(t, request("GET", "/v1/me", nil), "headlamp", true)

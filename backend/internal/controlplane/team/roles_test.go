@@ -3,10 +3,13 @@ package team
 import "testing"
 
 func TestFixedRoles(t *testing.T) {
-	for _, values := range [][]Role{nil, {"owner"}, {RoleViewer, RoleAdmin}, {RoleViewer, RoleRelease}, {RoleDeveloper, RoleViewer}, {RoleAdmin, RoleAdmin}, {"admin,developer"}} {
+	for _, values := range [][]Role{nil, {"owner"}, {"admin,developer"}, {RoleAdmin, "owner"}} {
 		if r := Roles(values...); r.Valid() || r.CanDeliver() {
 			t.Errorf("accepted %v", values)
 		}
+	}
+	if Roles(RoleViewer, RoleRelease, RoleRelease, RoleDeveloper) != Roles(RoleDeveloper, RoleRelease) || Roles(RoleViewer, RoleViewer) != RoleViewer {
+		t.Fatal("role union must remove duplicates and redundant viewer rights")
 	}
 	for _, tc := range []struct {
 		value               Role

@@ -4,6 +4,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, write
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { provisionTeam } from './check-platform-login.mjs'
 
 function readCaptcha(png) {
   const tty = openSync('/dev/tty', 'r')
@@ -65,8 +66,8 @@ if (process.env.ROCK_PLAYWRIGHT_MODULE && origin.startsWith('http://')) {
     await page.fill('#login-new-password',next)
     await page.fill('#login-confirm',next)
     await page.click('#login-submit')
-    await page.waitForURL(`${origin}/workbench`)
     await page.locator('#account-display-name').waitFor()
+    assert.ok(['/workbench','/admin'].includes(new URL(page.url()).pathname))
   } finally { await browser.close() }
 } else if (data?.change_token) {
   const response = await post('initial-password', {
@@ -77,20 +78,5 @@ if (process.env.ROCK_PLAYWRIGHT_MODULE && origin.startsWith('http://')) {
   assert.equal((await login({new_password:next})).status, 200)
 }
 assert.equal((await login()).status, 401)
-if (process.env.ROCK_DRILL_RESOURCES === '1') {
-  const session = await post('login', {email:'admin', password:next})
-  assert.equal(session.status, 200)
-  const headers = {origin, cookie:session.headers.get('set-cookie').split(';')[0], 'X-Rock-CSRF':'1', 'Content-Type':'application/json'}
-  async function api(path, body) {
-    const response = await fetch(base + '/v1/' + path, {method:body ? 'POST' : 'GET', redirect:'error',
-      headers:{...headers,'Idempotency-Key':`first-login-${path.replaceAll('/', '-')}`},body:JSON.stringify(body)})
-    assert.equal(response.status,200,path)
-    return (await response.json()).data
-  }
-  if ((await api('me/teams')).some(t => t.platform)) {
-    await api('teams',{slug:'drill-business',name:'Drill business'})
-    const team = (await api('admin/teams')).find(t => t.slug === 'drill-business')
-    await api(`teams/${team.id}/memberships`,{user_id:(await api('me')).id,role:'admin'})
-  }
-}
+await provisionTeam(base, 'admin', next, false)
 console.log('First login: no session before change, initial password rejected after change')

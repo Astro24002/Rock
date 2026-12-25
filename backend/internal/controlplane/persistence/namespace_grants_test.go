@@ -25,9 +25,8 @@ func TestNamespaceGrantLifecycle(t *testing.T) {
 	seedMembership(t, db, member.String(), a.String(), team.RoleAdmin, team.MembershipStatusActive, time.Now().Add(-time.Hour), nil)
 	grant := resources.Grant{Namespace: "demo", UID: uuid.New(), Team: a}
 	load := func() ([]resources.Grant, error) { return []resources.Grant{grant}, nil }
-	require.NoError(t, r.EnsurePlatformTeam(ctx, time.Now().UTC(), resources.New("").Namespaces))
-	var platform teamRow
-	require.NoError(t, db.Where("platform_marker=1").Take(&platform).Error)
+	platform := seedTeam(t, db, team.PlatformSlug, team.TeamStatusActive)
+	require.NoError(t, db.Model(&platform).Update("platform_marker", true).Error)
 	invalid := resources.Grant{Namespace: "other", UID: uuid.New(), Team: uuid.MustParse(platform.ID)}
 	require.ErrorIs(t, r.AssignNamespace(ctx, admin, invalid, false), resources.ErrDenied)
 	require.ErrorIs(t, r.ImportNamespacePolicy(ctx, func() ([]resources.Grant, error) {

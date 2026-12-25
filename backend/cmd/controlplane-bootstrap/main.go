@@ -21,7 +21,6 @@ import (
 	"rock/internal/controlplane/bootstrap"
 	"rock/internal/controlplane/config"
 	"rock/internal/controlplane/persistence"
-	"rock/internal/controlplane/team"
 )
 
 type systemClock struct{}
@@ -43,8 +42,24 @@ func run(ctx context.Context, args []string) error {
 	skipInitialized := flags.Bool("skip-initialized", false, "skip initialization if a login account already exists")
 	defaultAdmin := flags.Bool("default-admin", false, "initialize the built-in administrator on an empty installation")
 	wait := flags.Bool("wait-database", false, "wait for database connectivity without bootstrapping")
+	review := flags.Bool("review-platform-team", false, "review schema 58 platform team without changing data")
+	apply := flags.String("apply-platform-team", "", "apply reviewed platform team migration offline using its confirmation")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parse arguments: %w", err)
+	}
+	if *review || *apply != "" {
+		if flags.NArg() != 0 || flags.NFlag() != 1 {
+			return errors.New("platform team migration requires exactly one standalone argument")
+		}
+		cfg, err := config.LoadDatabase()
+		if err != nil {
+			return err
+		}
+		db, err := openDatabase(cfg)
+		if err != nil {
+			return err
+		}
+		return migratePlatformTeam(ctx, db, *apply, os.Stdout)
 	}
 	if *wait {
 		if flags.NArg() != 0 || *defaultAdmin || *skipInitialized || *manifestPath != "" || *passwordPath != "" {
@@ -68,6 +83,38 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	return initialize(ctx, db, *manifestPath, *passwordPath, *skipInitialized || *defaultAdmin)
+}
+
+func migratePlatformTeam(ctx context.Context, db *gorm.DB, confirmation string, out io.Writer) error {
+	var ready int
+	if err := db.WithContext(ctx).Raw("SELECT COUNT(*) FROM schema_migrations WHERE version=58 AND dirty=0").Scan(&ready).Error; err != nil || ready != 1 {
+		return errors.New("platform team migration requires clean schema 58")
+	}
+	repo := persistence.NewRepository(db)
+	if confirmation != "" {
+		if err := repo.ApplyLegacyPlatformTeam(ctx, time.Now().UTC(), confirmation); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]string{"applied": confirmation})
+	}
+	report, err := repo.InventoryLegacyPlatformTeam(ctx, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	action, blockers := report.Review()
+	key, err := report.Confirmation()
+	if err != nil {
+		return err
+	}
+	if err := json.NewEncoder(out).Encode(map[string]any{
+		"inventory": report, "action": action, "blockers": blockers, "confirmation": key,
+	}); err != nil {
+		return err
+	}
+	if action == persistence.PlatformTeamBlocked {
+		return errors.New("platform team migration blocked; inspect review")
+	}
+	return nil
 }
 
 func waitDatabase(ctx context.Context) error {
@@ -111,9 +158,8 @@ func initialize(ctx context.Context, db *gorm.DB, manifestPath, passwordPath str
 	}
 	if manifestPath == "" && passwordPath == "" {
 		manifest := bootstrap.Manifest{PlatformAdmin: true, GrantReference: "initial-administrator"}
-		manifest.User.ID, manifest.Team.ID = uuid.New(), uuid.New()
+		manifest.User.ID = uuid.New()
 		manifest.User.Email, manifest.User.DisplayName, manifest.User.ResourceUsername = account.DefaultAdminEmail, "admin", "admin"
-		manifest.Team.Slug, manifest.Team.Name = team.PlatformSlug, team.PlatformName
 		_, err := applyBootstrap(ctx, db, manifest, account.DefaultAdminHash)
 		return err
 	}

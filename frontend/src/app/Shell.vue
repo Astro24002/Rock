@@ -104,6 +104,7 @@ onMounted(async () => {
     if (account.value && !account.value.contains(event.target as Node)) account.value.open = false
     if (compact.matches && !(event.target as Element).closest('#sidebar,#sidebar-toggle')) sidebar.value = false
   })
+  if (session.noTeams) return
   try {
     const checks = await Promise.all(['/healthz','/readyz'].map(url => fetch(url, {cache:'no-store'})))
     status.value = checks.every(r => r.ok) ? 'success' : 'error'
@@ -120,25 +121,28 @@ watch([() => route.path, collapsed, sidebar], () => {
 
 <template>
   <a class="skip-link" href="#main">跳至主要内容</a>
-  <div class="app-shell" :class="{'nav-collapsed':collapsed}" @keydown.esc="compact.matches && (sidebar = false)">
+  <div class="app-shell" :class="{'nav-collapsed':collapsed, 'account-only':session.noTeams}" @keydown.esc="compact.matches && (sidebar = false)">
     <header class="topbar">
-      <RouterLink class="brand" to="/workbench"><Layers /><strong>Rock</strong></RouterLink>
-      <TeamPicker @pick="pick" />
-      <button id="sidebar-toggle" aria-label="切换导航" title="切换导航" aria-controls="sidebar" :aria-expanded="sidebar" @click="sidebar = !sidebar"><Menu /></button>
-      <button id="global-search" aria-haspopup="dialog" aria-label="全局搜索" title="全局搜索" @click="showSearch"><Search /><span>全局搜索</span></button>
+      <span v-if="session.noTeams" class="brand"><Layers /><strong>Rock</strong></span>
+      <template v-else>
+        <RouterLink class="brand" to="/workbench"><Layers /><strong>Rock</strong></RouterLink>
+        <TeamPicker @pick="pick" />
+        <button id="sidebar-toggle" aria-label="切换导航" title="切换导航" aria-controls="sidebar" :aria-expanded="sidebar" @click="sidebar = !sidebar"><Menu /></button>
+        <button id="global-search" aria-haspopup="dialog" aria-label="全局搜索" title="全局搜索" @click="showSearch"><Search /><span>全局搜索</span></button>
+      </template>
       <details ref="account" id="account-menu" class="account-menu" @keydown.esc="closeAccount">
         <summary id="account-menu-toggle"><span id="account-avatar" class="account-avatar" aria-hidden="true">{{ session.user?.display_name?.[0] || 'R' }}</span>
           <span id="account-display-name">{{ session.user?.display_name }}</span><span data-icon="ChevronDown"><ChevronDown /></span></summary>
         <div class="account-dropdown">
           <div class="account-dropdown-profile"><strong id="account-menu-name">{{ session.user?.display_name }}</strong><span id="account-email-label">{{ session.user?.email }}</span></div>
           <a id="identity-link" href="/settings/identity"><UserRound />个人设置</a>
-          <a id="debug-link" href="/system/requests"><CodeXml />API 调试</a>
+          <a v-if="!session.noTeams" id="debug-link" href="/system/requests"><CodeXml />API 调试</a>
           <a v-if="session.user?.platform_admin" id="admin-entry" href="/admin" @click="rememberBusiness"><ShieldCheck />平台管理</a>
           <button id="logout-button" :disabled="busy" @click="logout"><ArrowLeft />退出登录</button>
         </div>
       </details>
     </header>
-    <dialog ref="search" id="search-dialog" aria-label="全局搜索" @keydown="key">
+    <dialog v-if="!session.noTeams" ref="search" id="search-dialog" aria-label="全局搜索" @keydown="key">
       <div class="search-heading"><Search />
         <input id="search-input" v-model="query" type="search" placeholder="搜索功能、工程项目" aria-label="搜索功能、工程项目" autocomplete="off" autofocus>
         <button aria-label="关闭" title="关闭" @click="search?.close()"><X /></button>
@@ -148,7 +152,7 @@ watch([() => route.path, collapsed, sidebar], () => {
         <template v-if="!matches.length">没有匹配项</template>
       </div>
     </dialog>
-    <aside id="sidebar" class="sidebar" aria-label="页面导航" :hidden="!sidebar">
+    <aside v-if="!session.noTeams" id="sidebar" class="sidebar" aria-label="页面导航" :hidden="!sidebar">
       <nav class="side-nav" id="main-nav" aria-label="主导航">
         <RouterLink class="side-link" active-class="active" to="/workbench"><LayoutDashboard aria-hidden="true" /><span class="side-label">工作台</span></RouterLink>
         <div v-for="group in groups" :key="group.name" class="nav-group" :id="group.name === '团队管理' ? 'team-admin-navigation' : undefined">
@@ -168,7 +172,7 @@ watch([() => route.path, collapsed, sidebar], () => {
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">
-        <nav class="breadcrumb" aria-label="当前位置">
+        <nav v-if="!session.noTeams" class="breadcrumb" aria-label="当前位置">
           <template v-if="route.path !== '/runtime/resources'">
             <span id="page-group">{{ route.meta.group || 'Rock' }}</span><ChevronRight /><span id="page-title" aria-current="page">{{ route.meta.title }}</span>
           </template>

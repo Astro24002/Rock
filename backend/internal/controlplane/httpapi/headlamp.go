@@ -21,7 +21,7 @@ import (
 func registerHeadlamp(router *gin.Engine, d Dependencies) {
 	upstream, err := url.Parse(d.HeadlampURL)
 	configured, originErr := url.Parse(d.PublicOrigin)
-	if err != nil || originErr != nil || d.Accounts == nil || d.Identity == nil || (d.PublicOrigin != "" && configured.Host == "") ||
+	if err != nil || originErr != nil || d.Accounts == nil || d.Identity == nil || d.Teams == nil || (d.PublicOrigin != "" && configured.Host == "") ||
 		upstream.Hostname() == "" || upstream.User != nil || upstream.Path != "" || upstream.RawQuery != "" ||
 		upstream.Fragment != "" || (upstream.Scheme != "http" && upstream.Scheme != "https") {
 		router.Any("/headlamp/*path", func(c *gin.Context) { c.Status(http.StatusServiceUnavailable) })
@@ -69,6 +69,15 @@ func registerHeadlamp(router *gin.Engine, d Dependencies) {
 		r := c.Request
 		origin := proxyOrigin(r)
 		current := sessionFrom(c)
+		// A valid browser session no longer implies business membership.
+		hasTeam := func(ctx context.Context) bool {
+			members, err := d.Teams.ListEffectiveMemberships(ctx, current.Principal.Subject)
+			return err == nil && len(members) != 0
+		}
+		if !hasTeam(r.Context()) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 		raw, _ := c.Cookie(browserCookie)
 		token, err := headlampToken(d.HeadlampTokenFile)
 		if err != nil {
@@ -87,7 +96,7 @@ func registerHeadlamp(router *gin.Engine, d Dependencies) {
 			if err != nil || p.Subject != current.Principal.Subject {
 				return false
 			}
-			if _, err := d.Identity.ResolveActiveUser(check, p.Subject); err != nil {
+			if _, err := d.Identity.ResolveActiveUser(check, p.Subject); err != nil || !hasTeam(check) {
 				return false
 			}
 			next, err := headlampToken(d.HeadlampTokenFile)

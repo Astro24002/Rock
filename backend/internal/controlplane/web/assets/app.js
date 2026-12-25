@@ -1,6 +1,6 @@
 'use strict';
 
-const state = {sessionID:'',get authKey(){return this.sessionID;},user:null,teams:[],projects:[],workspaceOwners:[],workspaces:[],workspacePollTimer:0,workspaceRequest:0,environments:[],environmentVersions:[],workspaceVersions:[],settingsVersions:[],settingsConfigVersion:0,settingsRequest:0,workspaceDefaultRequest:0,projectRequest:0,catalogueRequest:0,versionRequest:0,workspaceVersionRequest:0,history:[],activeCommand:'create',toastTimer:0};
+const state = {sessionID:'',get authKey(){return this.sessionID;},user:null,teams:[],noTeams:false,projects:[],workspaceOwners:[],workspaces:[],workspacePollTimer:0,workspaceRequest:0,environments:[],environmentVersions:[],workspaceVersions:[],settingsVersions:[],settingsConfigVersion:0,settingsRequest:0,workspaceDefaultRequest:0,projectRequest:0,catalogueRequest:0,versionRequest:0,workspaceVersionRequest:0,history:[],activeCommand:'create',toastTimer:0};
 const $ = selector => document.querySelector(selector);
 
 function setHealth(kind,status,label,detail){
@@ -118,7 +118,8 @@ function hideFeedback(){$('#auth-error').hidden=true;$('#auth-error').textConten
 const teamRoleNames={admin:'团队管理员',developer:'开发人员',release_manager:'发布负责人',viewer:'只读成员'};
 function teamRoles(member){
   const assigned=Array.isArray(member?.roles)&&member.roles.length?member.roles:[member?.role];
-  return Object.keys(teamRoleNames).filter(role=>assigned.includes(role));
+  const roles=Object.keys(teamRoleNames).filter(role=>assigned.includes(role));
+  return roles.length>1?roles.filter(role=>role!=='viewer'):roles;
 }
 window.RockRoles={
   has:(member,role)=>teamRoles(member).includes(role),
@@ -159,6 +160,8 @@ function updateTeamSelects(){
     select.disabled=!state.authKey||!state.teams.length;
   }
   const current=selectedMembership();
+  $('#load-context').hidden=!current;
+  if(!current)$('#context-result').hidden=true;
   const name=current?.name||(state.teams.length?'选择团队':'暂无可用团队'),role=current?.platform?'平台管理员':RockRoles.labels(current)||'尚未选择';
   $('#team-switch-name').textContent=name;
   $('#team-switch-role').textContent=role;
@@ -198,7 +201,7 @@ function renderIdentity(){
   }
   $('#teams-count').textContent=String(state.teams.length);
   const list=$('#teams-list');list.replaceChildren();
-  if(!state.teams.length){const empty=document.createElement('div');empty.className='empty-content';empty.textContent=state.authKey?'尚未分配团队，请联系管理员。':'登录后查询团队。';list.append(empty);}
+  if(!state.teams.length){const empty=document.createElement('div');empty.className='empty-content';empty.textContent=state.noTeams?'尚未分配团队，请联系管理员。':state.authKey?'暂时无法读取团队。':'登录后查询团队。';list.append(empty);}
   else for(const team of state.teams){
     const row=document.createElement('div'),summary=document.createElement('div'),name=document.createElement('strong'),id=document.createElement('small'),role=document.createElement('span');
     row.className='team-row';summary.append(name,id);name.textContent=team.name;id.textContent=team.slug;role.className='badge neutral';role.textContent=team.platform?'平台管理员':RockRoles.labels(team);row.append(summary,role);list.append(row);
@@ -241,17 +244,27 @@ async function loadIdentity(){
     request('有效团队','GET','/v1/me/teams',{auth:true})
   ]);
   if(identityKey!==state.authKey)return;
-  state.user=me.ok?me.payload?.data:null;state.teams=teams.ok&&Array.isArray(teams.payload?.data)?teams.payload.data:[];
+  state.user=me.ok?me.payload?.data:null;
+  const loaded=teams.ok&&Array.isArray(teams.payload?.data);
+  state.teams=loaded?teams.payload.data:[];
+  state.noTeams=Boolean(state.user&&loaded&&!state.teams.length);
+  if(state.noTeams)try{
+    sessionStorage.removeItem('rock.current-team.'+state.user.id);
+    sessionStorage.removeItem('rock.business-return.'+state.user.id);
+  }catch{ /* Storage is optional. */ }
   renderIdentity();
-  if (state.user?.id && teams.ok && !RockNavigation.platform) {
+  if (state.user?.id && state.teams.length && !RockNavigation.platform) {
     const select = $('#team-select');
     if (!select.value) {
-      const linkedTeam = ['/projects/detail','/artifacts','/applications','/runtime','/workbench','/releases','/observability'].includes(location.pathname) && new URLSearchParams(location.search).get('team');
-      let rememberedTeam;
-      try { rememberedTeam = sessionStorage.getItem('rock.current-team.' + state.user.id); } catch {}
-      const requested = linkedTeam || rememberedTeam;
-      const teamID = state.teams.some(team => team.team_id === requested) ? requested : linkedTeam ? null : state.teams.find(team=>team.is_default)?.team_id;
-      if (linkedTeam && !teamID) showFeedback('链接中的团队不可用，请重新选择。','error');
+      const linked = RockNavigation.linkedTeam();
+      let teamID = linked;
+      if (linked === undefined) {
+        try { teamID = sessionStorage.getItem('rock.current-team.' + state.user.id); } catch {}
+        if (!state.teams.some(team => team.team_id === teamID)) teamID = state.teams.find(team=>team.is_default)?.team_id;
+      } else if (!state.teams.some(team => team.team_id === linked)) {
+        teamID = null;
+        showFeedback('链接中的团队不可用，请重新选择。','error');
+      }
       if (teamID) {
         select.value = teamID;
         updateTeamSelects();
@@ -260,7 +273,7 @@ async function loadIdentity(){
     rememberTeam();
   }
   document.dispatchEvent(new Event('rock-identity'));
-  if(me.ok&&teams.ok){
+  if(me.ok&&loaded){
     const selected=$('#team-select').value;
     setAuthStatus('success','已连接',state.user?.display_name||state.user?.id||'身份查询成功');
     if (!new URLSearchParams(location.search).has('team') || selected) hideFeedback();
@@ -291,6 +304,7 @@ async function loadTeamContext(){
   const teamID=$('#team-select').value;if(!state.authKey||!teamID)return;
   const context=$('#context-result');context.hidden=false;context.replaceChildren();const pending=document.createElement('p');pending.textContent='正在解析团队上下文…';context.append(pending);
   const result=await request('团队上下文','GET','/v1/teams/'+encodeURIComponent(teamID)+'/context',{auth:true,teamID});
+  if($('#team-select').value!==teamID)return;
   context.replaceChildren();
   if(!result.ok){context.className='context-result error';const message=document.createElement('p');message.textContent=authMessage(result);context.append(message);return;}
   context.className='context-result';const title=document.createElement('h4'),detail=document.createElement('p');title.textContent='团队上下文已解析';detail.textContent=[result.payload?.data?.name,RockRoles.labels(selectedMembership()),result.payload?.data?.membership_id].filter(Boolean).join(' / ');context.append(title,detail);
@@ -891,7 +905,7 @@ function toast(message){const element=$('#toast');window.clearTimeout(state.toas
 function clearIdentity(){
   if(state.user?.id)try{sessionStorage.removeItem('rock.business-return.'+state.user.id);}catch{}
   if(state.user?.id)try{sessionStorage.removeItem('rock.current-team.'+state.user.id);}catch{}
-  state.sessionID='';state.user=null;state.teams=[];state.projects=[];state.workspaceOwners=[];state.workspaces=[];
+  state.sessionID='';state.user=null;state.teams=[];state.noTeams=false;state.projects=[];state.workspaceOwners=[];state.workspaces=[];
   resetEnvironmentCatalogue();
   $('#context-result').hidden=true;setAuthStatus('pending','未登录','请使用邮箱和密码登录');hideFeedback();renderIdentity();
   document.dispatchEvent(new Event('rock-identity'));

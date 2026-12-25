@@ -9,7 +9,6 @@ import (
 )
 
 var (
-	ErrLastMembership       = errors.New("user needs at least one permanent team")
 	ErrAccessDenied         = errors.New("team access denied")
 	ErrPlatformRoleRequired = errors.New("platform role required")
 )
@@ -63,13 +62,11 @@ func Roles(values ...Role) Role {
 		default:
 			return ""
 		}
-		if seen[v] {
-			return ""
-		}
 		seen[v] = true
 	}
-	if seen[RoleViewer] && len(values) != 1 {
-		return ""
+	// All other roles include viewer rights; keep schema 58's canonical sets.
+	if len(seen) > 1 {
+		delete(seen, RoleViewer)
 	}
 	var parts []string
 	for _, v := range []Role{RoleAdmin, RoleDeveloper, RoleRelease, RoleViewer} {

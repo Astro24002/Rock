@@ -574,9 +574,6 @@ func (s *Service) RevokeMembership(ctx context.Context, actor Actor, idempotency
 			return authorization.ErrPlatformRoleRequired
 		}
 		revoked, err := tx.RevokeMembership(ctx, membership.ID, command.ExpectedVersion, now)
-		if errors.Is(err, team.ErrLastMembership) {
-			return expected("LAST_MEMBERSHIP", err)
-		}
 		if errors.Is(err, persistence.ErrMembershipVersionConflict) {
 			return expected(CodeConcurrentModification, ErrConcurrentModification)
 		}

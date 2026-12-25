@@ -57,6 +57,104 @@ func TestInventoryLegacyPlatformTeamMariaDB(t *testing.T) {
 	overview, err := repo.PlatformOverview(t.Context(), now)
 	require.NoError(t, err)
 	require.Equal(t, PlatformOverview{Users: 1}, overview)
+	report, err := repo.InventoryLegacyPlatformTeam(t.Context(), now)
+	require.NoError(t, err)
+	key, err := report.Confirmation()
+	require.NoError(t, err)
+	require.NotEmpty(t, key)
+	require.NoError(t, repo.ApplyLegacyPlatformTeam(t.Context(), now, key))
+	require.Error(t, repo.ApplyLegacyPlatformTeam(t.Context(), now, key))
+	upgraded, err := repo.InventoryLegacyPlatformTeam(t.Context(), now)
+	require.NoError(t, err)
+	require.Equal(t, LegacyPlatformTeamInventory{EffectivePlatformAdmins: 1}, upgraded)
+	var count int64
+	require.NoError(t, db.Table("team_project_quotas").Where("team_id = ?", platform.ID).Count(&count).Error)
+	require.Equal(t, int64(1), count)
+	user, err := repo.FindUser(t.Context(), uuid.MustParse(admin.ID))
+	require.NoError(t, err)
+	require.Nil(t, user.DefaultMembershipID)
+	_, err = repo.FindEffectiveMembership(t.Context(), user.ID, report.TeamID, now)
+	require.ErrorIs(t, err, team.ErrAccessDenied)
+	updated, err := repo.PlatformOverview(t.Context(), now)
+	require.NoError(t, err)
+	require.Equal(t, PlatformOverview{Users: 1, Teams: 1}, updated)
+}
+
+func TestLegacyPlatformTeamCutover(t *testing.T) {
+	for _, scenario := range []string{"retire", "explicit", "stale", "blocked", "rollback"} {
+		t.Run(scenario, func(t *testing.T) {
+			db := newInventoryDB(t)
+			ctx, now := t.Context(), time.Now().UTC()
+			admin := seedUser(t, db, identity.UserStatusActive, "admin@example.invalid")
+			seedPlatformRole(t, db, admin.ID, team.PlatformRoleAdmin)
+			old := seedTeam(t, db, team.PlatformSlug, team.TeamStatusActive)
+			require.NoError(t, db.Model(&old).Updates(map[string]any{"platform_marker": true, "name": team.PlatformName}).Error)
+			member := seedMembership(t, db, admin.ID, old.ID, team.RoleAdmin, team.MembershipStatusActive, now, nil)
+			require.NoError(t, db.Model(&member).Update("source", "bootstrap").Error)
+			require.NoError(t, db.Model(&admin).Update("default_membership_id", member.ID).Error)
+			repo := NewRepository(db)
+			read := func() LegacyPlatformTeamInventory {
+				state, err := repo.InventoryLegacyPlatformTeam(ctx, now)
+				require.NoError(t, err)
+				return state
+			}
+			var preserved membershipRow
+			if scenario == "explicit" {
+				user := seedUser(t, db, identity.UserStatusActive, "member@example.invalid")
+				seedPlatformRole(t, db, user.ID, team.PlatformRoleAdmin)
+				preserved = seedMembership(t, db, user.ID, old.ID, team.Roles(team.RoleDeveloper, team.RoleRelease), team.MembershipStatusActive, now, nil)
+				require.NoError(t, db.Model(&preserved).Update("source", "control-plane-command").Error)
+				require.NoError(t, db.Model(&user).Update("default_membership_id", preserved.ID).Error)
+			}
+			before := read()
+			key, err := before.Confirmation()
+			require.NoError(t, err)
+			require.NotEmpty(t, key)
+			switch scenario {
+			case "blocked":
+				require.NoError(t, db.Model(&member).Update("source", "unknown").Error)
+			case "stale":
+				require.NoError(t, db.Exec("INSERT INTO resource_log_access (team_id) VALUES (?)", old.ID).Error)
+			case "rollback":
+				require.NoError(t, db.Exec("CREATE TRIGGER reject_cutover BEFORE UPDATE ON teams BEGIN SELECT RAISE(ABORT,'failed'); END").Error)
+			}
+			current := read()
+			err = repo.ApplyLegacyPlatformTeam(ctx, now, key)
+			if scenario != "retire" && scenario != "explicit" {
+				require.Error(t, err)
+				require.Equal(t, current, read())
+				return
+			}
+			require.NoError(t, err)
+			require.Error(t, repo.ApplyLegacyPlatformTeam(ctx, now, key))
+			updated, err := repo.FindUser(ctx, uuid.MustParse(admin.ID))
+			require.NoError(t, err)
+			require.Nil(t, updated.DefaultMembershipID)
+			_, err = repo.FindEffectivePlatformAdmin(ctx, updated.ID, now)
+			require.NoError(t, err)
+			synthetic, err := repo.FindActiveOrAnyMembership(ctx, uuid.MustParse(member.ID))
+			require.NoError(t, err)
+			require.Equal(t, team.MembershipStatusRevoked, synthetic.Status)
+			require.Equal(t, member.Version+1, synthetic.Version)
+			teams, err := repo.ListAccountTeams(ctx)
+			require.NoError(t, err)
+			if scenario == "retire" {
+				action, _ := read().Review()
+				require.Equal(t, PlatformTeamRetired, action)
+				require.Empty(t, teams)
+				return
+			}
+			require.Len(t, teams, 1)
+			require.Equal(t, before.TeamID, teams[0].ID)
+			require.Equal(t, "原业务团队", teams[0].Name)
+			user, err := repo.FindUser(ctx, uuid.MustParse(preserved.UserID))
+			require.NoError(t, err)
+			require.Equal(t, uuid.MustParse(preserved.ID), *user.DefaultMembershipID)
+			memberContext, err := repo.FindEffectiveMembership(ctx, user.ID, before.TeamID, now)
+			require.NoError(t, err)
+			require.Equal(t, preserved.Role, string(memberContext.Membership.Role))
+		})
+	}
 }
 
 func newInventoryDB(t *testing.T) *gorm.DB {

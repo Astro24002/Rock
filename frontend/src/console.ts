@@ -24,6 +24,10 @@ const router = createRouter({
 })
 router.beforeEach(async to => {
   await session.initialize(to.query.team)
+  if (session.noTeams) {
+    if (to.fullPath !== '/workbench') return {path:'/workbench', replace:true}
+    return
+  }
   if (to.meta.feature === 'headlamp' && !session.user?.headlamp) {
     return {path:'/workbench', replace:true}
   }
@@ -32,9 +36,12 @@ router.beforeEach(async to => {
     return {path:'/workbench', query:to.query.team === undefined ? {} : {team:to.query.team}, replace:true}
   }
 })
-router.afterEach(to => { document.title = `${to.meta.title} · Rock` })
+router.afterEach(to => { document.title = `${session.noTeams ? '尚未加入团队' : to.meta.title} · Rock` })
 window.addEventListener('rock-session-expired', () => session.login(true))
 window.addEventListener('pagehide', () => session.reset())
 window.addEventListener('pageshow', e => { if (e.persisted) location.reload() })
 app.use(router)
-router.isReady().then(() => app.mount('#console'))
+router.isReady().then(() => {
+  if (session.noTeams && session.user?.platform_admin) location.replace('/admin')
+  else app.mount('#console')
+})

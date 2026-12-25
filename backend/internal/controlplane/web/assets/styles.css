@@ -71,6 +71,13 @@ a.team-overview-item:hover strong{color:var(--blue)}
 }
 .app-shell :focus-visible{outline-color:#0ea993}
 .app-shell :focus{scroll-margin-top:calc(var(--bar) + 8px)}
+.account-only .main-column{grid-column:1/-1}
+.account-only .account-menu{margin-left:auto}
+.account-only :is(.team-switcher,#sidebar,#sidebar-toggle,#global-search){display:none}
+#no-team{display:grid;justify-items:center;gap:12px;padding:12dvh 0;text-align:center}
+#no-team svg{color:var(--accent)}
+#no-team p{color:var(--muted)}
+#no-team a{margin-top:8px}
 .topbar{
   grid-column:1/-1;position:sticky;top:0;z-index:5;display:flex;align-items:center;
   gap:16px;padding:0 24px;background:var(--nav-bg);color:#e7f1f1;

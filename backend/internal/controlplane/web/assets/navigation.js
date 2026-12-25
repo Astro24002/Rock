@@ -8,6 +8,7 @@
   const platform = isPlatform(location.pathname);
   const links = [...document.querySelectorAll(platform ? '#platform-navigation .side-link' : '#business-navigation .side-link')];
   const byID = id => document.getElementById(id);
+  const shell = document.querySelector('.app-shell');
   const sidebar = byID('sidebar');
   const nav = byID('main-nav');
   const collapse = byID('nav-collapse');
@@ -94,12 +95,23 @@
   });
 
   function permitted(path) {
+    if (isPlatform(path)) return state.user?.platform_admin;
+    if (state.noTeams) return path.startsWith('/settings/');
     if (path === '/runtime/headlamp') return state.user?.headlamp === true;
     if (path.startsWith('/team/')) {
       return state.user && !selectedMembership()?.platform && RockRoles.has(selectedMembership(), 'admin');
     }
-    if (path === '/admin' || path.startsWith('/admin/')) return state.user?.platform_admin;
     return true;
+  }
+
+  function fallback() {
+    return state.noTeams && state.user?.platform_admin ? '/admin' : '/workbench';
+  }
+
+  function linkedTeam() {
+    if (!queryPaths.has(location.pathname)) return;
+    const values = new URLSearchParams(location.search).getAll('team');
+    return values.length > 1 ? null : values[0];
   }
 
   const returnParams = new Map([
@@ -152,19 +164,23 @@
   }
   function syncAccess() {
     identityReady = true;
+    shell.classList.toggle('account-only', !platform && !state.teams.length);
+    byID('debug-link').hidden = !state.teams.length;
     if (platform) {
       const allowed = state.user?.platform_admin === true;
       byID('platform-navigation').hidden = !allowed;
       byID('global-search').disabled = !allowed;
       byID('admin-entry').hidden = true;
       byID('return-workbench').hidden = !allowed || !state.teams.some(t => !t.platform);
-      byID('return-workbench').href = allowed ? businessDestination() : '/workbench';
+      byID('return-workbench').href = allowed && state.teams.length ? businessDestination() : '/workbench';
       for (const page of pages) page.hidden = !allowed || page.dataset.page !== currentPath;
     }
     sidebar.querySelector('[href="/runtime/headlamp"]').hidden = !permitted('/runtime/headlamp');
     search.close();
-    if (state.user && !permitted(currentPath)) navigate('/workbench', {replace: true});
-    else requestAnimationFrame(revealActiveLink);
+    if (state.user && !permitted(currentPath)) return navigate(fallback(), {replace: true});
+    byID('identity-pending').hidden = true;
+    shell.hidden = false;
+    requestAnimationFrame(revealActiveLink);
   }
   document.addEventListener('rock-identity', syncAccess);
   teamSelect.addEventListener('change', syncAccess);
@@ -224,7 +240,7 @@
   }
 
   function render(path, focus) {
-    if (identityReady && !permitted(path)) return navigate('/workbench', {replace: true, focus});
+    if (identityReady && !permitted(path)) return navigate(fallback(), {replace: true, focus});
     search.close();
     if (narrow.matches) setSidebar(false);
     if (currentPath && currentPath !== path) document.getElementById('auth-error').hidden = true;
@@ -300,6 +316,6 @@
   });
   window.addEventListener('popstate', () => restore(true));
   window.addEventListener('hashchange', () => restore(true));
-  window.RockNavigation = {navigate, platform};
+  window.RockNavigation = {navigate, platform, linkedTeam};
   restore(false);
 })();

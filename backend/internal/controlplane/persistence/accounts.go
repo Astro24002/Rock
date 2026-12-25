@@ -83,15 +83,9 @@ func (r *Repository) EnsureLoginAccount(ctx context.Context, id uuid.UUID, hash 
 
 func (r *Repository) SaveBrowserSession(ctx context.Context, value account.Session) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var count int64
-		if err := effectiveMembershipQuery(tx, value.UserID, value.CreatedAt).Select("team_memberships.id").Count(&count).Error; err != nil {
-			return err
-		}
-		if count == 0 {
-			return account.ErrTeamRequired
-		}
 		var credential loginAccountRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ? AND version = ?", value.UserID.String(), value.CredentialVersion).Take(&credential).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Joins("JOIN users u ON u.id = login_accounts.user_id AND u.status = ?", identity.UserStatusActive).
+			Where("login_accounts.user_id = ? AND login_accounts.version = ?", value.UserID.String(), value.CredentialVersion).Take(&credential).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return account.ErrInvalidCredentials
 			}
@@ -107,8 +101,9 @@ func (r *Repository) SaveBrowserSession(ctx context.Context, value account.Sessi
 func (r *Repository) FindBrowserSession(ctx context.Context, hash [32]byte, now time.Time) (account.Session, error) {
 	var row browserSessionRow
 	db := r.db.WithContext(ctx)
-	active := activeMemberships(db, now).Where("team_memberships.user_id = browser_sessions.user_id")
-	err := db.Joins("JOIN login_accounts ON login_accounts.user_id = browser_sessions.user_id AND login_accounts.version = browser_sessions.credential_version").Where("browser_sessions.token_hash = ? AND browser_sessions.expires_at > ? AND EXISTS (?)", hash[:], now, active).Take(&row).Error
+	err := db.Joins("JOIN login_accounts ON login_accounts.user_id = browser_sessions.user_id AND login_accounts.version = browser_sessions.credential_version").
+		Joins("JOIN users u ON u.id = browser_sessions.user_id AND u.status = ?", identity.UserStatusActive).
+		Where("browser_sessions.token_hash = ? AND browser_sessions.expires_at > ?", hash[:], now).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return account.Session{}, account.ErrInvalidSession
 	}
@@ -191,7 +186,7 @@ func (r *Repository) ListAccountUsers(ctx context.Context, query string, offset 
 	}
 	err := db.Order("u.created_at, u.id").Offset(offset).Limit(51).Scan(&result).Error
 	for i := range result {
-		result[i].CanLogin = result[i].CanLogin && result[i].HasTeam
+		result[i].CanLogin = result[i].CanLogin && result[i].Status == string(identity.UserStatusActive)
 	}
 	return result, err
 }

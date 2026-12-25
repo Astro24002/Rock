@@ -62,7 +62,6 @@ onMounted(() => {
 const errors: Record<string, string> = {
   INVALID_CREDENTIALS: '账号或密码不正确。',
   LOGIN_RATE_LIMITED: '尝试过多，请稍后再试。',
-  TEAM_REQUIRED: '暂无有效团队，请联系平台管理员分配团队。',
   INVALID_COMMAND: '请检查输入；密码需为 6 至 72 字节。',
   INVALID_ORIGIN: '请求来源与平台地址不一致，请使用平台配置的访问地址。',
   INVALID_CSRF: '请求安全校验失败，请刷新页面后重试。',

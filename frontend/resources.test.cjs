@@ -13,6 +13,155 @@ function assets(route, path) {
   return route.fulfill({path:__dirname + dir + file, headers:{'Content-Security-Policy':"default-src 'self'; img-src 'self' data:"}})
 }
 
+async function loginFixture(t, me, teams) {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test'})
+  page.setDefaultTimeout(5000)
+  const errors = [], reads = []
+  let signedIn = false
+  page.on('pageerror', error => errors.push(error.message))
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = (data, status = 200) => route.fulfill({status,json:{data}})
+    if (path === '/v1/auth/login') signedIn = true
+    if (path === '/v1/auth/logout') { signedIn = false; return data({}) }
+    if (path === '/v1/auth/session') return data({session_id:'session'},signedIn ? 200 : 401)
+    if (path === '/v1/me') return data(me,signedIn ? 200 : 401)
+    if (path === '/v1/me/teams') return data(teams)
+    if (path.startsWith('/v1/teams/') || path.startsWith('/v1/admin/')) reads.push(path)
+    if (path === '/v1/admin/overview') return data({users:1,teams:0,projects:0,applications:0,environments:0})
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route,path)
+  })
+  await page.goto('/login')
+  await page.fill('#login-email',me.id + '@example.invalid')
+  await page.fill('#login-password','fixture')
+  await page.evaluate(id => {
+    sessionStorage.setItem('rock.current-team.' + id,'a')
+    sessionStorage.setItem('rock.business-return.' + id,JSON.stringify({team:'a',path:'/projects'}))
+    localStorage.setItem('rock.nav.collapsed.v1.' + id,'true')
+  },me.id)
+  await page.click('#login-submit')
+  return {page,reads,errors}
+}
+
+test('zero-team login restricts both shells to personal settings and logout', async t => {
+  const teams = []
+  const {page,reads,errors} = await loginFixture(t,{id:'ordinary',display_name:'Tester',headlamp:true,platform_admin:false},teams)
+  async function accountOnly() {
+    assert.equal(await page.locator('#sidebar:visible,#sidebar-toggle:visible,.team-switcher:visible,#global-search:visible,#load-context:visible,#context-result:visible').count(),0)
+    assert.equal((await page.locator('#main').boundingBox()).width,page.viewportSize().width)
+    await page.click('#account-menu-toggle')
+    assert.deepEqual(await page.locator('.account-dropdown :is(a,button):visible').evaluateAll(items => items.map(item => item.id)),['identity-link','logout-button'])
+  }
+  await page.getByRole('heading',{name:'尚未加入团队'}).waitFor()
+  assert.deepEqual(await page.evaluate(() => [sessionStorage.getItem('rock.current-team.ordinary'),sessionStorage.getItem('rock.business-return.ordinary')]),[null,null])
+  await accountOnly()
+  await page.click('#identity-link')
+  await page.locator('#password-change-form').waitFor()
+  await page.locator('#teams-list').filter({hasText:'尚未分配团队'}).waitFor()
+  await accountOnly()
+  await page.keyboard.press('Escape')
+  assert.deepEqual(reads,[])
+  teams.push({team_id:'b',name:'Beta',roles:['viewer'],is_default:true})
+  const projects = page.waitForResponse('**/v1/teams/b/projects')
+  await page.click('#refresh-identity')
+  await page.locator('#context-result').filter({hasText:'团队上下文已解析'}).waitFor()
+  assert.equal(await page.inputValue('#team-select'),'b')
+  assert.ok(await page.locator('#sidebar').isVisible())
+  await projects
+  teams.length = 0
+  await page.click('#refresh-identity')
+  await page.locator('#teams-list').filter({hasText:'尚未分配团队'}).waitFor()
+  await accountOnly()
+  reads.length = 0
+  await page.setViewportSize({width:390,height:844})
+  await page.reload()
+  await page.locator('#password-change-form').waitFor()
+  await accountOnly()
+  for (const path of ['/admin','/system/requests','/projects/detail?team=a&project=old','/team/environments','/runtime/resources?team=a','/runtime/headlamp']) {
+    await page.goto(path)
+    await page.locator('#no-team').waitFor()
+    assert.equal(page.url(),'http://rock.test/workbench')
+    assert.equal(await page.locator('#auth-error:visible,.wb-layout:visible').count(),0)
+  }
+  await accountOnly()
+  await page.click('#logout-button')
+  await page.locator('#login-form').waitFor()
+  assert.deepEqual(reads,[])
+  assert.deepEqual(errors,[])
+})
+
+test('zero-team platform admin lands on overview without a business return link', async t => {
+  const {page,reads,errors} = await loginFixture(t,{id:'admin',display_name:'Admin',platform_admin:true},[])
+  for (const path of [null,'/login','/projects','/workbench?team=a']) {
+    if (path) await page.goto(path)
+    await page.locator('#platform-overview').waitFor()
+    assert.equal(page.url(),'http://rock.test/admin')
+    await page.click('#account-menu-toggle')
+    assert.equal(await page.locator('#return-workbench:visible,.team-switcher:visible,#business-navigation:visible').count(),0)
+  }
+  await page.click('#identity-link')
+  await page.locator('#password-change-form').waitFor()
+  await page.click('#account-menu-toggle')
+  await page.click('#admin-entry')
+  await page.locator('#platform-overview').waitFor()
+  assert.ok(reads.every(path => path.startsWith('/v1/admin/')))
+  assert.deepEqual(errors,[])
+})
+
+test('business login honors defaults, explicit links, tab context and combined roles', async t => {
+  const {page,reads,errors} = await loginFixture(t,{id:'member',display_name:'Member',platform_admin:true},[
+    {team_id:'a',name:'Alpha',roles:['viewer']},
+    {team_id:'b',name:'Beta',roles:['viewer','release_manager','admin'],is_default:true},
+  ])
+  await page.locator('.wb-layout').waitFor()
+  assert.equal(await page.inputValue('#team-select'),'b')
+  assert.equal(await page.textContent('#team-switch-role'),'团队管理员、发布负责人')
+  assert.ok(await page.locator('#team-admin-navigation').isVisible())
+  assert.ok(reads.includes('/v1/teams/b/approvals/pending'))
+  assert.ok(reads.every(path => path.startsWith('/v1/teams/b/')))
+  await page.goto('/workbench?team=a')
+  await page.locator('.wb-layout').waitFor()
+  assert.equal(await page.textContent('#team-switch-role'),'只读成员')
+  assert.equal(await page.locator('#team-admin-navigation').isVisible(),false)
+  await page.click('#account-menu-toggle')
+  await page.click('#admin-entry')
+  await page.click('#account-menu-toggle')
+  await page.click('#return-workbench')
+  await page.waitForURL('**/workbench?team=a')
+  await page.click('a.side-link[href="/projects"]')
+  await page.locator('#projects-section').waitFor()
+  assert.equal(await page.inputValue('#team-select'),'a')
+  await page.goto('/projects/detail?team=b&project=project')
+  await page.locator('#team-admin-navigation').waitFor()
+  assert.equal(await page.inputValue('#team-select'),'b')
+  assert.equal(await page.textContent('#team-switch-role'),'团队管理员、发布负责人')
+  const writes = []
+  await page.route('**/v1/teams/b/memberships', route => {
+    if (route.request().method() === 'POST') writes.push(route.request().postDataJSON().roles)
+    return route.fulfill({json:{data:[{id:'other',user_id:'other',display_name:'Other',status:'active',version:1,roles:['viewer','developer']}]}})
+  })
+  await page.click('a.side-link[href="/team/members"]')
+  const row = page.locator('[data-team-member="other"]')
+  await row.getByText('编辑角色').click()
+  assert.equal(await row.locator('[value="viewer"]').isChecked(),false)
+  await row.locator('[value="release_manager"]').check()
+  await row.locator('[value="viewer"]').click()
+  await row.getByText('保存角色').click()
+  await page.locator('#team-members-feedback').filter({hasText:'已更新'}).waitFor()
+  assert.deepEqual(writes,[['developer','release_manager']])
+  for (const path of ['/workbench?team=revoked','/projects/detail?team=revoked&project=old','/projects/detail?team=a&team=b&project=old']) {
+    reads.length = 0
+    await page.goto(path)
+    await page.locator('#auth-error').filter({hasText:'链接中的团队不可用'}).waitFor()
+    assert.equal(await page.inputValue('#team-select'),'')
+    assert.deepEqual(reads,[])
+  }
+  assert.deepEqual(errors,[])
+})
+
 test('platform workspace isolates routes, team context, overview and return navigation', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
