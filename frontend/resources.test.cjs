@@ -28,7 +28,9 @@ test('manifest editor checks target, invalidates a changed plan and hides writes
     if (path.endsWith('/resources/namespaces')) return data(['dev','qa'])
     if (route.request().method() === 'POST') {
       writes.push(path)
-      return data({plan_id:'plan',items:[{status:'checked'}]})
+      const preview = route.request().postDataJSON().documents
+      preview[0].metadata.namespace = path.split('/').at(-2)
+      return data({plan_id:'plan',items:[{status:'checked'}],preview})
     }
     if (path.endsWith('/deployments')) return data({items:[]})
     if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
@@ -36,7 +38,7 @@ test('manifest editor checks target, invalidates a changed plan and hides writes
   })
   await page.goto('/runtime/resources?team=a&kind=deployments')
   await page.getByRole('link',{name:'新增 Deployment'}).click()
-  const editor = page.getByLabel('资源清单'), create = page.getByRole('button',{name:'创建资源'})
+  const editor = page.getByLabel('资源清单'), create = page.getByRole('button',{name:/^(创建资源|确认创建)$/})
   const mode = name => page.getByRole('button',{name,exact:true}).click()
   const check = async () => {
     assert.equal(await create.isEnabled(),false)
@@ -104,6 +106,73 @@ test('manifest editor checks target, invalidates a changed plan and hides writes
   await page.goto('/runtime/resources?team=b&kind=deployments&create=1')
   await page.locator('.resource-heading h1').filter({hasText:'Deployments'}).waitFor()
   assert.equal(await page.locator('.resource-add,.resource-create').count(),0)
+})
+
+test('normalized YAML review preserves the draft and confirms only the checked batch with original Secret values', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test',viewport:{width:1366,height:800}})
+  page.setDefaultTimeout(5000)
+  const ingress = {apiVersion:'networking.k8s.io/v1',kind:'Ingress',metadata:{name:'demo-push-ingress',namespace:'dev'},
+    spec:{ingressClassName:'higress-community',rules:[{host:'app.example.invalid',http:{paths:[{path:'/push',pathType:'Prefix',backend:{service:{name:'demo-push-service',port:{number:3010}}}}]}}],
+      tls:[{hosts:['app.example.invalid'],secretName:'demo-tls'}]}}
+  const secret = {apiVersion:'v1',kind:'Secret',metadata:{name:'demo'},stringData:{password:'test-only'},data:{key:'ZGVtbw=='}}
+  const created = []
+  let missing = false
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = data => route.fulfill({json:{data}})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Test',native_resources:true})
+    if (path === '/v1/me/teams') return data([{team_id:'a',name:'Alpha',role:'admin'}])
+    if (path.endsWith('/resources/namespaces')) return data(['dev'])
+    if (path.endsWith('/preflight')) {
+      const items = [{status:'checked',removed:['status','metadata.uid']}]
+      const preview = [ingress]
+      if (route.request().postDataJSON().documents.length === 2) {
+        items.push({status:'checked'})
+        preview.push({...secret,metadata:{name:'demo',namespace:'dev'},stringData:{password:'[redacted]'},data:{key:'[redacted]'}})
+      }
+      return data({plan_id:'plan',items,preview:missing ? undefined : preview})
+    }
+    if (path.endsWith('/create')) {
+      created.push(route.request().postDataJSON())
+      return data({items:[{status:'created'},{status:'created'}]})
+    }
+    if (path.endsWith('/deployments')) return data({items:[]})
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route,path)
+  })
+  await page.goto('/runtime/resources?team=a&kind=deployments')
+  await page.getByRole('link',{name:'新增 Deployment'}).click()
+  const click = name => page.getByRole('button',{name,exact:true}).click()
+  await click('JSON')
+  const editor = page.getByLabel('资源清单')
+  await editor.fill(JSON.stringify({...ingress,metadata:{...ingress.metadata,uid:'old'},status:{loadBalancer:{ingress:[{ip:'192.0.2.1'}]}}}))
+  await click('YAML')
+  const draft = await editor.inputValue()
+  await click('预检查')
+  const review = page.getByLabel('待提交清单')
+  await review.waitFor()
+  assert.equal(await editor.inputValue(),draft)
+  assert.match(await review.innerText(),/已移除.*status.*metadata.uid/)
+  assert.doesNotMatch(await review.locator('pre').innerText(),/status|uid|192\.0\.2\.1/)
+  assert.match(await review.locator('pre').innerText(),/3010/)
+  assert.equal(created.length,0)
+  if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:process.env.ROCK_DRILL_SCREENSHOTS+'/normalized.png'})
+  await editor.fill(draft+'---\n'+JSON.stringify(secret))
+  await review.waitFor({state:'hidden'})
+  missing = true
+  await click('预检查')
+  await page.getByText(/未取得匹配/).waitFor()
+  assert.ok(await page.getByRole('button',{name:'创建资源'}).isDisabled())
+  missing = false
+  await click('预检查')
+  await review.waitFor()
+  assert.doesNotMatch(await review.innerText(),/test-only|ZGVtbw==/)
+  assert.match(await review.innerText(),/redacted/)
+  await click('确认创建')
+  await page.getByText('已创建',{exact:true}).nth(1).waitFor()
+  assert.deepEqual(created,[{documents:[ingress,{...secret,metadata:{name:'demo',namespace:'dev'}}],plan_id:'plan'}])
 })
 
 test('all resource forms round-trip and a failed batch never enables create', async t => {

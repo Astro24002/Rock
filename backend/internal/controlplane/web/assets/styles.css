@@ -336,6 +336,15 @@ html:has(.resource-workspace){scroll-behavior:auto}
 .manifest-preview>p{padding:16px}
 .manifest-preview .manifest-error{color:var(--red)}
 .manifest-preview article .badge{margin-top:8px}
+.manifest-review{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.manifest-review .manifest-preview{min-width:0;background:#fafcfc;scrollbar-width:thin}
+.manifest-review .manifest-preview h2{background:#edf8f4;color:#106151}
+.manifest-review h2 small{margin-left:auto;font-weight:400}
+.manifest-review article{padding:14px 16px}
+.manifest-review article :is(h3,p){margin-bottom:8px}
+.manifest-review article code{display:inline-block;max-width:100%;padding:1px 5px;margin:2px 3px;border-radius:3px;color:#344f59;background:#e9eff2;font-size:12px}
+.manifest-review pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;font:13px/22px var(--font-code);color:#243b44}
+@container (max-width:950px){.manifest-review .manifest-toolbar{padding-inline:8px;gap:4px}.manifest-review .manifest-modes button,.manifest-review .manifest-toolbar .button{padding-inline:6px}}
 .manifest-actions{margin-top:16px;flex-wrap:wrap}
 .manifest-actions span{margin-right:auto;color:var(--accent)}
 .manifest-form{display:block;min-width:0;padding:0;margin:0;border:0;overflow-y:auto;height:var(--editor-height);background:white;scrollbar-width:thin;container-type:inline-size}

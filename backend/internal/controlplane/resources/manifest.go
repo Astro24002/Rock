@@ -72,6 +72,32 @@ func canonicalFields(v any, depth int) bool {
 	return true
 }
 
+// Only strip known server state at its exact path. Keys with the same names
+// under data, labels or spec can be part of the user's configuration.
+func normalizeManifest(doc objectMap) []string {
+	var removed []string
+	remove := func(obj objectMap, key, path string) {
+		if _, ok := obj[key]; ok {
+			delete(obj, key)
+			removed = append(removed, path)
+		}
+	}
+	remove(doc, "status", "status")
+	meta := child(doc, "metadata")
+	for _, key := range []string{"uid", "resourceVersion", "generation", "creationTimestamp", "managedFields", "selfLink", "deletionTimestamp", "deletionGracePeriodSeconds"} {
+		remove(meta, key, "metadata."+key)
+	}
+	if annotations := child(meta, "annotations"); annotations != nil {
+		for _, key := range []string{"kubectl.kubernetes.io/last-applied-configuration", "deployment.kubernetes.io/revision"} {
+			remove(annotations, key, "metadata.annotations["+key+"]")
+		}
+		if len(annotations) == 0 {
+			delete(meta, "annotations")
+		}
+	}
+	return removed
+}
+
 func prepareManifest(doc objectMap, g Grant) (CreationItem, []byte, error) {
 	kind, _ := doc["kind"].(string)
 	t, ok := createKinds[kind]
@@ -88,8 +114,17 @@ func prepareManifest(doc objectMap, g Grant) (CreationItem, []byte, error) {
 	if ns, present := meta["namespace"]; present && ns != g.Namespace {
 		return item, nil, errors.New("metadata.namespace 与所选 Namespace 不一致")
 	}
-	if !only(doc, "apiVersion kind metadata spec data stringData binaryData type immutable") || !only(meta, "name namespace labels") || !canonicalFields(doc, 0) {
-		return item, nil, errors.New("请使用标准字段，移除注解、所有者、状态及系统元数据")
+	item.Removed = normalizeManifest(doc)
+	for _, key := range []string{"ownerReferences", "finalizers", "annotations"} {
+		if _, present := meta[key]; present {
+			return item, nil, errors.New("不支持 metadata." + key + "，请核对并手动移除此字段")
+		}
+	}
+	if !only(meta, "name namespace labels") {
+		return item, nil, errors.New("metadata 中存在不支持的字段，仅允许 name、namespace 和 labels")
+	}
+	if !only(doc, "apiVersion kind metadata spec data stringData binaryData type immutable") || !canonicalFields(doc, 0) {
+		return item, nil, errors.New("请检查清单字段拼写和大小写，模板不支持注解、所有者引用、终结器及卷声明模板")
 	}
 	meta["namespace"] = g.Namespace
 	spec := child(doc, "spec")

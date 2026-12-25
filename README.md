@@ -4,7 +4,7 @@
 
 Rock is a web console for teams to build, deliver, and operate applications. Follow a Git commit through CI and verification to the exact image running in Kubernetes, or start with an unhealthy instance and trace it back to the release that changed it.
 
-[Release v0.4.0](https://github.com/Astro24002/Rock/releases/tag/v0.4.0) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
+[Release v0.4.1](https://github.com/Astro24002/Rock/releases/tag/v0.4.1) · [Helm guide](charts/rock/README.md) · [Documentation](docs/README.md) · [Roadmap](docs/rock/implementation.md)
 
 ## From commit to running application
 
@@ -39,12 +39,12 @@ Use `make controlplane-dev-status` or `make controlplane-dev-logs` to troublesho
 
 ## Deploy with Helm
 
-One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. See the [v0.4.0 release notes](docs/rock/releases/v0.4.0.md) for the Chart and Linux amd64 image.
+One Go service, `rock-server`, serves the embedded web console and API and runs the controllers. No separate frontend or NGINX deployment is required. See the [v0.4.1 release notes](docs/rock/releases/v0.4.1.md) for the Chart and Linux amd64 image.
 
 Preview the manifests without modifying a cluster:
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.0 --namespace rock
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.1 --namespace rock
 ```
 
 New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an external database. Follow the [Helm guide](charts/rock/README.md) to prepare Secrets, storage and an HTTPS origin. Bootstrap only an empty database and restrict access until the initial administrator changes the password.

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -21,17 +22,39 @@ var (
 )
 
 type CreationItem struct {
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	Collection string `json:"collection"`
-	Status     string `json:"status"`
-	Message    string `json:"message,omitempty"`
-	UID        string `json:"uid,omitempty"`
+	Kind       string   `json:"kind"`
+	Name       string   `json:"name"`
+	Collection string   `json:"collection"`
+	Status     string   `json:"status"`
+	Message    string   `json:"message,omitempty"`
+	UID        string   `json:"uid,omitempty"`
+	Removed    []string `json:"removed,omitempty"`
 }
 
 type CreationResult struct {
-	PlanID *uuid.UUID     `json:"plan_id,omitempty"`
-	Items  []CreationItem `json:"items"`
+	PlanID  *uuid.UUID     `json:"plan_id,omitempty"`
+	Items   []CreationItem `json:"items"`
+	Preview []objectMap    `json:"preview,omitempty"`
+}
+
+// Only return the normalized request, never the object returned by admission.
+// Keep the preview separate from the summaries persisted with the receipt.
+func creationPreview(doc objectMap) objectMap {
+	if doc["kind"] != "Secret" {
+		return doc
+	}
+	preview := maps.Clone(doc)
+	for _, key := range []string{"data", "stringData", "binaryData"} {
+		if _, present := doc[key]; !present {
+			continue
+		}
+		values := objectMap{}
+		for name := range child(doc, key) {
+			values[name] = "[redacted]"
+		}
+		preview[key] = values
+	}
+	return preview
 }
 
 // Persist only an identity-bound receipt and safe summaries, never Kubernetes payloads.
@@ -153,6 +176,9 @@ func (s *Creator) Submit(ctx context.Context, team, actor, member uuid.UUID, ns 
 		}
 		if status == "checked" {
 			result.PlanID = &id
+			for _, doc := range request.Documents {
+				result.Preview = append(result.Preview, creationPreview(doc))
+			}
 		}
 	} else {
 		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)

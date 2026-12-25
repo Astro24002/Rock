@@ -14,7 +14,7 @@
 | 排期、验收、交接 AI | [实施计划](rock/implementation.md) | 阶段完成以验收证据为准 |
 | 获取当前可执行任务 | [机器可读任务表](rock/backlog.json) · [校验工具](rock/plan.py) | 唯一任务依赖、排序和状态来源 |
 | 当前版本主线 | [v0.3.0 嵌入 Headlamp → v0.4.0 原生核心](rock/headlamp.md) · [资源工作区](rock/resource-workspace.md) | [原生排障](rock/evidence/R4-07.md) · [受管资源与历史](rock/evidence/R4-18.md) · [详情页局部编辑](rock/evidence/R4-19.md) |
-| 安装正式版 v0.4.0 | [发布说明](rock/releases/v0.4.0.md) · [Helm 安装与升级](../charts/rock/README.md) · [数据库配置](../charts/rock/README.md#准备数据库和密钥) | v0.3.1 内置库必须迁移到新卷，外部库保留 `mariadb.enabled=false` |
+| 安装正式版 v0.4.1 | [发布说明](rock/releases/v0.4.1.md) · [Helm 安装与升级](../charts/rock/README.md) · [数据库配置](../charts/rock/README.md#准备数据库和密钥) | v0.3.1 内置库必须迁移到新卷，外部库保留 `mariadb.enabled=false` |
 | 发布工程 | [自动发布与验收记录](rock/releases/README.md) | GitHub Actions、GHCR、GitHub Release 和 K3s 复测 |
 | 回查制品登记 | [D1 制品登记详细施工单](rock/artifact-plan.md) | 具体到文件、测试与回退 |
 | 本地运行、已有 API、部署控制面 | [本地开发](../dev/controlplane/README.md) · [后端手册](../backend/controlplane/README.md) · [Helm](../charts/rock/README.md) | 部署 Rock 与用 Rock 部署业务是两件事 |

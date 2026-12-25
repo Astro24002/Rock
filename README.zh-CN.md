@@ -4,7 +4,7 @@
 
 Rock 是面向研发团队的应用交付与运行管理平台。你可以从一次 Git 提交出发，查看 CI 构建和验证结果，确认 Kubernetes 中实际运行的镜像；也可以从异常实例反查最近一次发布，定位变更来源。
 
-[正式版 v0.4.0](https://github.com/Astro24002/Rock/releases/tag/v0.4.0) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
+[正式版 v0.4.1](https://github.com/Astro24002/Rock/releases/tag/v0.4.1) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
 
 ## 从代码提交到应用运行
 
@@ -39,12 +39,12 @@ make controlplane-dev-up
 
 ## 使用 Helm 部署
 
-`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart 和 Linux amd64 镜像见 [v0.4.0 发布说明](docs/rock/releases/v0.4.0.md)。
+`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart 和 Linux amd64 镜像见 [v0.4.1 发布说明](docs/rock/releases/v0.4.1.md)。
 
 以下命令只预览资源清单，不会修改集群：
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.0 --namespace rock
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.1 --namespace rock
 ```
 
 新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。

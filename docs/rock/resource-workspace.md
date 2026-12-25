@@ -92,6 +92,11 @@ Ingress 新路径不预填域名、Class、后端服务和端口。Class 留空�
 
 三种编辑模式均须手动预检查并确认创建。任意一项失败均不能提交整批。编辑内容、切换模式、导入文件、改变目标命名空间或凭证过期后必须重检。表单的必填项和数值校验不能替代 Kubernetes 预检。预检成功不代表路由已生效或后端可达。
 
+从 v0.4.1 起，创建预检保留左侧 Form、YAML 或 JSON 原稿，整批通过后右侧显示只读「待提交 YAML」。预览来自 Rock 送往 Kubernetes 的规范化请求，不是准入控制器返回的对象，也不包含由集群分配的字段。仅点击「确认创建」才会写入。
+
+- 仅清理顶层 `status`，`metadata` 下的 `uid`、`resourceVersion`、`generation`、`creationTimestamp`、`managedFields`、`selfLink`、`deletionTimestamp`、`deletionGracePeriodSeconds` 以及 `kubectl.kubernetes.io/last-applied-configuration`、`deployment.kubernetes.io/revision` 两个历史注解。不按键名递归删除，保留 ConfigMap 数据和标签中的同名键。其他注解、`ownerReferences` 和 `finalizers` 必须手动核对，错误提示具体字段。
+- 预检响应逐项以 `items[].removed` 列出清理路径，仅整批通过才返回与输入同序的 `preview` 数组。包括补全的命名空间和工作负载安全策略。Secret 值以 `[redacted]` 展示，确认时从当前原稿取回原值。预览不写入回执或审计，缺失或资源身份不匹配时前端禁止确认。规范化后的请求仍受同一预检摘要约束。
+
 - 只有团队管理员和开发人员能预检查和提交。请只授权独立业务开发 Namespace；创建工作负载意味着可以运行用户提供的代码。拒绝 `kube-` 前缀；未绑定环境可创建，已关联环境时要求开发、测试或预发且访问级别为 `normal`。SA 需能 `get` 目标 Namespace，并 `create` 对应类型。Rock 不自动修改集群授权。
 - 仅允许 Deployment、StatefulSet、DaemonSet、Job、CronJob、ClusterIP 或无头 Service、Ingress、ConfigMap、Opaque Secret、新建 PVC。只接收受限字段，不支持注解、所有者引用、指定 SA、特权容器、Secret 引用挂载或已有卷。模板关闭 SA 令牌挂载，禁止容器提权并移除 Linux capabilities。集群仍须自行配置准入、网络和资源配额。
 - `POST /v1/teams/:team_id/resources/namespaces/:namespace/preflight` 接收 `{documents:[...]}`，按所选 Namespace 补缺，冲突则拒绝。经 Kubernetes `dryRun=All` 严格预检全部通过后签发 5 分钟有效的一次性 `plan_id`。`POST` 同一路径下的 `create` 需重送清单与凭证。校验用户、成员、团队、Namespace UID、授权版本与规范化内容；每项写入前重新检查会话、授权和 UID。

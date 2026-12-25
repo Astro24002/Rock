@@ -39,7 +39,7 @@ if [[ $resources == 1 ]]; then
   [[ -n ${ROCK_PLAYWRIGHT_MODULE:-} && $# -le 2 ]]
   target=$("$helm" show chart "${upgrade:-$chart}")
   grep -Fxq 'name: rock' <<<"$target"
-  grep -Eq '^version: 0\.4\.0(-rc\.[1-9][0-9]*)?$' <<<"$target"
+  grep -Eq '^version: 0\.4\.[0-9]+(-rc\.[1-9][0-9]*)?$' <<<"$target"
   grep -Eq '^  rock\.dev/database-schema: "?5[345678]"?$' <<<"$target"
   if [[ -n $oldServer ]]; then
     [[ ${ROCK_HEADLAMP_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]

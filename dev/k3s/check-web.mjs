@@ -217,7 +217,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
             {apiVersion:'v1',kind:'Service',metadata:{name:'rock-create-demo'},spec:{ports:[{port:80}]}}]
           await page.goto(`${origin}/runtime/resources?team=${teamID}&namespace=${nativeNS}`)
           await page.getByRole('button',{name:'新增资源'}).click()
-          const create = page.getByRole('button',{name:'创建资源',exact:true})
+          const create = page.getByRole('button',{name:/^(创建资源|确认创建)$/})
           const verify = async () => {
             assert.ok(await create.isDisabled())
             const response = page.waitForResponse(r => r.url() === `${endpoint}/preflight`)
@@ -225,6 +225,8 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
             const result = (await (await response).json()).data
             assert.ok(result?.plan_id,JSON.stringify(result?.items))
             await page.getByText(/5(?: 分钟|m )内有效/).waitFor()
+            if (result.preview) await page.getByLabel('待提交清单').waitFor()
+            return result
           }
           const select = page.getByRole('combobox',{name:'资源类型'})
           await select.waitFor()
@@ -254,10 +256,27 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
           await page.getByText('已创建',{exact:true}).waitFor()
           await page.getByRole('button',{name:'JSON',exact:true}).click()
           await page.getByLabel('资源清单').fill(JSON.stringify({...docs[0],metadata:{name:'rock-json-demo'},data:{message:'json'}}))
-          await verify()
+          const jsonPlan = await verify()
           await create.click()
           await page.getByText('已创建',{exact:true}).waitFor()
           assert.equal((await page.request.post(`${endpoint}/create`,{headers,data:{documents:docs}})).status(),400)
+          if (jsonPlan.preview) {
+            const draft = {apiVersion:'networking.k8s.io/v1',kind:'Ingress',metadata:{name:'drill-normalize',namespace:nativeNS,resourceVersion:'123'},
+              spec:{ingressClassName:'higress-community',rules:[{host:'demo.example.invalid',http:{paths:[{path:'/push',pathType:'Prefix',
+                backend:{service:{name:'drill-service',port:{number:8080}}}}]}}],tls:[{hosts:['demo.example.invalid'],secretName:'demo-tls'}]},
+              status:{loadBalancer:{ingress:[{ip:'192.0.2.1'}]}}}
+            await page.getByLabel('资源清单').fill(JSON.stringify(draft))
+            await page.getByRole('button',{name:'YAML',exact:true}).click()
+            await verify()
+            const review = page.getByLabel('待提交清单')
+            assert.match(await review.innerText(),/已移除.*status.*metadata.resourceVersion/)
+            const yaml = await review.locator('pre').innerText()
+            assert.doesNotMatch(yaml,/resourceVersion|status:|192\.0\.2\.1/)
+            assert.match(yaml,/path: \/push/)
+            assert.match(yaml,/secretName: demo-tls/)
+            assert.ok(await page.getByRole('button',{name:'确认创建'}).isEnabled())
+            console.log('Ingress: normalized YAML review and real cluster dry run passed, no create requested')
+          }
           console.log('Creation: ten Form templates passed dry run, Form and JSON writes checked, no-plan request rejected')
           await page.getByLabel('资源文件').setInputFiles({name:'batch.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(docs))})
           await page.getByRole('button',{name:'YAML',exact:true}).click()
@@ -270,7 +289,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
           if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/create.png`})
           const submit = documents => page.request.post(`${endpoint}/create`,{headers,data:{documents,plan_id:plan.plan_id}})
           assert.equal((await submit(docs.slice(1))).status(),409)
-          await page.getByRole('button',{name:'创建资源',exact:true}).click()
+          await create.click()
           await page.getByText('已创建',{exact:true}).nth(1).waitFor()
           assert.equal((await submit(docs)).status(),409)
           assert.ok((await list()).some(r => r.name === 'rock-create-demo'))

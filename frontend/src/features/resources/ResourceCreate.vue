@@ -7,7 +7,11 @@ import type { ResourceKind } from './catalog'
 import { canEdit, display, example, formKinds, highlight, limit, parse, type Format, type Manifest } from './manifest'
 import ManifestForm from './ManifestForm.vue'
 
-interface Result { plan_id?:string; items:{status:string; collection:string; uid?:string; message?:string}[] }
+interface Result {
+  plan_id?:string
+  preview?:Manifest[]
+  items:{status:string; collection:string; uid?:string; message?:string; removed?:string[]}[]
+}
 const labels: Record<string,string> = {checked:'预检查通过',created:'已创建',failed:'失败',unknown:'待核对',skipped:'未执行'}
 const props = defineProps<{namespaces:string[]; namespace:string; kind:ResourceKind}>()
 defineEmits<{locate:[path:string, namespace:string, uid?:string]}>()
@@ -56,9 +60,30 @@ const hasWorkload = computed(() => parsed.value.items.some(i => ['Deployment','S
 const created = computed(() => result.value?.items.some(r => ['created','unknown'].includes(r.status)))
 const approved = computed(() => {
   const check = result.value
-  return check?.plan_id && !validation.value && check.items.length === parsed.value.items.length &&
-    check.items.every(item => item.status === 'checked') ? check.plan_id : undefined
+  if (!check?.plan_id || validation.value || check.items.length !== parsed.value.items.length ||
+      check.preview?.length !== check.items.length) return
+  if (check.preview.every((doc,i) => {
+    const input = parsed.value.items[i]
+    return check.items[i].status === 'checked' && doc?.kind === input.kind && doc.apiVersion === input.apiVersion &&
+      doc.metadata?.name === input.metadata.name && doc.metadata.namespace === target.value
+  })) return check.plan_id
 })
+const review = computed(() => approved.value ? result.value!.preview!.map((doc,i) => ({
+  doc, removed:result.value!.items[i].removed,
+  tokens:highlight(display([doc],'YAML'),'YAML'),
+})) : [])
+
+function confirmedDocuments() {
+  return review.value.map(({doc},i) => {
+    if (doc.kind !== 'Secret') return doc
+    // Never submit the masked preview in place of the user's Secret values.
+    const secret = {...doc}
+    for (const key of ['data','stringData','binaryData']) {
+      if (key in doc) secret[key] = parsed.value.items[i][key]
+    }
+    return secret
+  })
+}
 let expiry: ReturnType<typeof setTimeout> | undefined
 let version = 0
 let dirty = false
@@ -122,7 +147,7 @@ async function upload() {
   } catch { feedback.value = '无法读取文件。' } finally { busy.value = '' }
 }
 async function submit(dry:boolean) {
-  const documents = parsed.value.items, plan = approved.value
+  const documents = dry ? parsed.value.items : confirmedDocuments(), plan = approved.value
   if (busy.value || validation.value || !documents.length || created.value || (!dry && !plan)) return
   const invalid = fieldset.value?.querySelector<HTMLInputElement>('input:invalid,select:invalid,textarea:invalid')
   if (invalid) {
@@ -142,6 +167,7 @@ async function submit(dry:boolean) {
     })
     if (!active || signal.aborted || submitted !== version) return
     result.value = data
+    if (data.plan_id && !approved.value) feedback.value = '未取得匹配的待提交清单，请刷新页面后重新预检查。'
     if (approved.value) expiry = setTimeout(() => {
       invalidate()
       feedback.value = '预检查已过期，请重新预检查。'
@@ -160,7 +186,7 @@ async function submit(dry:boolean) {
       <h1>新增资源</h1>
       <label>Namespace<select v-model="target" :disabled="!!busy"><option v-for="n in namespaces" :key="n">{{ n }}</option></select></label>
     </header>
-    <div class="manifest-grid">
+    <div class="manifest-grid" :class="{'manifest-review': approved}">
       <div class="manifest-source">
         <div class="manifest-toolbar">
           <div class="manifest-modes" role="group" aria-label="清单格式">
@@ -184,7 +210,17 @@ async function submit(dry:boolean) {
             spellcheck="false" wrap="off" :placeholder="`输入 ${format} 资源清单`" @scroll="sync" @keydown.tab="indent"></textarea>
         </div>
       </div>
-      <aside class="manifest-preview" aria-live="polite">
+      <aside v-if="approved" class="manifest-preview" aria-label="待提交清单" tabindex="0">
+        <h2><CheckCircle2 :size="16" />待提交 YAML <span class="count-badge">{{ review.length }}</span><small>只读</small></h2>
+        <article v-for="({doc,removed,tokens},i) in review" :key="i">
+          <h3 v-if="review.length > 1">{{ i+1 }} · {{ doc.kind }} / {{ doc.metadata.name }}</h3>
+          <p v-if="removed?.length">已移除 <code v-for="field in removed" :key="field">{{ field }}</code></p>
+          <p v-if="!parsed.items[i].metadata.namespace">已补全 <code>metadata.namespace: {{ target }}</code></p>
+          <p v-if="doc.kind === 'Secret'">Secret 值已遮挡，提交时使用原值。</p>
+          <pre class="manifest-paint"><span v-for="(part,j) in tokens" :key="j" :class="part.style">{{ part.text }}</span></pre>
+        </article>
+      </aside>
+      <aside v-else class="manifest-preview" aria-live="polite">
         <h2>资源预览 <span class="count-badge">{{ parsed.items.length }}</span></h2>
         <p v-if="validation || feedback" class="manifest-error" role="alert">{{ validation || feedback }}</p>
         <p v-else-if="!parsed.items.length">暂无资源</p>
@@ -208,7 +244,7 @@ async function submit(dry:boolean) {
       <span role="status">{{ busy || (approved ? '预检查通过，5m 内有效' : '') }}</span>
       <button class="button" :disabled="!!busy" @click="$emit('locate',kind.path,target)">{{ created ? '返回列表' : '取消' }}</button>
       <button class="button" :disabled="!!busy || !!validation || !parsed.items.length || created" @click="submit(true)"><ListChecks :size="16" />预检查</button>
-      <button class="button primary" :disabled="!!busy || !approved" @click="submit(false)"><component :is="approved ? CheckCircle2 : Plus" :size="16" />创建资源</button>
+      <button class="button primary" :disabled="!!busy || !approved" @click="submit(false)"><component :is="approved ? CheckCircle2 : Plus" :size="16" />{{ approved ? '确认创建' : '创建资源' }}</button>
     </footer>
   </section>
 </template>
