@@ -65,6 +65,10 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 
 ## RC 验收
 
+### v0.5.0-rc.2
+
+2026-12-25 UTC，[RC.2](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.2) 发布。新增独立团队 Namespace 授权。见[制品和测试记录](../evidence/R5-12.md#v050-rc2-公开包复测)。常规任务使用两套现有环境，开发回归与发布验收分开。
+
 ### v0.5.0-rc.1
 
 2026-12-25 UTC，[首个 R5 候选版](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.1) 已发布。见[公开包摘要、K3s Argo 验收和剩余边界](../evidence/R5-12.md#v050-rc1-公开包复测)。本机预发布目标已改为 [rock-staging-r5](../../../dev/k3s/environments/README.md)，原 rock-staging 仍保留在 0.4.x。
