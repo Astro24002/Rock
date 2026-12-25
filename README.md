@@ -54,7 +54,7 @@ New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an exte
 
 ## Kubernetes resource management
 
-**R5 development branch, not released:** Platform admins grant environment types. Creating an environment creates one dedicated namespace. Removing the environment revokes access; reclaiming the namespace requires a separate platform admin review and confirmation. Headlamp and manual namespace assignment are removed. The [development Chart](charts/rock/README.md#服务账号和权限) grants cluster-wide namespace deletion and workload writes by default. Use a controlled cluster and [review legacy grants](docs/rock/r5-acceptance.md) before upgrading.
+**[v0.5.0-rc.1 pre-release](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.1):** Platform admins grant environment types. Creating an environment creates one dedicated namespace. Removing the environment revokes access; reclaiming the namespace requires a separate platform admin review and confirmation. Headlamp and manual namespace assignment are removed. The [RC Chart](charts/rock/README.md#服务账号和权限) grants cluster-wide namespace deletion and workload writes by default. Use a controlled cluster and [review legacy grants](docs/rock/r5-acceptance.md) before upgrading.
 
 **The following describes the v0.4.1 release.**
 
