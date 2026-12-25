@@ -7,7 +7,7 @@ registry=localhost:15002/rock-dev
 k() { kubectl -n rock-local-cd "$@"; }
 runner_hash=$(sha256sum "$dir/deploy.py" | cut -d' ' -f1)
 usage() {
-  echo 'usage: run.sh setup [staging-r5] | staging-r5 | staging | {test|staging} --approve-r5 namespace:revision:version:sha256 /path/to/backup' >&2
+  echo 'usage: run.sh test | setup [staging-r5] | staging-r5 | staging | {test|staging} --approve-r5 namespace:revision:version:sha256 /path/to/backup' >&2
   exit 2
 }
 reject() { echo "R5 preflight: $*" >&2; exit 1; }
@@ -18,7 +18,7 @@ case ${1:-} in
     if [[ $# == 1 && $1 == staging ]]; then
       set -- staging-r5
     elif [[ $# == 1 ]]; then
-      reject 'rock-test is parked; use the rock-r5 development installation'
+      set -- dev-check
     else
       [[ $# == 4 && $2 == --approve-r5 && -n $3 && -n $4 ]] || usage
     fi ;;
@@ -85,6 +85,28 @@ preflight() {
 }
 
 [[ $(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}') =~ ^https://(localhost|127\.0\.0\.1):6443$ ]]
+if [[ $1 == dev-check ]]; then
+  # Exercise the existing development service; never deploy snapshots to acceptance.
+  ns=rock-r5
+  kubectl -n "$ns" rollout status deployment/rock-server --timeout=90s
+  version=$(kubectl -n "$ns" get deployment rock-server -o json | jq -er '
+    select(any(.spec.template.spec.containers[];
+      .name=="server" and (.image|startswith("localhost:15002/rock-dev/rock-server@sha256:")))) |
+    .metadata.labels["app.kubernetes.io/version"] | select(contains("-dev."))')
+  ip=$(kubectl -n "$ns" get svc rock-server -o jsonpath='{.spec.clusterIP}')
+  python3 -B -c '
+from dev.k3s.environments.deploy import smoke
+from ipaddress import IPv4Address
+import sys
+smoke(sys.argv[1], sys.argv[2], "http://" + str(IPv4Address(sys.argv[3])))
+' "$ns" "$version" "$ip"
+  "$tools/helm" lint charts/rock --strict
+  HELM="$tools/helm" python3 -B dev/k3s/check-chart.py charts/rock
+  make frontend-build
+  go -C backend test -p 2 ./... -count=1
+  node --test --test-concurrency=1 frontend/r5.test.cjs frontend/resources.test.cjs
+  exit 0
+fi
 [[ $(kubectl get ns rock-local-cd -o 'jsonpath={.metadata.labels.rock\.dev/purpose}') == local-release-checks ]]
 case ${1:-} in
   setup)

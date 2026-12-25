@@ -16,8 +16,13 @@ image and schedule before resuming. Setup changes the cluster; it does not back
 up either environment. Manual submissions check the template's
 `rock.dev/runner-sha256` against the local `deploy.py` to catch stale runners.
 
-- Development uses the existing `rock-r5` Helm release. `run.sh test` without
-  a legacy migration approval stops before accessing `rock-test`.
+- `bash dev/k3s/environments/run.sh test` checks the **running** local image and
+  service in `rock-r5` (readiness, pages, assets and protected API responses).
+  It then runs Chart checks, frontend build, Go tests and Chromium tests against
+  the **working tree**, not the database in that installation. Install Playwright
+  and Chromium first; set `ROCK_PLAYWRIGHT_MODULE` if not installed locally.
+  This does not upgrade the development release. Do that separately before
+  testing changes on the cluster. No publication credentials are needed.
 - `bash dev/k3s/environments/run.sh staging` uses only verified published RCs
   in `rock-staging-r5`. It selects the newest RC on first install and then the next
   numerical RC. No newer RC means smoke checks only. An approval cannot select

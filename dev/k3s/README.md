@@ -10,11 +10,14 @@ Local Linux/amd64 only. Requires the development Argo Workflows v4.1.8 CRDs and 
 export KUBECONFIG=$HOME/.kube/config
 bash dev/k3s/environments/bootstrap.sh
 bash dev/k3s/environments/run.sh setup
+bash dev/k3s/environments/run.sh test
 bash dev/k3s/environments/run.sh staging
 kubectl -n rock-local-cd get wf,cronwf
 ```
 
-`staging` uses only published RCs, starting at the newest and then advancing in numerical order. CronWorkflow `rock-rc-check` checks GitHub Releases every ten minutes. It compares the OCI Chart and GitHub archive checksums to `SHA256SUMS`, matches the server image configuration to the verified offline archive, pins the registry digest, then runs Helm and checks readiness, pages, static assets and anonymous access. No new RC means smoke checks only. Inspect `kubectl -n rock-local-cd logs <workflow-pod> -c main` after failures; rerun `staging` to check immediately. Rerun `setup` when changing the runner. Keep the local registry available after restarts.
+**Development:** `test` runs read-only checks on the running development service, then validates the local Chart and runs source tests (including Chromium with Playwright). It never pushes a development image to staging. See [runner prerequisites](environments/README.md).
+
+**Release acceptance:** `staging` uses only published RCs, starting at the newest and then advancing in numerical order. CronWorkflow `rock-rc-check` checks GitHub Releases every ten minutes. It compares the OCI Chart and GitHub archive checksums to `SHA256SUMS`, matches the server image configuration to the verified offline archive, pins the registry digest, then runs Helm and checks readiness, pages (including namespace management from R5 RC.2), static assets and anonymous API denials. No new RC means smoke checks only. Inspect `kubectl -n rock-local-cd logs <workflow-pod> -c main` after failures; rerun `staging` to check immediately. Rerun `setup` when changing the runner. Keep the local registry available after restarts.
 
 Develop against `rock-r5` with a local image pinned by digest and a development-version Chart. Upgrade the existing release with its own database, keys and Helm values. Never run a development snapshot in the acceptance environment. The `rock-staging` WorkflowTemplate name is stable; its service account, mutex and TARGET refer to `rock-staging-r5`. Use separate terminals and restart port forwards after Pod replacement:
 

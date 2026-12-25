@@ -88,26 +88,37 @@ def published(version):
     return chart, IMAGE, digest
 
 
-def smoke(ns):
-    base = f'http://rock-server.{ns}.svc'
+def smoke(ns, version, base=None):
+    base = base or f'http://rock-server.{ns}.svc'
     assets = set()
-    for path in ['/healthz', '/readyz', '/login', '/workbench', '/runtime', '/projects']:
+    pages = ['/login', '/workbench', '/runtime', '/projects']
+    private = ['/v1/me']
+    if version.startswith('0.5.'):
+        pages.extend(['/admin/environment-types', '/admin/reclaims', '/runtime/resources'])
+        private.append('/v1/admin/environment-types')
+        if version != '0.5.0-rc.1':
+            pages.append('/admin/namespaces')
+            private.append('/v1/admin/namespaces')
+    for path in ['/healthz', '/readyz', *pages]:
         body = get(base + path, timeout=8)
-        if not path.endswith('z'):
+        if path in pages:
             check(b'<html' in body.lower(), 'Expected HTML: ' + path)
+            if path == '/admin/namespaces':
+                check(b'id="platform-namespaces"' in body, 'Missing namespace management')
             assets.update(re.findall(r'(?:src|href)="(/[^"?]+\.(?:js|css))', body.decode()))
     check(assets, 'No embedded web assets')
     for path in assets:
         with urllib.request.urlopen(base + path, timeout=8) as response:
             mime = 'javascript' if path.endswith('.js') else 'text/css'
             check(mime in response.headers.get_content_type() and response.read(1), 'Bad asset: ' + path)
-    try:
-        get(base + '/v1/me', timeout=8)
-    except urllib.error.HTTPError as error:
-        check(error.code == 401, f'Unexpected anonymous session status {error.code}')
-    else:
-        raise RuntimeError('Anonymous session unexpectedly allowed')
-    print(f'{ns}: health, readiness, 4 pages, {len(assets)} assets, anonymous 401 OK')
+    for path in private:
+        try:
+            get(base + path, timeout=8)
+        except urllib.error.HTTPError as error:
+            check(error.code == 401, f'{path}: unexpected anonymous status {error.code}')
+        else:
+            raise RuntimeError('Anonymous session unexpectedly allowed: ' + path)
+    print(f'{ns} {version}: health, readiness, {len(pages)} pages, {len(assets)} assets, {len(private)} anonymous 401 OK')
 
 
 def chart_settings(ns, row, chart, expected_version=None):
@@ -186,7 +197,7 @@ def main():
         if not version:
             check(not os.environ.get('ROCK_R5_PREFLIGHT'), 'No matching RC for R5 approval')
             print('No newer RC:', previous)
-            smoke(ns)
+            smoke(ns, previous)
             return
         if ns == 'rock-staging-r5':
             check(version.startswith('0.5.'), 'Expected a published R5 candidate')
@@ -207,7 +218,7 @@ def main():
                     '--set', 'bootstrap.enabled=' + ('false' if previous else 'true')], check=True)
     for attempt in range(6):
         try:
-            smoke(ns)
+            smoke(ns, release()['app_version'])
             return
         except (OSError, RuntimeError):
             if attempt == 5:
