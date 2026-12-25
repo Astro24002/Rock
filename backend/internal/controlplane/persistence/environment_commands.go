@@ -40,6 +40,7 @@ type environmentCommand struct {
 	Action, RequestID, RequestHash string
 	KeyHash                        string `gorm:"uniqueIndex"`
 	CreatedAt, UpdatedAt           time.Time
+	Namespace                      string `gorm:"-"`
 }
 
 type environmentEvent struct {
@@ -89,6 +90,9 @@ func newEnvironmentCommand(a EnvironmentActor, action string, tid, id uuid.UUID,
 
 func (cmd environmentCommand) event(tx *gorm.DB, phase string) error {
 	e := environmentEvent{OperationID: cmd.ID, Phase: phase, ActorID: cmd.ActorID, TeamID: cmd.TeamID, Action: cmd.Action, RequestID: cmd.RequestID, ObjectID: cmd.ObjectID}
+	if cmd.Namespace != "" {
+		e.Namespace, e.NamespaceUID = cmd.Namespace, &cmd.ObjectID
+	}
 	if phase == "received" {
 		var l namespaceLifecycle
 		if err := tx.Clauses(envLock).Where("operation_id=? AND environment_id=? AND uid IS NOT NULL AND source='rock'", cmd.ID, cmd.ObjectID).Take(&l).Error; err != nil {

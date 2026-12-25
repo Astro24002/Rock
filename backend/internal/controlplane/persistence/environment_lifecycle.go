@@ -129,6 +129,9 @@ func (s *EnvironmentLifecycle) Create(ctx context.Context, a EnvironmentActor, t
 		if !namespaceops.ValidName(name) {
 			return ErrEnvironmentInput
 		}
+		if err := lockNamespaceAllocation(tx); err != nil {
+			return err
+		}
 		if err := rejectEnvironmentReferences(tx.Model(&namespaceGrant{}).Where("namespace=?", name)); err != nil {
 			return err
 		}

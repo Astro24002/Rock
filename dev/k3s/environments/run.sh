@@ -7,14 +7,21 @@ registry=localhost:15002/rock-dev
 k() { kubectl -n rock-local-cd "$@"; }
 runner_hash=$(sha256sum "$dir/deploy.py" | cut -d' ' -f1)
 usage() {
-  echo 'usage: run.sh setup [staging-r5] | staging-r5 | test|staging [--approve-r5 namespace:revision:version:sha256 /path/to/backup]' >&2
+  echo 'usage: run.sh setup [staging-r5] | staging-r5 | staging | {test|staging} --approve-r5 namespace:revision:version:sha256 /path/to/backup' >&2
   exit 2
 }
 reject() { echo "R5 preflight: $*" >&2; exit 1; }
 case ${1:-} in
   setup) [[ $# == 1 || ( $# == 2 && $2 == staging-r5 ) ]] || usage ;;
   staging-r5) [[ $# == 1 ]] || usage ;;
-  test|staging) [[ $# == 1 || ( $# == 4 && $2 == --approve-r5 && -n $3 && -n $4 ) ]] || usage ;;
+  test|staging)
+    if [[ $# == 1 && $1 == staging ]]; then
+      set -- staging-r5
+    elif [[ $# == 1 ]]; then
+      reject 'rock-test is parked; use the rock-r5 development installation'
+    else
+      [[ $# == 4 && $2 == --approve-r5 && -n $3 && -n $4 ]] || usage
+    fi ;;
   *) usage ;;
 esac
 
@@ -81,7 +88,7 @@ preflight() {
 [[ $(kubectl get ns rock-local-cd -o 'jsonpath={.metadata.labels.rock\.dev/purpose}') == local-release-checks ]]
 case ${1:-} in
   setup)
-    scheduled=rock-${2:-staging}
+    scheduled=rock-staging-r5
     k get serviceaccount "$scheduled" -o name
     printf '%s  %s\n' c153fd9c1173f39aefe8e9aa9f00fd3daf6b40c8ea01e94a0d2f2c1787fc60e0 "$tools/helm" | sha256sum -c -
     tar -cf - -C "$dir" Dockerfile deploy.py -C "$PWD/$tools" helm crane |

@@ -33,6 +33,7 @@
   {"path":"/admin/users","entry":"legacy","group":"组织管理","access":"platform","label":"用户管理"},
   {"path":"/admin/users/detail","entry":"legacy","group":"组织管理","access":"platform","title":"用户详情","query":["id"]},
   {"path":"/admin/environment-types","entry":"legacy","group":"平台服务","access":"platform","label":"环境类型"},
+  {"path":"/admin/namespaces","entry":"legacy","group":"平台服务","access":"platform","label":"命名空间管理"},
   {"path":"/admin/reclaims","entry":"legacy","group":"平台服务","access":"platform","label":"资源回收站"},
   {"path":"/admin/settings","entry":"legacy","group":"系统管理","access":"platform","label":"系统配置"},
   {"path":"/admin/status","entry":"legacy","group":"系统管理","access":"platform","label":"系统运行状态"},

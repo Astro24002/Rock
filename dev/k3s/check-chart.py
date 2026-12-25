@@ -100,7 +100,7 @@ def check_cluster_binding(objects, release='rock', namespace='trial', server='ro
     create = read + ' create'
     patch = create + ' patch'
     rules = [
-        ('', 'namespaces', 'get create delete'),
+        ('', 'namespaces', 'get list create delete'),
         ('authorization.k8s.io', 'selfsubjectaccessreviews', 'create'),
         ('', 'pods/log', 'get'),
         ('', 'pods endpoints events serviceaccounts', read),

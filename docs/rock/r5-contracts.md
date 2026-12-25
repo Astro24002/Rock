@@ -13,7 +13,8 @@
 | 03 | GET M/sessions、DELETE M/sessions/:id、POST M/sessions/revoke-others | 返回非凭证会话 ID、当前标识、终端、地址、时间。禁止枚举其他用户的会话。 |
 | 04 | POST /teams、GET P/teams、PATCH/DELETE P/teams/:id、P/teams/:id/memberships、T/memberships | 创建传 name、可选 slug 和 note；名称最多 32 个字符，仅文字、数字和连字符。slug 默认取合法名称的小写形式，最多 16 个 ASCII 字母、数字和中间连字符，保存为小写。角色集合去重排序，非空且限四种。团队状态写入带版本，冲突时返回阻塞类型和数量，不返回业务正文。 |
 | 05 | GET/POST P/environment-types、PATCH/DELETE P/environment-types/:id、PUT P/teams/:id/environment-types、GET T/environment-types | 创建传 name、slug、scope、team_ids、note；校验范围与 ID，显式团队授权不能改全局范围；团队只列可用类型及占用状态。 |
-| 06 | POST T/delivery/environments、DELETE T/delivery/environments/:id | 创建只传 type_id、note；服务端从团队和类型生成名称，拒绝客户端 Namespace、凭证、连接覆盖。删除须核对版本和确认名称。禁用旧 PUT 及手动授予、重绑旁路。 |
+| 06 | POST T/delivery/environments、DELETE T/delivery/environments/:id | 创建只传 type_id、note；服务端从团队和类型生成名称，拒绝客户端 Namespace、凭证、连接覆盖。删除须核对版本和确认名称。禁止手工绑定或重绑环境。 |
+| 06+ | GET P/namespaces、PUT/DELETE P/namespace-grants/:namespace | 仅平台管理员。GET 可按 name 精确查询，返回 items 和 discovery；缺少 list 权限时可按名称 get。PUT 只传 uid、team_id，重新核对集群对象，禁止覆盖现有授权。DELETE 只传 revision，只能解除独立授权。写入要求 Idempotency-Key，记录授权差异和审计事件。 |
 | 06 | GET P/reclaims、POST P/reclaims/:id/preflight、POST P/reclaims/:id/confirm | 目标只接受记录 ID。预检返回 plan_id、过期时间、名称、种类计数、持久化风险；确认传 plan_id、confirm_name。平台域查询操作结果，不需要原团队成员身份。 |
 | 08 | GET P/overview | data 含整数 users、teams、projects、applications、environments，以及 builds_succeeded_24h、builds_failed_24h、deployments_succeeded_24h、deployments_failed_24h。按服务端 UTC 时间，统计 updated_at 位于 (now-24h, now] 的项目 CI 和部署终态记录；取消、执行中、结果不确定不计入成败。仅聚合；不发邮箱、团队名、项目名、连接或业务明细。加载失败显示未知，不能将缺失值算作零。 |
 | 09 | GET/PUT P/settings/{general,security,retention}、GET /branding | 分区、版本化写入。保留 settings/argo、settings/resource-history、settings/project-quotas/:team_id 现有契约；品牌公开响应仅白名单字段。 |

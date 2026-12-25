@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/telemetry.css">
   <link rel="stylesheet" href="/team-lifecycle.css">
   <link rel="stylesheet" href="/platform-environments.css">
+  <link rel="stylesheet" href="/platform-namespaces.css">
   <link rel="stylesheet" href="/platform-settings.css">
   <link rel="stylesheet" href="/platform-status.css">
   <link rel="stylesheet" href="/platform-audit.css">
@@ -39,6 +40,7 @@
   <script src="/account-devices.js" defer></script>
   <script src="/team-lifecycle.js" defer></script>
   <script src="/platform-environments.js" defer></script>
+  <script src="/platform-namespaces.js" defer></script>
   <script src="/platform-audit.js" defer></script>
   <script src="/platform-status.js" defer></script>
   <script src="/deployment-keys.js" defer></script>
@@ -100,6 +102,7 @@
           <div class="nav-group">
             <h2 class="nav-group-title">平台服务</h2>
             <a class="side-link" href="/admin/environment-types" data-icon="Layers"><span class="side-label">环境类型</span></a>
+            <a class="side-link" href="/admin/namespaces" data-icon="Box"><span class="side-label">命名空间管理</span></a>
             <a class="side-link" href="/admin/reclaims" data-icon="Cloud"><span class="side-label">资源回收站</span></a>
           </div>
           <div class="nav-group">
@@ -350,6 +353,33 @@
         <section class="content-section" data-page="/admin/environment-types" hidden>
           <div class="section-heading"><h1>环境类型</h1><button class="button primary" id="type-add">创建环境类型</button></div>
           <div id="environment-types"></div>
+        </section>
+        <section class="content-section" data-page="/admin/namespaces" hidden>
+          <div class="section-heading"><h1>命名空间管理</h1><button class="button" id="namespace-refresh" type="button" data-icon="RefreshCw">刷新</button></div>
+          <div id="platform-namespaces">
+            <form role="search" class="admin-actions">
+              <input type="search" name="name" aria-label="命名空间名称" placeholder="输入完整的命名空间名称" autocomplete="off" spellcheck="false">
+              <button class="button primary" data-icon="Search">查询</button>
+              <select name="status" aria-label="归属状态"><option value="">全部归属状态</option></select>
+              <button class="button" type="reset" hidden>重置</button>
+            </form>
+            <div id="namespace-result" role="status" hidden></div>
+            <div id="namespace-discovery" class="inline-feedback" role="status" hidden></div>
+            <div id="namespace-list"></div>
+            <dialog class="admin-dialog" aria-labelledby="namespace-action-title">
+              <h2 id="namespace-action-title"></h2>
+              <form class="project-form">
+                <strong id="namespace-target"></strong>
+                <p id="namespace-description"></p>
+                <label class="field">所属团队<select name="team_id" required></select></label>
+                <div class="inline-feedback error" role="alert" hidden></div>
+                <div class="dialog-actions">
+                  <button class="button" type="button">取消</button>
+                  <button class="button" type="submit"></button>
+                </div>
+              </form>
+            </dialog>
+          </div>
         </section>
         <section class="content-section" data-page="/admin/reclaims" hidden>
           <div class="section-heading"><h1>资源回收站</h1><button class="button" id="reclaim-refresh">刷新</button></div>

@@ -1,0 +1,116 @@
+package persistence
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"rock/internal/controlplane/resources"
+	"rock/internal/controlplane/team"
+)
+
+type namespaceFixture []resources.Namespace
+
+func (f namespaceFixture) DiscoverNamespaces(_ context.Context, name string) ([]resources.Namespace, error) {
+	if name == "" {
+		return f, nil
+	}
+	for _, ns := range f {
+		if ns.Name == name {
+			return []resources.Namespace{ns}, nil
+		}
+	}
+	return nil, resources.ErrChanged
+}
+
+func TestIndependentNamespaceGrant(t *testing.T) {
+	s := envTest(t)
+	ctx := t.Context()
+	other := uuid.MustParse(seedTeam(t, s.db, "other", team.TeamStatusActive).ID)
+	uid := uuid.New()
+	api := namespaceFixture{{Name: "standalone", UID: uid}, {Name: "rock", UID: uuid.New(), Reserved: true}, {Name: "closing", UID: uuid.New(), Protected: true}}
+	get := func(api NamespaceDiscovery, status string) NamespaceAccess {
+		t.Helper()
+		inv, err := s.NamespaceInventory(ctx, s.admin, api, "standalone")
+		require.NoError(t, err)
+		require.Len(t, inv.Items, 1)
+		row := inv.Items[0]
+		require.Equal(t, status, row.Status)
+		require.Empty(t, row.EnvironmentID)
+		return row
+	}
+	_, err := s.NamespaceInventory(ctx, s.member, api, "")
+	require.ErrorIs(t, err, team.ErrPlatformRoleRequired)
+	_, err = s.GrantExternalNamespace(ctx, actorEnv(s.member), api, "standalone", uid, s.tid)
+	require.ErrorIs(t, err, team.ErrPlatformRoleRequired)
+	for _, ns := range api[1:] {
+		_, err = s.GrantExternalNamespace(ctx, actorEnv(s.admin), api, ns.Name, ns.UID, s.tid)
+		require.ErrorIs(t, err, ErrEnvironmentConflict)
+	}
+	get(api, "available")
+	a := actorEnv(s.admin)
+	receipt, err := s.GrantExternalNamespace(ctx, a, api, "standalone", uid, s.tid)
+	require.NoError(t, err)
+	row := get(api, "assigned")
+	require.Equal(t, s.tid.String(), row.TeamID)
+	require.NotEmpty(t, row.TeamName)
+	grant, err := s.CreationGrant(ctx, s.tid, "standalone")
+	require.NoError(t, err)
+	require.Nil(t, grant.Environment)
+	require.Equal(t, grant.Revision.String(), row.Revision)
+	_, err = s.CreationGrant(ctx, other, "standalone")
+	require.ErrorIs(t, err, resources.ErrDenied)
+	_, err = s.GrantExternalNamespace(ctx, actorEnv(s.admin), api, "standalone", uid, other)
+	require.ErrorIs(t, err, ErrEnvironmentConflict)
+	_, err = s.RevokeExternalNamespace(ctx, actorEnv(s.member), "standalone", grant.Revision)
+	require.ErrorIs(t, err, team.ErrPlatformRoleRequired)
+	get(namespaceFixture{{Name: "standalone", UID: uuid.New()}}, "stale")
+	get(nil, "unknown")
+	revoke := actorEnv(s.admin)
+	result, err := s.RevokeExternalNamespace(ctx, revoke, "standalone", grant.Revision)
+	require.NoError(t, err)
+	again, err := s.GrantExternalNamespace(ctx, a, api, "standalone", uid, s.tid)
+	require.NoError(t, err)
+	require.Equal(t, receipt, again)
+	get(api, "available")
+	_, err = s.GrantExternalNamespace(ctx, actorEnv(s.admin), api, "standalone", uid, other)
+	require.NoError(t, err)
+	_, err = s.RevokeExternalNamespace(ctx, actorEnv(s.admin), "standalone", grant.Revision)
+	require.ErrorIs(t, err, ErrEnvironmentConflict)
+	again, err = s.RevokeExternalNamespace(ctx, revoke, "standalone", grant.Revision)
+	require.NoError(t, err)
+	require.Equal(t, result, again)
+	require.Equal(t, other.String(), get(api, "assigned").TeamID)
+	var count int64
+	require.NoError(t, s.db.Model(&environmentEvent{}).Where("namespace=? AND namespace_uid=? AND team_id=? AND phase='succeeded'", "standalone", uid, s.tid).Count(&count).Error)
+	require.EqualValues(t, 2, count)
+}
+
+func TestIndependentNamespaceExcludesManaged(t *testing.T) {
+	s := envTest(t)
+	ctx := t.Context()
+	api := namespaceFixture{{Name: "demo-dev", UID: s.f.uid}}
+	env, err := s.Create(ctx, actorEnv(s.member), s.tid, s.dev, "")
+	require.NoError(t, err)
+	grants, err := s.NamespaceGrants(ctx, s.tid)
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	_, err = s.RevokeExternalNamespace(ctx, actorEnv(s.admin), "demo-dev", grants[0].Revision)
+	require.ErrorIs(t, err, ErrEnvironmentConflict)
+	for _, status := range []string{"managed", "pending"} {
+		inv, err := s.NamespaceInventory(ctx, s.admin, api, "")
+		require.NoError(t, err)
+		require.Len(t, inv.Items, 1)
+		require.Equal(t, status, inv.Items[0].Status)
+		require.Equal(t, env.ObjectID.String(), inv.Items[0].EnvironmentID)
+		require.Equal(t, "demo-dev", inv.Items[0].EnvironmentName)
+		_, err = s.GrantExternalNamespace(ctx, actorEnv(s.admin), api, "demo-dev", s.f.uid, s.tid)
+		require.ErrorIs(t, err, ErrEnvironmentConflict)
+		if status == "managed" {
+			_, err = s.Retire(ctx, actorEnv(s.member), s.tid, env.ObjectID, 1, "demo-dev")
+			require.NoError(t, err)
+		}
+	}
+	require.Zero(t, s.f.deletes)
+}

@@ -8,11 +8,8 @@ dir=dev/k3s/environments
 [[ $(kubectl get crd workflows.argoproj.io -o 'jsonpath={.metadata.labels.rock\.dev/purpose}') == local-k3s-development ]]
 manifest=.local/k3s/argo/namespace-install.yaml
 printf '%s  %s\n' e8bec874f49963a5e22ab6d0613eab0493f06f0e76bac63d52938d4a7102fcb8 "$manifest" | sha256sum -c -
-targets=(rock-test rock-staging)
-if [[ $# != 0 ]]; then
-  [[ $# == 1 && $1 == staging-r5 ]]
-  targets=(rock-staging-r5)
-fi
+[[ $# == 0 || ( $# == 1 && $1 == staging-r5 ) ]]
+targets=(rock-staging-r5)
 for ns in rock-local-cd "${targets[@]}"; do
   if [[ -z $(kubectl get ns "$ns" --ignore-not-found -o name) ]]; then
     kubectl create ns "$ns" --dry-run=client -o json |
@@ -41,9 +38,6 @@ for ns in "${targets[@]}"; do
           secret("rock-secret";{"credential-keyring.json":({active_key_id:"v1",keys:{v1:$key},idempotency_key:$idem}|tojson)})]}' | k create -f -
   fi
   k get secret rock-mariadb-auth rock-secret -o name
-  if [[ $ns != rock-staging-r5 && -z $(k get cm rock-resources --ignore-not-found -o name) ]]; then
-    k create configmap rock-resources --from-literal='namespaces.json=[]'
-  fi
   k apply -f "$dir/target.yaml"
   k create rolebinding rock-local-helm --role=rock-local-helm --serviceaccount="rock-local-cd:$ns" --dry-run=client -o yaml | k apply -f -
   cdctl() { kubectl -n rock-local-cd "$@"; }

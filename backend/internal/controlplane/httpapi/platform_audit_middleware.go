@@ -102,7 +102,7 @@ func recordedInTransaction(path string) bool {
 	switch path {
 	case "/v1/auth/login", "/v1/auth/initial-password", "/v1/auth/logout", "/v1/me/password",
 		"/v1/admin/settings/general", "/v1/admin/settings/security", "/v1/admin/settings/retention",
-		"/v1/admin/settings/resource-history":
+		"/v1/admin/settings/resource-history", "/v1/admin/namespace-grants/:namespace":
 		return true
 	}
 	return strings.HasPrefix(path, "/v1/admin/users") || strings.HasPrefix(path, "/v1/me/sessions")

@@ -40,17 +40,22 @@ func TestNamespaceDiscovery(t *testing.T) {
 		case "/api/v1/namespaces?limit=100":
 			io.WriteString(w, `{"items":[`+activeNS+`],"metadata":{"continue":"a+b"}}`)
 		case "/api/v1/namespaces?limit=100&continue=a%2Bb":
-			io.WriteString(w, `{"items":[`+strings.Replace(activeNS, "Active", "Terminating", 1)+`]}`)
+			io.WriteString(w, `{"items":[`+strings.NewReplacer("Active", "Terminating", "dev", "retiring").Replace(activeNS)+`]}`)
 		case nsPath:
 			io.WriteString(w, activeNS)
 		default:
 			w.WriteHeader(403)
 		}
 	})
+	writeFixture(t, filepath.Join(r.serviceAccount, "namespace"), "rock")
 	for _, name := range []string{"", "dev"} {
 		rows, err := r.DiscoverNamespaces(t.Context(), name)
 		require.NoError(t, err)
-		require.Equal(t, []Namespace{{Name: "dev", UID: uuid.MustParse(nsUID)}}, rows)
+		want := []Namespace{{Name: "dev", UID: uuid.MustParse(nsUID)}}
+		if name == "" {
+			want = append(want, Namespace{Name: "retiring", UID: uuid.MustParse(nsUID), Protected: true})
+		}
+		require.Equal(t, want, rows)
 	}
 	_, err := r.DiscoverNamespaces(t.Context(), "prod")
 	require.ErrorIs(t, err, ErrRBAC)
@@ -76,9 +81,11 @@ func TestNamespaceDiscoveryWithLocalAdmin(t *testing.T) {
 	_, err := r.DiscoverNamespaces(t.Context(), "")
 	require.ErrorIs(t, err, ErrRBAC)
 	writeFixture(t, path, "dev\n")
-	rows, err := r.DiscoverNamespaces(t.Context(), "")
+	_, err = r.DiscoverNamespaces(t.Context(), "")
+	require.ErrorIs(t, err, ErrRBAC)
+	rows, err := r.DiscoverNamespaces(t.Context(), "dev")
 	require.NoError(t, err)
-	require.Equal(t, []Namespace{{Name: "dev", UID: uuid.MustParse(nsUID)}}, rows)
+	require.Equal(t, []Namespace{{Name: "dev", UID: uuid.MustParse(nsUID), Reserved: true}}, rows)
 	_, err = r.DiscoverNamespaces(t.Context(), "prod")
 	require.ErrorIs(t, err, ErrRBAC)
 	require.EqualValues(t, 1, localReads.Load())

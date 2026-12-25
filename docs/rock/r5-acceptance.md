@@ -41,5 +41,5 @@
 ## 执行次序
 
 1. 每批执行 python3 docs/rock/plan.py、git diff --check、make frontend-build 和相关浏览器、Go 测试；共享契约另跑 go -C backend test ./...、竞态检查及 vet。迁移不能仅用单元测试库验收。
-2. 开发环境用 bash dev/k3s/environments/run.sh test。检查 Chart lint、打包契约、实际镜像、readyz、页面及资源。破坏性用例只在自建隔离命名空间，不修改常驻的业务环境。
-3. [发布流程](releases/README.md)：验证 main，首个候选 v0.5.0-rc.1，核对公开附件、Chart、镜像及源码标签；每个 RC 由本机 Argo 在 rock-staging 使用公开制品复测并做隔离新装。记录结果，正式发布单独确认。本轮不自动打标签。
+2. 开发环境只升级 rock-r5 中现有的 Helm 发布，使用本地镜像摘要及开发版 Chart，保留原数据库和配置。检查 Chart lint、打包契约、实际镜像、readyz、页面及资源。破坏性用例只在自建隔离命名空间，不修改常驻的业务环境。
+3. [发布流程](releases/README.md)：验证 main，首个候选 v0.5.0-rc.1，核对公开附件、Chart、镜像及源码标签；每个 RC 由本机 Argo 在 rock-staging-r5 使用公开制品复测并做隔离新装。记录结果，正式发布单独确认。本轮不自动打标签。

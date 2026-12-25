@@ -4,29 +4,26 @@ Rock uses the developer machine's local K3s for real Kubernetes integration test
 
 ## Persistent test and staging
 
-Local Linux/amd64 only. Requires the development Argo Workflows v4.1.8 CRDs and pinned `.local/k3s/argo/namespace-install.yaml`, Docker, the loopback registry on port 15002, kubectl, jq, OpenSSL, and Linux binaries `helm` (3.18.6) and `crane` in `.local/k3s/tools`. Use a private machine with enforced NetworkPolicy, a default StorageClass and trusted administrators. Do not grant users or business CI permission to submit or edit workflows in `rock-local-cd`: its separate namespaced controller runs Helm with write access to the two test installations.
+Local Linux/amd64 only. Requires the development Argo Workflows v4.1.8 CRDs and pinned `.local/k3s/argo/namespace-install.yaml`, Docker, the loopback registry on port 15002, kubectl, jq, OpenSSL, and Linux binaries `helm` (3.18.6) and `crane` in `.local/k3s/tools`. Use a private machine with enforced NetworkPolicy, a default StorageClass and trusted administrators. Do not grant users or business CI permission to submit or edit workflows in `rock-local-cd`: its separate namespaced controller runs Helm for the release checks. The two running installations are `rock-r5` (local development, Helm) and `rock-staging-r5` (published RCs, Argo). Keep `rock`, `rock-rc`, `rock-test` and `rock-staging` parked at zero replicas, including their database workloads. Do not uninstall them or delete PVCs, keys or Helm history.
 
 ```bash
 export KUBECONFIG=$HOME/.kube/config
 bash dev/k3s/environments/bootstrap.sh
 bash dev/k3s/environments/run.sh setup
-bash dev/k3s/environments/run.sh test
 bash dev/k3s/environments/run.sh staging
-bash dev/k3s/environments/grant.sh rock-test
-bash dev/k3s/environments/grant.sh rock-staging
 kubectl -n rock-local-cd get wf,cronwf
 ```
 
-`test` snapshots the working tree image and packaged chart. `staging` uses only published RCs, starting at the newest and then advancing in numerical order. CronWorkflow `rock-rc-check` checks GitHub Releases every ten minutes. It compares the OCI Chart and GitHub archive checksums to `SHA256SUMS`, matches the server image configuration to the verified offline archive, pins the registry digest, then runs Helm and checks readiness, pages, static assets and anonymous access. No new RC means smoke checks only. Inspect `kubectl -n rock-local-cd logs <workflow-pod> -c main` after failures; rerun `staging` to check immediately. Rerun `setup` when changing the runner. Keep the local registry available after restarts.
+`staging` uses only published RCs, starting at the newest and then advancing in numerical order. CronWorkflow `rock-rc-check` checks GitHub Releases every ten minutes. It compares the OCI Chart and GitHub archive checksums to `SHA256SUMS`, matches the server image configuration to the verified offline archive, pins the registry digest, then runs Helm and checks readiness, pages, static assets and anonymous access. No new RC means smoke checks only. Inspect `kubectl -n rock-local-cd logs <workflow-pod> -c main` after failures; rerun `staging` to check immediately. Rerun `setup` when changing the runner. Keep the local registry available after restarts.
 
-These dedicated environments use `--reset-values` with separate bundled databases, PVCs and keys. Bootstrap does not rotate secrets. Run grants only after the first successful installation. For schema 55 and later the script prepares only the local Rock ServiceAccount, without Secrets, Pod logs or Headlamp credentials. In `/admin/namespaces`, search by the exact name `rock-test` or `rock-staging` and assign it to a business team. Older releases use the legacy ConfigMap, retained on the first upgrade for import. Keep access on loopback and change the initial password on first login. Use separate terminals and restart port forwards after Pod replacement:
+Develop against `rock-r5` with a local image pinned by digest and a development-version Chart. Upgrade the existing release with its own database, keys and Helm values. Never run a development snapshot in the acceptance environment. The `rock-staging` WorkflowTemplate name is stable; its service account, mutex and TARGET refer to `rock-staging-r5`. Use separate terminals and restart port forwards after Pod replacement:
 
 ```bash
-kubectl -n rock-test port-forward --address 127.0.0.1 svc/rock-server 18094:80
-kubectl -n rock-staging port-forward --address 127.0.0.1 svc/rock-server 18095:80
+kubectl -n rock-r5 port-forward --address 127.0.0.1 svc/rock-server 18096:80
+kubectl -n rock-staging-r5 port-forward --address 127.0.0.1 svc/rock-server 18098:80
 ```
 
-Use `http://127.0.0.1:18094` for test and `http://localhost:18095` for staging. These are intentionally different cookie hosts. Never expose the ports to the LAN. The disposable drills below are separate from these installations.
+Use `http://127.0.0.1:18096` for test and `http://localhost:18098` for staging. These are intentionally different cookie hosts. Never expose the ports to the LAN. The disposable drills below are separate from these installations.
 
 On fresh schema 56+ disposable resource drills, `ROCK_DRILL_RESOURCES=1 ROCK_DRILL_WORKSPACE=1` also exercises creation. The drill temporarily grants `create` on the ten supported types within the disposable namespace. All ten Form templates must pass Kubernetes dry-run. Only ConfigMaps and a Service are persisted via Form, JSON and YAML. The drill checks missing, changed and replayed receipts, conflict handling and UID navigation. Admin and developer each create a ConfigMap; release manager and viewer must receive 403 on both endpoints. The drill removes its extra binding before revocation checks.
 
@@ -34,9 +31,9 @@ For builds with native Kubernetes wide tables, also set `ROCK_DRILL_WIDE=1`. Thi
 
 ### External grants on the development host
 
-The restricted Argo installer uses `rbac.create=false`. On this development K3s only, a platform administrator separately granted the `rock-server` SAs in `rock-test` and `rock-staging` full cluster control. This includes Secrets and writes outside those namespaces. Treat anyone able to modify these workloads or start Pods under these SAs as a cluster administrator. These grants are **not** prerequisites for tests, and the Rock namespace and log policies still apply.
+The restricted Argo installer uses `rbac.create=false`. The old `rock-test` and `rock-staging` server cluster-admin bindings have been removed. Do not recreate them, even when restoring an old release. The development installation uses Chart-managed permissions.
 
-Helm, Argo and the test scripts do not manage these grants. Before reusing a namespace or removing the exception, verify the binding subjects and revoke with `kubectl delete clusterrolebinding rock-test-server-cluster-admin rock-staging-server-cluster-admin`. Uninstalling a release alone does not revoke access. Never grant these privileges to `default`, the test runner or a disposable drill.
+A Helm release can still be listed as deployed after scaling to zero. Verify the running set using `kubectl get deploy,sts -A` and check that all retained PVCs remain bound.
 
 ## Development identities
 
@@ -124,7 +121,7 @@ To test real first login separately, run `ROCK_DRILL_FIRST_LOGIN=1 bash dev/k3s/
 
 Use the local K3s, Chromium and loopback registry as above. Mirror the v0.3.0 server, Headlamp and fault fixture as in the R3 drill. Package the candidate and build its matching server under a separate tag in `localhost:15002/rock-dev/rock-server`. Use local registry digests. Run each command separately. The upgrade starts with a real Headlamp reader, diagnoses the fault, upgrades without the proxy and revokes the trial identity before repeating the same diagnosis natively.
 
-For builds **after** RC.2 set `ROCK_DRILL_WORKSPACE=1` to require the Events directory entry, UID navigation and four-role event tests. Set `ROCK_DRILL_SCREENSHOTS` to a private directory for failure and recovery screenshots. After granting the local test reader, `bash dev/k3s/environments/check-events.sh` separately creates a temporary Deployment in `rock-test`, uses kubectl impersonation of its existing `rock-server` SA to correlate events with Pod UIDs and readiness, and deletes the Deployment. This probe does not use the browser or change accounts, database, or RBAC.
+For builds **after** RC.2 set `ROCK_DRILL_WORKSPACE=1` to require the Events directory entry, UID navigation and four-role event tests. Set `ROCK_DRILL_SCREENSHOTS` to a private directory for failure and recovery screenshots.
 
 ```bash
 export ROCK_DRILL_RESOURCES=1 ROCK_SERVER_DIGEST=sha256:...

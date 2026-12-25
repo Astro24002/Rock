@@ -33,7 +33,7 @@ func TestNamespaceCreateDeleteFence(t *testing.T) {
 			var n namespace
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&n))
 			assert.Equal(t, "demo-dev", n.Metadata.Name)
-			assert.Equal(t, op.String(), n.Metadata.Labels[operationLabel])
+			assert.Equal(t, op.String(), n.Metadata.Labels[OperationLabel])
 			w.WriteHeader(201)
 			fmt.Fprintf(w, `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"demo-dev","uid":"%s","labels":{"rock.dev/creation-operation":"%s"}},"status":{"phase":"Active"}}`, uid, op)
 		case "DELETE":

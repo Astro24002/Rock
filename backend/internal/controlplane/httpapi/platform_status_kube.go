@@ -183,7 +183,7 @@ func (k *statusCluster) permissions(ctx context.Context) []platformPermission {
 		}
 	}
 	add("self", "", "pods pods/log", "get")
-	add("cluster", "", "namespaces", "get create delete")
+	add("cluster", "", "namespaces", "get list create delete")
 	add("all", "", "pods/log", "get")
 	add("all", "", "pods endpoints events serviceaccounts configmaps services persistentvolumeclaims", "get list watch")
 	add("all", "", "configmaps persistentvolumeclaims", "create")

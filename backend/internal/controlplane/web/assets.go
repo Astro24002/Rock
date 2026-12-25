@@ -79,7 +79,7 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/artifact-catalog.js", serve("artifact-catalog.js", "text/javascript; charset=utf-8"))
 	router.GET("/applications.js", serve("applications.js", "text/javascript; charset=utf-8"))
 	router.GET("/runtime.js", serve("runtime.js", "text/javascript; charset=utf-8"))
-	for _, name := range []string{"discovery", "telemetry", "team-lifecycle", "platform-environments", "platform-settings", "platform-status", "platform-audit"} {
+	for _, name := range []string{"discovery", "telemetry", "team-lifecycle", "platform-environments", "platform-namespaces", "platform-settings", "platform-status", "platform-audit"} {
 		router.GET("/"+name+".js", serve(name+".js", "text/javascript; charset=utf-8"))
 		router.GET("/"+name+".css", serve(name+".css", "text/css; charset=utf-8"))
 	}

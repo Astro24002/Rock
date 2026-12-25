@@ -16,7 +16,7 @@
 2. 在仓库根目录执行 `gh workflow run release.yml --ref main -f mode=verify`。检查 Actions 日志、下载附件并运行 `sha256sum -c SHA256SUMS`。试跑不能替代升级演练和发布授权。
 3. 先在已审核的 `main` 提交上创建 `vX.Y.Z-rc.1` 标签并只推送该标签。版本和说明文件名都要包含 `-rc.1`，且提交必须属于 `origin/main` 的历史。不要移动或重复使用发布标签。按 [SemVer 2.0 §9、§11](https://semver.org/spec/v2.0.0.html) 使用独立数字标识符，确保 `rc.2 < rc.10`。`rc1` 也合法，但作为单个非数字标识符按字典序比较，不是 Rock 的发布格式。
 4. 确认 GitHub Release、三个附件和两个 GHCR 包均可访问。新包需单独检查可见性。没有 `latest` 镜像依赖；核对明确的版本。
-5. 每次 RC 发布后检查[本机 K3s Argo 预发布验收](../../../dev/k3s/README.md#persistent-test-and-staging)，核对 `rock-staging` 实际版本、镜像摘要和冒烟结果。`rock-test` 使用源码构建，不能替代此检查。
+5. 每次 RC 发布后检查[本机 K3s Argo 预发布验收](../../../dev/k3s/README.md#persistent-test-and-staging)，核对 `rock-staging-r5` 实际版本、镜像摘要和冒烟结果。`rock-r5` 使用源码构建，不能替代此检查。
 
 ```bash
 # 下列只读命令以已发布的 0.3.0 为例

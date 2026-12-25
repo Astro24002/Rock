@@ -54,7 +54,9 @@ helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.1 --namesp
 
 ## Kubernetes 资源管理
 
-**[v0.5.0-rc.1 预发布版](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.1)：** 平台管理员授权环境类型，团队管理员创建环境时由 Rock 创建唯一关联的 Namespace。删除环境只撤销访问，平台管理员需另行预检并确认回收。已移除 Headlamp 和手工分配入口。[候选版 Chart](charts/rock/README.md#服务账号和权限) 默认授予集群范围的 Namespace 删除及工作负载写权限，仅适用于受控集群。升级前先[核对历史授权](docs/rock/r5-acceptance.md)。
+**[v0.5.0-rc.2 预发布版](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.2)：** 平台管理员授权环境类型，团队管理员创建环境时由 Rock 创建唯一关联的 Namespace。删除环境只撤销访问，平台管理员需另行预检并确认回收。已移除 Headlamp。[候选版 Chart](charts/rock/README.md#服务账号和权限) 默认授予集群范围的 Namespace 删除及工作负载写权限，仅适用于受控集群。升级前先[核对历史授权](docs/rock/r5-acceptance.md)。
+
+**RC.2 新增：** 进入 **平台管理 → 平台服务 → 命名空间管理**，可将不属于环境的已有 Namespace 单独授权给一个团队。沿用团队角色，不创建交付环境，解除授权不会删除 Namespace 或其中的资源。
 
 **以下为 v0.4.1 正式版行为。**
 

@@ -8,11 +8,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"rock/internal/controlplane/namespaceops"
 )
 
 type Namespace struct {
-	Name string    `json:"name"`
-	UID  uuid.UUID `json:"uid"`
+	Name      string    `json:"name"`
+	UID       uuid.UUID `json:"uid"`
+	Reserved  bool      `json:"-"`
+	Protected bool      `json:"-"`
 }
 
 // Exact lookup works even when the SA can get only named namespaces, not list them.
@@ -28,6 +31,8 @@ func (r *Reader) DiscoverNamespaces(ctx context.Context, name string) ([]Namespa
 	}
 	defer c.client.CloseIdleConnections()
 	defer clear(c.token)
+	local, _ := os.ReadFile(r.serviceAccount + "/namespace")
+	installation := strings.TrimSpace(string(local))
 	const path = "/api/v1/namespaces?limit=100"
 	next := path
 	result := []Namespace{}
@@ -38,15 +43,8 @@ func (r *Reader) DiscoverNamespaces(ctx context.Context, name string) ([]Namespa
 		}
 		if name == "" {
 			if err := c.get(ctx, next, "application/json", &list); err != nil {
-				// A namespaced admin binding permits GET on its own namespace, not a cluster list.
-				if err != ErrRBAC || page != 0 {
-					return nil, err
-				}
-				local, readErr := os.ReadFile(r.serviceAccount + "/namespace")
-				name = strings.TrimSpace(string(local))
-				if readErr != nil || len(name) > 63 || !namespaceName.MatchString(name) {
-					return nil, err
-				}
+				// Do not report partial inventory as a successful cluster-wide list.
+				return nil, err
 			}
 		}
 		if name != "" {
@@ -67,14 +65,12 @@ func (r *Reader) DiscoverNamespaces(ctx context.Context, name string) ([]Namespa
 			if m.UID == uuid.Nil || len(m.Name) > 63 || !namespaceName.MatchString(m.Name) {
 				return nil, ErrUnavailable
 			}
-			if m.DeletionTimestamp == nil && item.Status.Phase == "Active" {
-				result = append(result, Namespace{Name: m.Name, UID: m.UID})
-			}
+			_, created := m.Labels[namespaceops.OperationLabel]
+			result = append(result, Namespace{Name: m.Name, UID: m.UID,
+				Reserved:  namespaceops.CheckName(m.Name, installation) != nil,
+				Protected: created || m.DeletionTimestamp != nil || item.Status.Phase != "Active"})
 		}
 		if list.Metadata.Continue == "" {
-			if name != "" && len(result) == 0 {
-				return nil, ErrChanged
-			}
 			return result, nil
 		}
 		next = path + "&continue=" + url.QueryEscape(list.Metadata.Continue)

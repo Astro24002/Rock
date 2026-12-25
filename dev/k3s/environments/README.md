@@ -16,13 +16,13 @@ image and schedule before resuming. Setup changes the cluster; it does not back
 up either environment. Manual submissions check the template's
 `rock.dev/runner-sha256` against the local `deploy.py` to catch stale runners.
 
-- `bash dev/k3s/environments/run.sh test` builds the working tree and gives
-  `rock-test` a private snapshot of the local chart and a pinned image digest.
+- Development uses the existing `rock-r5` Helm release. `run.sh test` without
+  a legacy migration approval stops before accessing `rock-test`.
 - `bash dev/k3s/environments/run.sh staging` uses only verified published RCs
-  in `rock-staging`. It selects the newest RC on first install and then the next
+  in `rock-staging-r5`. It selects the newest RC on first install and then the next
   numerical RC. No newer RC means smoke checks only. An approval cannot select
   or skip an RC.
-- Both use a bundled database, separate Helm release `rock` in each namespace,
+- Acceptance uses a bundled database, Helm release `rock`,
   and `rbac.create=false`. The installer cannot grant cluster permissions.
   Do not grant it additional RBAC, database access or a shared admin token.
   Review the [Chart's permission limits](../../../charts/rock/README.md#服务账号和权限).
@@ -43,7 +43,7 @@ kubectl -n rock-staging-r5 port-forward --address 127.0.0.1 svc/rock-server 1809
 This directs the local schedule to `rock-staging-r5` (http://localhost:18098),
 with its own namespaced installer, keys and storage. Pause scheduling until the
 first run succeeds. No data, RBAC or secrets are copied from `rock-staging`.
-Use `setup staging-r5` for subsequent runner updates to retain this target.
+Both `setup` and `setup staging-r5` retain this target. The legacy `--approve-r5` commands below are for separately authorized historical migrations only, not routine deployment. Never start parked databases as part of an acceptance run.
 
 Use a manual submission for each environment. Cron has no approval and cannot
 perform the first R5 install or cross from an earlier schema. With no Helm

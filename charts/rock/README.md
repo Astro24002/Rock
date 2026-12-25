@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.5.0-rc.1 预发布版**（[Chart.yaml](Chart.yaml)，Schema 64）。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
+本文对应 **v0.5.0-rc.2 预发布版**（[Chart.yaml](Chart.yaml)，Schema 64）。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
 
 使用历史包时按对应标签的说明安装：[v0.4.0](https://github.com/Astro24002/Rock/blob/v0.4.0/charts/rock/README.md)、[v0.4.1](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)。不要混用不同版本的 Chart、镜像和 values。
 
@@ -27,7 +27,7 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 使用预发布包时，先下载 Chart，后续安装使用默认的同版本服务镜像：
 
 ```bash
-VERSION=0.5.0-rc.1
+VERSION=0.5.0-rc.2
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
 IMAGE=ghcr.io/astro24002/rock-server
@@ -265,7 +265,7 @@ rbac:
 
 **默认权限上限。** [模板](templates/rbac.yaml)使用命名空间和发布名组成前缀，截断后追加两者的摘要以避免重名。角色不引用内置 `admin` 或 `cluster-admin`，无通配符。安装账号需有权创建并绑定所列权限。先核查同名资源归属和 SA 上已有的所有绑定；停用 Chart 的 RBAC 不撤销外部授权。系统运行状态通过 SelfSubjectAccessReview 检查能力，不要用实际删除来探测权限。
 
-- 集群：Namespace 的 `get/create/delete`，SelfSubjectAccessReview 的 `create`，IngressClass 的 `get/list`。不管理节点、PV、CRD、配额或 RBAC，不授予终端执行权限。
+- 集群：Namespace 的 `get/list/create/delete`（RC.2 比 RC.1 新增 `list`，供平台管理员查看集群清单；外部管理 RBAC 时若仅有 `get`，可按完整名称精确查询），SelfSubjectAccessReview 的 `create`，IngressClass 的 `get/list`。不管理节点、PV、CRD、配额或 RBAC，不授予终端执行权限。
 - 所有命名空间：Pod 日志 `get`，Pod、事件、ServiceAccount、工作负载、服务及端点等按模板读取。可创建 PVC、ConfigMap、Service、Deployment、DaemonSet、StatefulSet、Job、CronJob、Ingress；仅对 Service、Deployment、Ingress 额外授予 `patch`。权限也覆盖安装、系统和第三方空间。
 - 回收盘点另需列出 Role、RoleBinding、ResourceQuota、Lease 等命名空间资源，仅用于清点，不允许管理这些对象。默认不授予 Secret 读取。
 

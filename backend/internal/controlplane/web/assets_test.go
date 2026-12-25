@@ -39,7 +39,7 @@ func TestConsoleDirectLinks(t *testing.T) {
 	Register(router)
 	for _, path := range []string{
 		"/workbench", "/releases", "/runtime", "/observability", "/team/discovery", "/team/environments",
-		"/artifacts", "/applications", "/team/artifacts", "/team/workflows", "/admin/environment-types", "/admin/reclaims", "/team/overview", "/team/members", "/team/credentials",
+		"/artifacts", "/applications", "/team/artifacts", "/team/workflows", "/admin/environment-types", "/admin/namespaces", "/admin/reclaims", "/team/overview", "/team/members", "/team/credentials",
 		"/admin", "/admin/status", "/admin/users", "/admin/teams", "/admin/settings", "/projects", "/projects/detail", "/workspaces", "/environments",
 		"/settings/models", "/settings/credentials", "/settings/ssh-keys", "/settings/identity",
 		"/system/status", "/system/commands", "/system/requests",
@@ -75,7 +75,7 @@ func TestConsoleDirectLinks(t *testing.T) {
 			t.Errorf("unknown path %s must remain 404, got %d", path, response.Code)
 		}
 	}
-	for _, path := range []string{"/navigation.js", "/app.js"} {
+	for _, path := range []string{"/navigation.js", "/app.js", "/platform-namespaces.js"} {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusOK || !strings.HasPrefix(response.Header().Get("Content-Type"), "text/javascript") {

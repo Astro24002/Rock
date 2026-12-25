@@ -17,12 +17,13 @@ assert.equal(installation.metadata.labels['rock.dev/purpose'],'local-helm-drill'
 const base = 'http://' + get('service','rock-server','-n',ns).spec.clusterIP + '/v1'
 let team, root
 const headers = {origin:process.env.ROCK_DRILL_ORIGIN, 'X-Rock-CSRF':'1','Content-Type':'application/json'}
-async function api(path, method='GET', body, status=200) {
+async function api(path, method='GET', body, status=200, errorCode) {
   const h = {...headers,'Idempotency-Key':randomUUID()}
   if (root && path.startsWith(root+'/')) h['X-Active-Team-Id']=team
   const response = await fetch(base+path,{method,headers:h,redirect:'error',signal:AbortSignal.timeout(30000),body:JSON.stringify(body)})
   const data = await response.json()
   assert.equal(response.status,status,path+' '+response.status+' '+data.error?.code)
+  if (errorCode) assert.equal(data.error?.code,errorCode,path)
   if (path === '/auth/login') headers.cookie = response.headers.get('set-cookie').split(';')[0]
   return data.data
 }
@@ -63,6 +64,62 @@ assert.equal(saved.components[0].project_id,project.id)
 assert.equal(saved.components[0].template.port,8080)
 assert.equal(app.version,1)
 console.log('PASS: explicit team membership, project and versioned application')
+
+async function checkExternalNamespace() {
+  const name = 'drill-external-'+randomUUID()
+  const grant = '/admin/namespace-grants/'+name
+  const namespaces = root+'/resources/namespaces'
+  const configmaps = namespaces+'/'+name+'/configmaps'
+  const before = await api(root+'/delivery')
+  // Only the successful create response can authorize cleanup, never a lookup by name.
+  const fixture = JSON.parse(kubectl('create','namespace',name,'-o','json')).metadata
+  assert.equal(fixture.name,name)
+  assert.ok(fixture.uid)
+  try {
+    const marker = JSON.parse(kubectl('create','configmap','grant-check','-n',name,'--from-literal=drill=1','-o','json')).metadata
+    async function checkGrant(status) {
+      const result = await api('/admin/namespaces?name='+name)
+      assert.equal(result.discovery,'ok')
+      assert.equal(result.items.length,1)
+      const [row] = result.items
+      assert.equal(row.name,name)
+      assert.equal(row.uid,fixture.uid)
+      assert.equal(row.source,'external')
+      assert.equal(row.status,status)
+      assert.equal(row.team_id,status==='assigned' ? team : undefined)
+      assert.equal(row.environment_id,undefined)
+      assert.deepEqual(await api(root+'/delivery'),before)
+      assert.equal((await api(namespaces)).includes(name),status==='assigned')
+      if (status==='available') await api(configmaps,'GET',undefined,403,'RESOURCE_ACCESS_DENIED')
+      return row
+    }
+    const list = await api('/admin/namespaces')
+    assert.equal(list.discovery,'ok')
+    assert.ok(list.items.some(item=>item.name===name && item.uid===fixture.uid))
+    await checkGrant('available')
+    await api(grant,'PUT',{uid:randomUUID(),team_id:team},409)
+    await api(grant,'PUT',{uid:fixture.uid,team_id:team})
+    const {revision} = await checkGrant('assigned')
+    assert.ok(revision)
+    await api(grant,'DELETE',{revision:randomUUID()},409)
+    const {items} = await api(configmaps)
+    assert.ok(items.some(item=>item.name===marker.name && item.uid===marker.uid))
+    await api(grant,'DELETE',{revision})
+    await checkGrant('available')
+    const live = get('namespace',name)
+    assert.equal(live.metadata.uid,fixture.uid)
+    assert.equal(live.metadata.deletionTimestamp,undefined)
+    assert.equal(live.status.phase,'Active')
+    assert.equal(get('configmap',marker.name,'-n',name).metadata.uid,marker.uid)
+  } finally {
+    execFileSync('kubectl',['--request-timeout=15s','delete','--raw','/api/v1/namespaces/'+name,'-f','-'], {
+      input: JSON.stringify({kind:'DeleteOptions',apiVersion:'v1',preconditions:{uid:fixture.uid}})
+    })
+  }
+  console.log('PASS: external namespace grant, resource access and revoke without environment creation or Kubernetes deletion',name)
+}
+await checkExternalNamespace()
+
 const name = slug+'-dev'
 assert.equal(kubectl('get','ns',name,'--ignore-not-found','-o','name'),'')
 await api('/admin/environment-types','POST',{slug,name:slug,scope:'teams',team_ids:[team],note:'R5 drill'},201)

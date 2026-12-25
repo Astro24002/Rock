@@ -54,7 +54,9 @@ New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an exte
 
 ## Kubernetes resource management
 
-**[v0.5.0-rc.1 pre-release](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.1):** Platform admins grant environment types. Creating an environment creates one dedicated namespace. Removing the environment revokes access; reclaiming the namespace requires a separate platform admin review and confirmation. Headlamp and manual namespace assignment are removed. The [RC Chart](charts/rock/README.md#服务账号和权限) grants cluster-wide namespace deletion and workload writes by default. Use a controlled cluster and [review legacy grants](docs/rock/r5-acceptance.md) before upgrading.
+**[v0.5.0-rc.2 pre-release](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.2):** Platform admins grant environment types. Creating an environment creates one dedicated namespace. Removing the environment revokes access; reclaiming the namespace requires a separate platform admin review and confirmation. Headlamp has been removed. The [RC Chart](charts/rock/README.md#服务账号和权限) grants cluster-wide namespace deletion and workload writes by default. Use a controlled cluster and [review legacy grants](docs/rock/r5-acceptance.md) before upgrading.
+
+**New in RC.2:** Platform admins can grant one team access to an existing namespace without creating a delivery environment. Open **平台管理 → 平台服务 → 命名空间管理**. Team roles still apply. Revoking access leaves the namespace and its resources intact.
 
 **The following describes the v0.4.1 release.**
 

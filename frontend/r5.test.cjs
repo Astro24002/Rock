@@ -292,6 +292,116 @@ test('platform admin with only viewer membership cannot open team environments o
   assert.deepEqual(writes,[])
 })
 
+test('namespace grants: ownership states, local filtering and exclusive assignment to one active team', async t => {
+  const {page,reads,writes,get,on} = await fixture(t)
+  const url = admin + '/namespaces', path = admin + '/namespace-grants/shared-data'
+  const free = {name:'shared-data',uid:id(31),source:'external',status:'available'}
+  const items = [free,
+    {name:'alpha-dev',uid:id(32),source:'environment',status:'managed',team_name:'Alpha',environment_name:'开发',revision:id(41)},
+    {name:'kube-system',uid:id(33),source:'reserved',status:'reserved',revision:id(42)},
+    {name:'alpha-old',uid:id(34),source:'environment',status:'pending'},
+    {name:'archived',uid:id(35),source:'external',status:'protected'},
+    {name:'no-revision',uid:id(36),source:'external',status:'assigned',team_name:'Beta'}]
+  get(url,()=>({items,discovery:'ok'}))
+  get(admin+'/teams',()=>[teams[0],{...teams[1],status:'disabled'}])
+  on('PUT',path,()=>{
+    Object.assign(free,{status:'assigned',team_id:alpha,team_name:'Alpha',revision:id(43)})
+    return {data:{}}
+  })
+  on('DELETE',path,()=>{
+    Object.assign(free,{status:'available',team_id:null,team_name:null,revision:null})
+    return {data:{}}
+  })
+  await page.goto('/admin/namespaces')
+  const root = page.locator('#platform-namespaces'), entry = row(root,free.uid), form = dialog(page)
+  await entry.getByText('未授权').waitFor()
+  const nav = page.locator('#platform-navigation .nav-group').filter({hasText:'平台服务'})
+  assert.deepEqual(await nav.locator('.side-label').allTextContents(),['环境类型','命名空间管理','资源回收站'])
+  assert.deepEqual(await root.locator('th').allTextContents(),['命名空间 / UID','归属状态','所属团队','关联环境','操作'])
+  assert.deepEqual(await root.locator('tbody .badge').allTextContents(),['未授权','已绑定环境','系统保留','待回收','受保护','已授权团队'])
+  const managed = await row(root,'alpha-dev').locator('td').allTextContents()
+  assert.deepEqual(managed.slice(2,4),['Alpha','开发'])
+  assert.equal(await root.locator('tbody button').count(),1)
+  await root.getByLabel('归属状态').selectOption('pending')
+  assert.equal(await root.locator('tbody tr').count(),1)
+  await row(root,'alpha-old').waitFor()
+  await button(root,'重置').click()
+  await button(entry,'分配团队').click()
+  assert.equal(reads.filter(r=>r.path===url).length,1)
+  const select = form.getByRole('combobox')
+  await select.locator('option[value="'+alpha+'"]').waitFor({state:'attached'})
+  assert.deepEqual(await select.locator('option').allTextContents(),['请选择团队','Alpha'])
+  assert.equal(await form.locator('input').count(),0)
+  assert.ok(await button(form,'确认分配').isDisabled())
+  await select.selectOption(alpha)
+  await button(form,'确认分配').click()
+  await entry.getByText('已授权团队').waitFor()
+  assert.equal(await button(entry,'分配团队').count(),0)
+  assert.deepEqual(writes,[['PUT',path,{uid:free.uid,team_id:alpha}]])
+  await button(entry,'解除授权').click()
+  assert.match(await form.innerText(),/Alpha.*不会删除 Kubernetes 命名空间/)
+  await page.keyboard.press('Enter')
+  await form.waitFor({state:'hidden'})
+  assert.equal(writes.length,1)
+  await button(entry,'解除授权').click()
+  await button(form,'确认解除授权').click()
+  await entry.getByText('未授权').waitFor()
+  assert.deepEqual(writes[1],['DELETE',path,{revision:id(43)}])
+})
+
+test('namespace grants: offline records, exact lookup, conflict reload and failed commands on mobile', async t => {
+  const {page,reads,writes,on} = await fixture(t,{width:390})
+  const url = admin + '/namespaces', name = 'reports-' + 'a'.repeat(55), path = admin + '/namespace-grants/' + name
+  const grant = {name,uid:id(37),source:'external',team_name:'Alpha',revision:id(44),status:'unknown'}
+  let discovery = 'unavailable'
+  on('GET',url,query=>({data:{discovery,items:query.name ? [{name,uid:id(38),source:'external',status:'available'}] : [grant]}}))
+  on('DELETE',path,()=>{
+    grant.revision = id(45)
+    grant.status = 'stale'
+    discovery = 'forbidden'
+    return {status:409,error:'conflict'}
+  })
+  const failures = [403,400,422,503,409]
+  on('PUT',path,()=>{
+    const status = failures.shift()
+    return {status,error:status===403 ? '服务账号无权核实此命名空间。' : status===503 ? undefined : '参数错误'}
+  })
+  await page.goto('/admin/namespaces')
+  const root = page.locator('#platform-namespaces'), form = dialog(page)
+  await root.getByText(/暂时无法连接集群/).waitFor()
+  const identity = row(root,grant.uid).locator('td').first()
+  assert.ok(await identity.evaluate(cell=>cell.clientWidth>=cell.closest('table').clientWidth-1))
+  await button(row(root,grant.uid),'解除授权').click()
+  await button(form,'确认解除授权').click()
+  await row(root,grant.uid).getByText('已失效').waitFor()
+  await root.getByText(/无权列出.*精确查询/).waitFor()
+  assert.deepEqual(writes,[['DELETE',path,{revision:id(44)}]])
+  await root.getByLabel('命名空间名称').fill(name)
+  await button(root,'查询').click()
+  await button(row(root,id(38)),'分配团队').click()
+  await form.getByRole('combobox').selectOption(beta)
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  for (const text of ['无权核实','参数错误','参数错误','暂不可用']) {
+    await button(form,'确认分配').click()
+    await form.getByRole('alert').filter({hasText:text}).waitFor()
+  }
+  discovery = 'limit'
+  await button(form,'确认分配').click()
+  await form.waitFor({state:'hidden'})
+  await root.getByText(/超出上限/).waitFor()
+  await root.getByText(/授权已变更/).waitFor()
+  assert.deepEqual(reads.filter(r=>r.path===url).map(r=>r.query),[{},{},{name},{name}])
+  assert.equal(writes.length,6)
+})
+
+test('namespace grants: a team admin without platform access cannot load the directory', async t => {
+  const {page,reads,writes} = await fixture(t,{platform:false})
+  await page.goto('/admin/namespaces')
+  await page.waitForURL(url=>url.pathname==='/workbench')
+  assert.equal(reads.some(r=>r.path===admin+'/namespaces'),false)
+  assert.deepEqual(writes,[])
+})
+
 test('recycle filters, preflight, PVC warning, exact confirmation, and completion after refresh', async t => {
   const {page,reads,writes,on} = await fixture(t)
   const reclaim = {id:id(10),team_id:alpha,team_name:'Alpha',environment_id:id(7),name:'alpha-qa',uid:id(11),

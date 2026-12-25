@@ -199,6 +199,7 @@ func (c *connection) get(ctx context.Context, path, accept string, out any) erro
 type namespaceObject struct {
 	Metadata struct {
 		Name              string
+		Labels            map[string]string
 		UID               uuid.UUID
 		DeletionTimestamp *string
 	}

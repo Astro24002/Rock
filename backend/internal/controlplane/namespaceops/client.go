@@ -27,7 +27,7 @@ var (
 )
 
 const namespaces = "/api/v1/namespaces"
-const operationLabel = "rock.dev/creation-operation"
+const OperationLabel = "rock.dev/creation-operation"
 
 type Client struct {
 	http                   *http.Client
@@ -62,7 +62,11 @@ func (c *Client) Close() { clear(c.token); c.http.CloseIdleConnections() }
 func ValidName(name string) bool { return len(name) <= 63 && dnsLabel.MatchString(name) }
 
 func (c *Client) CheckName(name string) error {
-	if !ValidName(name) || !ValidName(c.installation) || name == c.installation || name == "default" || strings.HasPrefix(name, "kube-") || strings.HasPrefix(name, "cattle-") || name == "local-path-storage" {
+	return CheckName(name, c.installation)
+}
+
+func CheckName(name, installation string) error {
+	if !ValidName(name) || !ValidName(installation) || name == installation || name == "default" || strings.HasPrefix(name, "kube-") || strings.HasPrefix(name, "cattle-") || name == "local-path-storage" {
 		return ErrReserved
 	}
 	return nil
@@ -140,12 +144,12 @@ func (c *Client) Create(ctx context.Context, name string, op uuid.UUID) (uuid.UU
 	if op == uuid.Nil {
 		return uuid.Nil, ErrChanged
 	}
-	payload := map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": name, "labels": map[string]string{operationLabel: op.String()}}}
+	payload := map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": name, "labels": map[string]string{OperationLabel: op.String()}}}
 	var n namespace
 	if err := c.request(ctx, http.MethodPost, namespaces, payload, "application/json", &n); err != nil {
 		return uuid.Nil, err
 	}
-	if !n.valid(name) || n.Metadata.Labels[operationLabel] != op.String() || n.Metadata.DeletionTimestamp != nil || n.Status.Phase != "Active" {
+	if !n.valid(name) || n.Metadata.Labels[OperationLabel] != op.String() || n.Metadata.DeletionTimestamp != nil || n.Status.Phase != "Active" {
 		return uuid.Nil, ErrUnavailable
 	}
 	return n.Metadata.UID, nil

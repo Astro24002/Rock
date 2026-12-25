@@ -40,11 +40,15 @@ for (const path of routes) {
   assert.match(r.headers.get('content-security-policy'), /script-src 'self';.*frame-ancestors 'none'/)
   const html = await r.text()
   if (path === '/admin') {
+    const namespaceMount = html.includes('id="platform-namespaces"')
+    if (namespaceMount) routes.push('/admin/namespaces')
     if (html.includes('id="environment-reclaims"')) {
       routes.push('/admin/environment-types','/admin/reclaims','/admin/users/detail','/admin/audit','/team/audit')
-      for (const retired of ['/runtime/headlamp','/headlamp/','/admin/namespaces','/team/deployments']) await request(retired,404)
+      if (!namespaceMount) await request('/admin/namespaces',404)
+      for (const retired of ['/runtime/headlamp','/headlamp/','/team/deployments']) await request(retired,404)
     } else routes.push('/team/deployments')
   }
+  if (path === '/admin/namespaces') assert.ok(html.includes('id="platform-namespaces"'))
   // Older chart revisions in upgrade and rollback drills still use the tabbed admin page.
   if (path === '/admin' && html.includes('id="platform-overview"')) {
     platformWorkspace = true

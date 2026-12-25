@@ -1,0 +1,29 @@
+#platform-namespaces { container-type:inline-size; }
+#platform-namespaces [role=search] { flex-wrap:wrap; }
+#platform-namespaces input { width:300px; }
+#platform-namespaces :is(.button,input,select,.inline-feedback,.empty-content), #namespace-refresh { font-size:13px; }
+#namespace-refresh, #platform-namespaces [data-icon] { display:inline-flex; align-items:center; gap:6px; }
+#namespace-refresh svg, #platform-namespaces svg { width:16px; height:16px; }
+#namespace-discovery { background:var(--amber-soft); color:var(--amber); border-color:transparent; }
+#namespace-list .badge { font-size:12px; }
+#namespace-list small { font:12px var(--font-code); }
+#platform-namespaces dialog { overflow-wrap:anywhere; }
+#platform-namespaces .project-form { grid-template-columns:minmax(0,1fr); }
+@container (width > 650px) {
+  #namespace-list :is(td,th):first-child { width:36%; }
+  #namespace-list :is(td,th):nth-child(2) { width:1%; white-space:nowrap; }
+}
+@container (max-width:650px) {
+  #platform-namespaces [role=search] { display:grid; grid-template-columns:minmax(0,1fr) auto; }
+  #platform-namespaces input { width:100%; }
+  #platform-namespaces :is(.button,input,select) { min-height:42px; justify-content:center; }
+  #namespace-list :is(table,tbody) { display:block; }
+  #namespace-list thead { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  #namespace-list tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:6px 12px; padding:14px 0; border-top:1px solid var(--line); }
+  #namespace-list tr td { width:auto; border:0; padding:0; }
+  #namespace-list td:first-child { grid-column:1/-1; }
+  #namespace-list td:nth-child(2) { grid-area:2/1; }
+  #namespace-list td:nth-child(3), #namespace-list td:nth-child(4) { grid-column:1/-1; display:flex; gap:12px; }
+  #namespace-list td:nth-child(3)::before, #namespace-list td:nth-child(4)::before { content:attr(data-label); flex:none; color:var(--muted); }
+  #namespace-list td:last-child { grid-area:2/2; width:auto; }
+}

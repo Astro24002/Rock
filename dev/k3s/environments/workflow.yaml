@@ -3,18 +3,18 @@ kind: WorkflowTemplate
 metadata: {name: rock-staging}
 spec:
   entrypoint: acceptance
-  serviceAccountName: rock-staging
+  serviceAccountName: rock-staging-r5
   activeDeadlineSeconds: 900
   ttlStrategy: {secondsAfterCompletion: 604800}
   synchronization:
-    mutexes: [{name: rock-staging}]
+    mutexes: [{name: rock-staging-r5}]
   templates:
     - name: acceptance
       container:
         image: runner
         command: [python, /app/deploy.py]
         env:
-          - {name: TARGET, value: rock-staging}
+          - {name: TARGET, value: rock-staging-r5}
         securityContext:
           runAsNonRoot: true
           allowPrivilegeEscalation: false
