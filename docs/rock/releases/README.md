@@ -254,3 +254,18 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 - 发布后两次隔离安装均使用上表的公开 OCI Chart 和保持清单摘要的本地镜像副本。使用一次性测试账号，不在常驻环境更改管理员。首次改密挑战另由 `TestInitialPasswordChallenge` 覆盖。
 - `rock-helm-drill-sgc8j`：外部库新装，原生资源工作区通过 12 类资源、创建预检、日志和指标、故障恢复、审计、撤权及交付重放。开启 `ROCK_DRILL_TAG_FIRST=1` 和 `ROCK_DRILL_OVERWRITE=1`，核对 Deployment 镜像、CPU、内存、Service 目标端口及 Ingress 路径，四角色均确认 History 出现 Rock 提交和后续外部覆盖。
 - `rock-helm-drill-2vxj7`：内置 MariaDB 12.3.2，Schema 58。数据库与服务 Pod 重建、同版配置升级和回滚后均通过登录、32 页、36 个静态资源及幂等重放，卸载保留原 PVC。三次演练的命名空间、临时集群角色与绑定、测试卷已清理。
+
+## v0.4.1 正式发布与复测
+
+2026-12-25 UTC，基于 v0.4.0 的资源创建预检补丁，未引入 R5。提交 `78303c5` 的[验证构建](https://github.com/Astro24002/Rock/actions/runs/51706455340)和[正式发布](https://github.com/Astro24002/Rock/actions/runs/51707614860)通过。本次按维护者确认直接发布正式版，未创建 RC。[GitHub Release](https://github.com/Astro24002/Rock/releases/tag/v0.4.1) 发布时为 Latest。见[升级说明](v0.4.1.md)。
+
+| 正式制品 | SHA-256 |
+| --- | --- |
+| `ghcr.io/astro24002/charts/rock:0.4.1` OCI 清单 | `9190181d0c066a971cfe421d3e015b3141f47b4f8be649a237a8bfb3698648d7` |
+| `rock-0.4.1.tgz` | `09c0476fa96f7a64b551bdce20b5a8d0ed274b67877a1b620eb90ab39cc1a606` |
+| `ghcr.io/astro24002/rock-server:0.4.1` 镜像清单 | `45492ebc86567a752c261635a2f3987c4943345e1b19ed51bda658c92ff99668` |
+| `rock-server-0.4.1-linux-amd64.tar.gz` | `64b04dfa94bbfd62dfd1aa1bcec3bb340755752193dc6a43d7d51a91af699df0` |
+
+- 试跑和正式附件各自通过 `SHA256SUMS`。从 GHCR 拉回的 Chart 与正式附件逐字节相同，契约通过。镜像配置摘要与离线包一致，源码标签为本次提交。两项隔离安装均使用公开 OCI Chart 和保留原始清单摘要的本地镜像副本。
+- `rock-helm-drill-2gt7x`：独立外部库，验证带 `status` 和 `metadata.resourceVersion` 的 Ingress 清理预览、Kubernetes dry run、十种表单、批量创建、拒绝不匹配或重复预检凭证、四角色读写、历史、日志、审计、撤权和交付重放。Ingress 示例仅预检，不写入业务空间。
+- `rock-helm-drill-6lp2n`：内置 MariaDB 12.3.2，Schema 58。新装、登录、32 页与 36 个静态资源、Pod 重建、同版本配置升级、回滚、幂等重放与卸载保留 PVC 通过。没有进行从 0.4.0 到 0.4.1 的跨版本升级演练。两个临时命名空间和演练集群绑定均已清理。
