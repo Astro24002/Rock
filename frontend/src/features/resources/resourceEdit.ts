@@ -9,7 +9,7 @@ interface Section { key:string; target?:string; values:Values }
 interface Live { resourceVersion:string; sections?:Section[] }
 interface Change { section:string; values:Values }
 interface Diff { section:string; before:Values; after:Values }
-interface Preview { plan_id:string; diffs:Diff[]; managers?:string[]; acknowledged?:boolean }
+interface Preview { plan_id:string; diffs:Diff[]; managers?:string[]; acknowledged?:boolean; image_identity_risk?:boolean; imageConfirmed?:boolean }
 interface Service { name:string; service_type:string; terminating?:boolean; ports?:{port:number;name?:string;protocol:string}[] }
 interface EditState {
   live?:Live
@@ -103,14 +103,16 @@ export function createResourceEdit(path:string, namespace:string, ingress:boolea
     }
     const plan=edit.preview?.plan_id
     if (plan && edit.preview?.managers?.length && !edit.preview.acknowledged) return
+    if (plan && edit.preview?.image_identity_risk && !edit.preview.imageConfirmed) return
     const body={resourceVersion:edit.live.resourceVersion,changes:changes.value,plan_id:plan,
+      acknowledge_image_identity:plan && edit.preview?.image_identity_risk && edit.preview.imageConfirmed || undefined,
       acknowledge_overwrite:plan && edit.preview?.acknowledged || undefined}
     edit.busy=true
     edit.error=''
     try {
       if (!plan) {
         const preview=await session.api<Preview>(path+'/changes/preflight',{method:'POST',body})
-        if (mounted && !signal.aborted) edit.preview={...preview,acknowledged:false}
+        if (mounted && !signal.aborted) edit.preview={...preview,acknowledged:false,imageConfirmed:false}
       } else {
         await session.api(path+'/changes/apply',{method:'POST',body})
         if (!mounted || signal.aborted) return

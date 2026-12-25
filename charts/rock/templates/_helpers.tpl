@@ -14,13 +14,11 @@
 {{- include "rock.serviceName" (list .Release.Name (include "rock.component" .)) -}}
 {{- end -}}
 
-{{- define "rock.headlampName" -}}
-{{- include "rock.serviceName" (list .Release.Name "headlamp") -}}
-{{- end -}}
-
-{{- define "rock.headlampLabels" -}}
-{{ include "rock.labels" . }}
-app.kubernetes.io/component: headlamp
+{{- define "rock.accountName" -}}
+{{- if and (not .Values.serviceAccount.create) (not .Values.serviceAccount.name) }}
+{{- fail "serviceAccount.name is required for an external service account" }}
+{{- end }}
+{{- default (include "rock.serverName" .) .Values.serviceAccount.name -}}
 {{- end -}}
 
 {{- define "rock.labels" -}}

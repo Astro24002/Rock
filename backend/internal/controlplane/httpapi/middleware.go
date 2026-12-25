@@ -95,7 +95,7 @@ func accessLogMiddleware(log *slog.Logger) gin.HandlerFunc {
 			level = slog.LevelError
 		case status >= 400:
 			level = slog.LevelWarn
-		case route == "/healthz" || route == "/readyz" || strings.HasPrefix(route, "/headlamp/"),
+		case route == "/healthz" || route == "/readyz",
 			strings.HasSuffix(route, ".js"), strings.HasSuffix(route, ".css"), strings.HasSuffix(route, ".woff2"):
 			level = slog.LevelDebug
 		}

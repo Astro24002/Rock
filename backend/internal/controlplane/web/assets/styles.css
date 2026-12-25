@@ -889,6 +889,7 @@ input::placeholder{color:#929ca5}
 .admin-dialog{width:min(500px,calc(100vw - 28px));max-height:85vh;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:24px;background:#fff;color:var(--ink)}
 .admin-dialog::backdrop{background:#18222d66}
 .admin-dialog .inline-feedback{margin-top:0}
+#account-reset-form p{margin:0;line-height:1.6;overflow-wrap:anywhere}
 .project-row.team-directory-row{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .team-directory-row>div{min-width:0}
 .team-directory-row strong,.team-directory-row p{overflow-wrap:anywhere}

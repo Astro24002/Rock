@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/opencontainers/go-digest"
 	"rock/internal/controlplane/projectci"
+	"rock/internal/controlplane/task"
 )
 
 const (
@@ -47,21 +48,8 @@ type Controller struct {
 	Transport http.RoundTripper
 }
 
-func (c *Controller) Run(ctx context.Context) {
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		for i := 0; i < 20; i++ {
-			if err := c.Once(ctx); err != nil {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+func (c *Controller) Run(ctx context.Context, report task.Report) {
+	task.Poll(ctx, 3*time.Second, 20, c.Once, report)
 }
 
 func (c *Controller) Once(ctx context.Context) error {

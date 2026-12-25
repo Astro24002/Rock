@@ -1,16 +1,54 @@
-{{- if and .Values.rbac.create (not .Values.serviceAccountName) (not .Values.databaseRestore) }}
+{{- if and .Values.rbac.create (not .Values.databaseRestore) }}
+{{- $prefix := printf "%s-%s" .Release.Namespace .Release.Name | trunc 47 | trimSuffix "-" }}
+{{- $name := printf "%s-%s" $prefix (printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 14) }}
 apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+kind: ClusterRole
 metadata:
-  name: {{ printf "%s-admin" (include "rock.serverName" .) | quote }}
-  namespace: {{ .Release.Namespace | quote }}
+  name: {{ $name | quote }}
+  labels: {{- include "rock.serverLabels" . | nindent 4 }}
+rules:
+  - {apiGroups: [""], resources: [namespaces], verbs: [get, create, delete]}
+  - {apiGroups: [authorization.k8s.io], resources: [selfsubjectaccessreviews], verbs: [create]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+  - {apiGroups: [""], resources: [pods, endpoints, events, serviceaccounts], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims, configmaps], verbs: [get, list, watch, create]}
+  - {apiGroups: [""], resources: [services], verbs: [get, list, watch, create, patch]}
+  - {apiGroups: [apps], resources: [deployments], verbs: [get, list, watch, create, patch]}
+  - {apiGroups: [apps], resources: [replicasets], verbs: [get, list, watch]}
+  - {apiGroups: [apps], resources: [daemonsets, statefulsets], verbs: [get, list, watch, create]}
+  - {apiGroups: [batch], resources: [jobs, cronjobs], verbs: [get, list, watch, create]}
+  - {apiGroups: [networking.k8s.io], resources: [ingresses], verbs: [get, list, watch, create, patch]}
+  - {apiGroups: [networking.k8s.io], resources: [ingressclasses, networkpolicies], verbs: [get, list]}
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], verbs: [get, list, watch]}
+  - {apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [get, list, watch]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [get, list]}
+  - {apiGroups: [metrics.k8s.io], resources: [pods], verbs: [get, list]}
+  # Inventory must fail closed when any other namespaced API is inaccessible.
+  - {apiGroups: [""], resources: [limitranges, podtemplates, replicationcontrollers, resourcequotas], verbs: [list]}
+  - {apiGroups: [apps], resources: [controllerrevisions], verbs: [list]}
+  - {apiGroups: [events.k8s.io], resources: [events], verbs: [list]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [list]}
+  - {apiGroups: [certificates.k8s.io], resources: [podcertificaterequests], verbs: [list]}
+  - {apiGroups: [resource.k8s.io], resources: [resourceclaims, resourceclaimtemplates], verbs: [list]}
+  - {apiGroups: [storage.k8s.io], resources: [csistoragecapacities], verbs: [list]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [list]}
+  {{- range .Values.rbac.inventory }}
+  - apiGroups: [{{ .group | quote }}]
+    resources: {{ .resources | toJson }}
+    verbs: [list]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name | quote }}
   labels: {{- include "rock.serverLabels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: admin
+  name: {{ $name | quote }}
 subjects:
   - kind: ServiceAccount
-    name: {{ include "rock.serverName" . | quote }}
+    name: {{ include "rock.accountName" . | quote }}
     namespace: {{ .Release.Namespace | quote }}
 {{- end }}

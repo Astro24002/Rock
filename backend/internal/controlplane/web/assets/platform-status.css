@@ -1,0 +1,59 @@
+.ps-overview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 32px;margin-top:28px}
+.ps-overview .platform-services{margin-top:0}
+.ps-pending a{display:inline-flex;align-items:center;gap:4px}
+.ps-overview .section-heading{min-height:26px;margin-bottom:12px}
+.ps-overview a,#ps-skip{color:var(--blue);font-size:13px}
+.ps-overview a:hover,#ps-skip:hover{text-decoration:underline}
+#ps-skip{background:none;border:0;padding:3px 0}
+#ps-steps,#ps-pending,#ps-build{margin:0;padding:0;list-style:none;background:var(--surface)}
+#ps-steps li,#ps-pending>div{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);min-height:42px;padding:9px 20px;font-size:13px}
+#ps-pending>div{min-height:46px;font-size:14px}
+#ps-pending dd{font-weight:600;font-variant-numeric:tabular-nums;margin:0}
+.ps-overview .platform-services>div:not(.section-heading){grid-template-columns:auto 1fr auto;gap:12px}
+.ps-state{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:13px;white-space:nowrap}
+.ps-state::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.ps-state[data-state=ok]{color:var(--green)}
+.ps-state[data-state=error]{color:var(--red)}
+.ps-state[data-state=degraded]{color:var(--amber)}
+.ps-state[data-state=unknown]::before,.ps-state[data-state=unconfigured]::before{background:none;border:1px solid currentColor}
+.ps-tabs{display:flex;gap:24px;border-bottom:1px solid var(--line);margin:6px 0 22px;overflow:auto}
+.ps-tabs button{color:var(--muted);background:none;border:0;border-bottom:2px solid transparent;padding:10px 2px;white-space:nowrap;font-size:14px}
+.ps-tabs button:hover{color:var(--ink)}
+.ps-tabs button:focus-visible{outline-offset:-3px}
+.ps-tabs button[aria-pressed=true]{border-color:var(--blue);color:var(--blue);font-weight:600}
+#ps-build{display:flex;flex-wrap:wrap;gap:18px 30px;border-block:1px solid var(--line);padding:15px 18px;margin-bottom:26px}
+#ps-build>div{flex:1 0 auto;max-width:100%;overflow-wrap:anywhere}
+#ps-build dt,#ps-update,.ps-caption{color:var(--muted);font-size:13px}
+#ps-build dd{margin:5px 0 0;font-variant-numeric:tabular-nums;font-weight:600}
+#ps-header>div,.ps-tools,.ps-caption,.ps-tools label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#ps-copy,#ps-copy-log{min-width:34px;width:34px;padding:0;height:34px}
+#ps-grid{max-width:100%;overflow-x:auto}
+#ps-grid table{border-collapse:collapse;background:var(--surface);width:100%;text-align:left;font-size:13px;font-variant-numeric:tabular-nums}
+#ps-grid :is(th,td){text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+#ps-grid th{background:var(--canvas);color:var(--muted);font-weight:600}
+#ps-grid tr:hover td{background:#f6fafb}
+.ps-tools{font-size:13px;gap:10px}
+.ps-tools select,.ps-tools input[type=search]{width:auto;min-height:34px;border:1px solid var(--line);border-radius:4px;padding:5px 9px;background:var(--surface);color:var(--ink)}
+.ps-tools input[type=search]{flex:1;min-width:140px}
+.ps-tools label{gap:6px;cursor:pointer}
+.ps-tools input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--blue)}
+#ps-output{height:clamp(280px,calc(100dvh - 340px),760px);margin:14px 0 10px;background:#152023;color:#e2eceb;padding:14px 16px;border-radius:5px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 var(--font-code);color-scheme:dark}
+#ps-output:focus-visible{outline:3px solid #99b7ff}
+.ps-caption{justify-content:space-between}
+@media(max-width:1024px){
+  .ps-overview{grid-template-columns:minmax(0,1fr)}
+  #ps-build>div{flex-basis:25%}
+}
+@media(max-width:600px){
+  #platform-counts{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:14px}
+  #platform-counts>div:nth-child(4){border-left:0}
+  #platform-counts dd{font-size:20px}
+  #delivery-activity :is(th,td){padding-inline:10px}
+  #ps-header{flex-wrap:wrap}
+  .ps-tabs{gap:14px}
+  .ps-tabs button{font-size:13px}
+  #ps-build>div{flex-basis:40%}
+  #ps-build dd{overflow-wrap:anywhere}
+  .ps-overview .platform-services>div:not(.section-heading){padding-inline:12px}
+  #ps-grid :is(th,td){padding:9px 10px}
+}

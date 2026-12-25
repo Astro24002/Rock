@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref, watchEffect } from 'vue'
+import { brand } from './branding'
 import { RefreshCw } from '@lucide/vue'
 
 const action = '登录'
-document.title = `${action} · Rock`
 const busy = ref(false)
 const message = ref('')
 const failed = ref(false)
 const feedback = ref<HTMLElement>()
 const password = ref<HTMLInputElement>()
 const changing = ref(false)
+watchEffect(() => { document.title = `${changing.value ? '首次登录' : action} · ${brand.name}` })
 const captcha = ref<HTMLInputElement>()
 const captchaImage = ref('')
 let changeToken = ''
@@ -43,7 +44,6 @@ function resetLogin() {
   changeToken = ''
   captchaImage.value = ''
   changing.value = false
-  document.title = `${action} Rock`
 }
 
 onMounted(() => {
@@ -79,7 +79,9 @@ function submit(event: Event) {
     return
   }
   const size = new TextEncoder().encode(candidate).length
-  if (changing.value && (size < 6 || size > 72)) return notify('密码需为 6 至 72 字节。', true)
+  if (changing.value && ([...candidate].length < 8 || size > 72 || !/\p{L}/u.test(candidate) || !/\p{Nd}/u.test(candidate))) {
+    return notify('密码至少 8 个字符，需包含字母和数字，最多 72 字节。', true)
+  }
   const fields = Object.fromEntries(new FormData(event.currentTarget as HTMLFormElement))
   if (!changing.value) clearPasswords()
   return send(fields)
@@ -103,7 +105,6 @@ async function send(fields: Record<string, unknown>) {
       changeToken = payload.data.change_token
       captchaImage.value = `data:image/png;base64,${payload.data.captcha_png}`
       changing.value = true
-      document.title = '首次登录 · Rock'
       if (captcha.value) captcha.value.value = ''
       if (code === 'INVALID_NEW_PASSWORD') clearPasswords()
       if (errors[code]) notify(errors[code], true)
@@ -129,8 +130,8 @@ async function send(fields: Record<string, unknown>) {
 
 <template>
   <div class="login-content">
-    <div class="brand login-brand"><span class="brand-mark" aria-hidden="true">R</span><strong>Rock</strong></div>
-    <h1>{{ changing ? '首次登录 · 修改密码' : `${action} Rock` }}</h1>
+    <div class="brand login-brand"><img v-if="brand.logo_url" :src="brand.logo_url" alt="" @error="brand.logo_url = undefined"><span v-else class="brand-mark" aria-hidden="true">R</span><strong>{{ brand.name }}</strong></div>
+    <h1>{{ changing ? '首次登录 · 修改密码' : `${action} ${brand.name}` }}</h1>
     <form id="login-form" class="login-form" method="post" action="/v1/auth/login" @submit.prevent="submit">
       <div v-if="!changing" class="field">
         <label for="login-email">账号或邮箱</label>
@@ -144,7 +145,7 @@ async function send(fields: Record<string, unknown>) {
         <div class="field">
           <label for="login-new-password">新密码</label>
           <input id="login-new-password" ref="newPassword" type="password" name="new_password" required maxlength="72" autocomplete="new-password" aria-describedby="login-password-help">
-          <span id="login-password-help" class="field-help">6 至 72 字节，不能与初始密码相同</span>
+          <span id="login-password-help" class="field-help">至少 8 个字符，含字母和数字，最多 72 字节，不能与初始密码相同</span>
         </div>
         <div class="field">
           <label for="login-confirm">确认新密码</label>

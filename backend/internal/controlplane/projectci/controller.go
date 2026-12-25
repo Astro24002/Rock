@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"rock/internal/controlplane/task"
 )
 
 type Store interface {
@@ -32,6 +33,9 @@ type Controller struct {
 func (c *Controller) reconcile(ctx context.Context, in Input) (Result, error) {
 	uid := in.Run.WorkflowUID
 	if !in.Run.CancelRequested && uid == "" {
+		if in.CanDispatch != nil && !in.CanDispatch(ctx) {
+			return Result{}, ErrNoWork
+		}
 		return c.Client.Ensure(ctx, in)
 	}
 	result, err := c.Client.Observe(ctx, in)
@@ -44,7 +48,7 @@ func (c *Controller) reconcile(ctx context.Context, in Input) (Result, error) {
 	if result.WorkflowUID == "" || uid != "" && uid != result.WorkflowUID {
 		return Result{}, ErrRemote
 	}
-	if !in.Run.CancelRequested || (Run{Result: result}).Terminal() {
+	if !in.Run.CancelRequested || (Run{Result: result}).Terminal() || in.CanDispatch != nil && !in.CanDispatch(ctx) {
 		return result, nil
 	}
 	// Pin the observed identity even if the previous submit lost its response.
@@ -56,25 +60,8 @@ func (c *Controller) reconcile(ctx context.Context, in Input) (Result, error) {
 	return stopped, err
 }
 
-func (c *Controller) Run(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		for i := 0; i < 20; i++ {
-			err := c.Once(ctx)
-			if err != nil {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+func (c *Controller) Run(ctx context.Context, report task.Report) {
+	task.Poll(ctx, 2*time.Second, 20, c.Once, report)
 }
 
 func (c *Controller) Once(ctx context.Context) error {
@@ -90,6 +77,9 @@ func (c *Controller) Once(ctx context.Context) error {
 	delay := 5 * time.Second
 	if err == nil {
 		result, err = c.reconcile(workCtx, in)
+	}
+	if errors.Is(err, ErrNoWork) {
+		return err
 	}
 	if err != nil {
 		result = in.Run.Result

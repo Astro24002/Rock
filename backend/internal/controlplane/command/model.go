@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -25,15 +26,20 @@ var imageReferencePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
 type CreateTeam struct {
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	Note string `json:"note,omitempty"`
 }
 
 func (c *CreateTeam) Normalize() error {
 	c.Slug = strings.ToLower(strings.TrimSpace(c.Slug))
 	c.Name = strings.TrimSpace(c.Name)
+	if c.Slug == "" {
+		c.Slug = strings.ToLower(c.Name)
+	}
+	c.Note = strings.TrimSpace(c.Note)
 	return c.Validate()
 }
 func (c CreateTeam) Validate() error {
-	if !slugPattern.MatchString(strings.ToLower(strings.TrimSpace(c.Slug))) || strings.TrimSpace(c.Name) == "" {
+	if len(c.Slug) > 16 || !slugPattern.MatchString(c.Slug) || !team.ValidProfile(c.Name, c.Note) {
 		return errors.New("invalid create team command")
 	}
 	return nil
@@ -264,8 +270,8 @@ func CanonicalPayload(value any) ([]byte, error) {
 		value, commandType = typed, "deployment.request"
 	case CancelProjectCI:
 		value, commandType = typed, "project.ci.cancel"
-	case userCreationAudit:
-		if typed.Email == "" || typed.DisplayName == "" || typed.PasswordCommitment == "" {
+	case CreateUser:
+		if typed.Email == "" || typed.DisplayName == "" {
 			return nil, ErrInvalidCommand
 		}
 		value, commandType = typed, "user.create"
@@ -343,6 +349,10 @@ func CanonicalPayload(value any) ([]byte, error) {
 	case CreateTeam:
 		if err := typed.Normalize(); err != nil {
 			return nil, err
+		}
+		// Preserve pre-note command hashes and keep free text out of receipts.
+		if typed.Note != "" {
+			typed.Note = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(typed.Note)))
 		}
 		value, commandType = typed, "team.create"
 	case CreateProject:

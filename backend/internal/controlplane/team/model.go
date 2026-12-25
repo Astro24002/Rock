@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -18,6 +20,18 @@ const PlatformSlug = "platform-management"
 
 func Reserved(slug, name string) bool {
 	return slug == PlatformSlug || slug == "default" || name == PlatformName || name == "默认团队"
+}
+
+func ValidProfile(name, note string) bool {
+	if name == "" || utf8.RuneCountInString(name) > 32 || utf8.RuneCountInString(note) > 500 {
+		return false
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 type TeamStatus string
@@ -136,6 +150,7 @@ type Team struct {
 	ID            uuid.UUID
 	Slug          string
 	Name          string
+	Note          string
 	Status        TeamStatus
 	ConfigVersion int
 	CreatedAt     time.Time

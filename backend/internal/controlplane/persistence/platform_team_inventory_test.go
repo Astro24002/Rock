@@ -33,7 +33,8 @@ func TestInventoryLegacyPlatformTeamMariaDB(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	admin := seedUser(t, db, identity.UserStatusActive, "inventory@example.invalid")
 	seedPlatformRole(t, db, admin.ID, team.PlatformRoleAdmin)
-	platform := seedTeam(t, db, "platform-inventory", team.TeamStatusActive)
+	// The offline cutover runs before the R5 columns exist.
+	platform := seedTeam(t, db.Omit("Note", "DeletedAt"), "platform-inventory", team.TeamStatusActive)
 	require.NoError(t, db.Model(&platform).Update("platform_marker", true).Error)
 	m := seedMembership(t, db, admin.ID, platform.ID, team.RoleAdmin, team.MembershipStatusActive, now, nil)
 	require.NoError(t, db.Model(&m).Update("source", "platform-role").Error)
@@ -54,9 +55,9 @@ func TestInventoryLegacyPlatformTeamMariaDB(t *testing.T) {
 		require.Equal(t, PlatformTeamKeep, disposition)
 		require.Empty(t, blockers)
 	}
-	overview, err := repo.PlatformOverview(t.Context(), now)
-	require.NoError(t, err)
-	require.Equal(t, PlatformOverview{Users: 1}, overview)
+	var visible int64
+	require.NoError(t, db.Table("teams").Where("platform_marker IS NULL").Count(&visible).Error)
+	require.Zero(t, visible)
 	report, err := repo.InventoryLegacyPlatformTeam(t.Context(), now)
 	require.NoError(t, err)
 	key, err := report.Confirmation()
@@ -73,11 +74,10 @@ func TestInventoryLegacyPlatformTeamMariaDB(t *testing.T) {
 	user, err := repo.FindUser(t.Context(), uuid.MustParse(admin.ID))
 	require.NoError(t, err)
 	require.Nil(t, user.DefaultMembershipID)
-	_, err = repo.FindEffectiveMembership(t.Context(), user.ID, report.TeamID, now)
-	require.ErrorIs(t, err, team.ErrAccessDenied)
-	updated, err := repo.PlatformOverview(t.Context(), now)
-	require.NoError(t, err)
-	require.Equal(t, PlatformOverview{Users: 1, Teams: 1}, updated)
+	require.NoError(t, db.Table("team_memberships").Where("user_id=? AND team_id=? AND status='active'", user.ID, report.TeamID).Count(&count).Error)
+	require.Zero(t, count)
+	require.NoError(t, db.Table("teams").Where("platform_marker IS NULL").Count(&visible).Error)
+	require.Equal(t, int64(1), visible)
 }
 
 func TestLegacyPlatformTeamCutover(t *testing.T) {

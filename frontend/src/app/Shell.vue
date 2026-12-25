@@ -10,11 +10,13 @@ import {
 import { request, message } from '../api/client'
 import pages from '../routes.json'
 import { useSession } from './session'
+import { brand, useAnnouncement } from '../branding'
 import TeamPicker from './TeamPicker.vue'
 
 const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Cloud, Database, FolderGit2,
   HeartPulse, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Settings2, Terminal, Users, Workflow}
 const session = useSession()
+const { announcement, dismiss } = useAnnouncement(() => session.user?.id)
 const route = useRoute()
 const router = useRouter()
 const status = ref('pending')
@@ -35,7 +37,7 @@ const account = ref<HTMLDetailsElement>()
 const search = ref<HTMLDialogElement>()
 const query = ref('')
 const busy = ref(false)
-const allowed = computed(() => pages.filter(p => p.feature !== 'headlamp' || session.user?.headlamp)
+const allowed = computed(() => pages
   .filter(p => p.label && (!p.access || (p.access === 'admin' && session.admin))))
 const groups = computed(() => {
   const links = allowed.value.filter(p => p.icon && p.group)
@@ -123,9 +125,9 @@ watch([() => route.path, collapsed, sidebar], () => {
   <a class="skip-link" href="#main">跳至主要内容</a>
   <div class="app-shell" :class="{'nav-collapsed':collapsed, 'account-only':session.noTeams}" @keydown.esc="compact.matches && (sidebar = false)">
     <header class="topbar">
-      <span v-if="session.noTeams" class="brand"><Layers /><strong>Rock</strong></span>
+      <span v-if="session.noTeams" class="brand" :title="brand.name"><img v-if="brand.logo_url" :src="brand.logo_url" alt="" @error="brand.logo_url = undefined"><Layers v-else /><strong>{{ brand.name }}</strong></span>
       <template v-else>
-        <RouterLink class="brand" to="/workbench"><Layers /><strong>Rock</strong></RouterLink>
+        <RouterLink class="brand" to="/workbench" :title="brand.name"><img v-if="brand.logo_url" :src="brand.logo_url" alt="" @error="brand.logo_url = undefined"><Layers v-else /><strong>{{ brand.name }}</strong></RouterLink>
         <TeamPicker @pick="pick" />
         <button id="sidebar-toggle" aria-label="切换导航" title="切换导航" aria-controls="sidebar" :aria-expanded="sidebar" @click="sidebar = !sidebar"><Menu /></button>
         <button id="global-search" aria-haspopup="dialog" aria-label="全局搜索" title="全局搜索" @click="showSearch"><Search /><span>全局搜索</span></button>
@@ -159,7 +161,7 @@ watch([() => route.path, collapsed, sidebar], () => {
           <h2 class="nav-group-title">{{ group.name }}</h2>
           <div :id="group.name === '研发中心' ? 'nav-dev' : undefined">
             <template v-for="link in group.links" :key="link.path">
-              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" /><span class="side-label">{{ link.label }}<small v-if="link.feature === 'headlamp'">兼容</small></span></RouterLink>
+              <RouterLink v-if="link.entry === 'console'" :to="link.path" class="side-link" active-class="active"><component :is="icons[link.icon!]" aria-hidden="true" /><span class="side-label">{{ link.label }}</span></RouterLink>
               <a v-else class="side-link" :href="link.path"><component :is="icons[link.icon!]" aria-hidden="true" /><span class="side-label">{{ link.label }}</span><span v-if="link.path === '/system/status'" id="api-summary-dot" class="state-dot" :class="status" :title="status === 'success' ? '服务就绪' : status === 'error' ? '服务未就绪' : '检查中'"></span></a>
             </template>
           </div>
@@ -172,6 +174,10 @@ watch([() => route.path, collapsed, sidebar], () => {
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">
+        <div v-if="announcement" class="platform-notice" :class="announcement.level" role="status">
+          <span>{{ announcement.text }}</span>
+          <button v-if="announcement.dismissible" type="button" aria-label="关闭公告" title="关闭公告" @click="dismiss"><X :size="18" /></button>
+        </div>
         <nav v-if="!session.noTeams" class="breadcrumb" aria-label="当前位置">
           <template v-if="route.path !== '/runtime/resources'">
             <span id="page-group">{{ route.meta.group || 'Rock' }}</span><ChevronRight /><span id="page-title" aria-current="page">{{ route.meta.title }}</span>
@@ -180,7 +186,7 @@ watch([() => route.path, collapsed, sidebar], () => {
         <div v-if="session.error || session.denied" id="auth-error" class="inline-feedback error" role="alert">{{ session.error || '链接中的团队不可用，请重新选择。' }}</div>
         <RouterView v-if="session.user && (!route.meta.access || session.admin)" :key="session.generation" @pick="pick" />
       </main>
-      <footer class="app-footer"><span>Rock Control Plane</span><span>邮箱账号 / 团队协作</span></footer>
+      <footer class="app-footer"><span>{{ brand.name }} Control Plane</span><span>邮箱账号 / 团队协作</span></footer>
     </div>
   </div>
 </template>

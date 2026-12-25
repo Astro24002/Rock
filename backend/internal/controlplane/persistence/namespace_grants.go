@@ -69,10 +69,27 @@ func checkBusinessTeam(tx *gorm.DB, id uuid.UUID) error {
 	return err
 }
 
+// Compatibility commands cannot revoke, transfer, or revive a namespace
+// reserved by the lifecycle, including a retired or quarantined legacy one.
+func rejectLifecycleGrant(tx *gorm.DB, name string, env *uuid.UUID) error {
+	q := tx.Model(&namespaceLifecycle{}).Where("name=?", name)
+	if env != nil {
+		q = q.Or("environment_id=?", env)
+	}
+	err := rejectEnvironmentReferences(q)
+	if errors.Is(err, ErrEnvironmentConflict) {
+		return resources.ErrDenied
+	}
+	return err
+}
+
 func (r *Repository) AssignNamespace(ctx context.Context, actor uuid.UUID, change resources.Grant, revoke bool) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if _, err := NewRepository(tx).FindEffectivePlatformAdmin(ctx, actor, time.Now().UTC()); err != nil {
 			return resources.ErrDenied
+		}
+		if err := rejectLifecycleGrant(tx, change.Namespace, change.Environment); err != nil {
+			return err
 		}
 		var prev namespaceGrant
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("namespace=?", change.Namespace).Take(&prev).Error
@@ -105,6 +122,9 @@ func (r *Repository) BindNamespace(ctx context.Context, actor, teamID uuid.UUID,
 		m, err := NewRepository(tx).FindEffectiveMembership(ctx, actor, teamID, time.Now().UTC())
 		if err != nil || m.Team.Platform || !m.Membership.Role.Has(team.RoleAdmin) {
 			return resources.ErrDenied
+		}
+		if err := rejectLifecycleGrant(tx, name, env); err != nil {
+			return err
 		}
 		lock := clause.Locking{Strength: "UPDATE"}
 		if env != nil {

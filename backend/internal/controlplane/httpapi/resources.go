@@ -80,7 +80,15 @@ func editResource(d Dependencies, dry bool) gin.HandlerFunc {
 		case resources.ErrUnconfirmed:
 			writeError(c, 409, "EDIT_CONFIRM_OVERWRITE", "请重新预检并确认其他管理方可能覆盖本次修改。")
 		case resources.ErrUnsafeImage:
-			writeError(c, 403, "EDIT_IMAGE", "Pod 模板可能挂载凭证或具有额外权限，不允许直接更换镜像。")
+			writeError(c, 403, "EDIT_IMAGE", "Pod 未显式禁用服务账号令牌挂载，仅允许更换同一镜像仓库的 IMAGE_TAG。")
+		case resources.ErrImageIdentity:
+			writeError(c, 403, "EDIT_IMAGE", "Pod 指定了自定义服务账号或显式启用令牌挂载，请通过受控发布流程更换镜像。")
+		case resources.ErrImageMount:
+			writeError(c, 403, "EDIT_IMAGE", "Pod 引用了 Secret 或使用了非 ConfigMap、emptyDir 的卷，请通过受控发布流程更换镜像。")
+		case resources.ErrImagePrivileges:
+			writeError(c, 403, "EDIT_IMAGE", "Pod 使用宿主命名空间或额外容器权限，请通过受控发布流程更换镜像。")
+		case resources.ErrImageConfirmation:
+			writeError(c, 409, "EDIT_CONFIRM_IMAGE", "请重新预检并确认新镜像可能继承服务账号权限。")
 		case resources.ErrPlan, resources.ErrChanged:
 			writeError(c, 409, "EDIT_CHANGED", "资源已变化或预检查已失效，请重新读取后再操作。")
 		case resources.ErrBackend:

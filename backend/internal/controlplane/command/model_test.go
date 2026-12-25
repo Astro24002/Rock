@@ -9,7 +9,7 @@ import (
 )
 
 func TestCommandCreateTeamNormalizesAndValidates(t *testing.T) {
-	create := command.CreateTeam{Slug: "  Platform-Team ", Name: "Platform Team"}
+	create := command.CreateTeam{Slug: "  Platform-Team ", Name: "Platform-Team"}
 	if err := create.Normalize(); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func TestCommandMembershipCommandsValidate(t *testing.T) {
 }
 
 func TestCommandValidatedCanonicalHashIsStable(t *testing.T) {
-	first := command.CreateTeam{Slug: "Platform-Team", Name: "Platform Team"}
-	second := command.CreateTeam{Slug: "platform-team", Name: "Platform Team"}
+	first := command.CreateTeam{Slug: "Platform-Team", Name: "Platform-Team"}
+	second := command.CreateTeam{Slug: "platform-team", Name: "Platform-Team"}
 	firstHash, err := command.CanonicalHash(first)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestCommandValidatedCanonicalHashIsStable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(payload) != `{"type":"team.create","payload":{"slug":"platform-team","name":"Platform Team"}}` {
+	if string(payload) != `{"type":"team.create","payload":{"slug":"platform-team","name":"Platform-Team"}}` {
 		t.Fatalf("unexpected canonical payload: %s", payload)
 	}
 }

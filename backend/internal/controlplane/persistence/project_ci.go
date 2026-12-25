@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"rock/internal/controlplane/credential"
+	"rock/internal/controlplane/delivery"
 	"rock/internal/controlplane/outbox"
 	"rock/internal/controlplane/project"
 	"rock/internal/controlplane/projectci"
@@ -238,6 +239,7 @@ func (r *Repository) claimEvent(ctx context.Context, now time.Time, kind outbox.
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var event outboxRow
 		query := tx.Where("event_type = ? AND aggregate_type = ?", kind, aggregate).Scopes(runtimeAvailable(now)).Order("available_at, created_at, id")
+		query = dispatchableEvents(query, kind)
 		if tx.Dialector.Name() == "mysql" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}
@@ -297,7 +299,8 @@ func (r *Repository) ObserveProjectCI(ctx context.Context, c projectci.Claim, re
 
 type ProjectCIStore struct {
 	*Repository
-	vault *credential.Vault
+	vault      *credential.Vault
+	connection delivery.TargetConnection
 }
 
 func NewProjectCIStore(r *Repository, vault *credential.Vault) *ProjectCIStore {
@@ -309,6 +312,13 @@ func (s *ProjectCIStore) LoadProjectCIInput(ctx context.Context, id uuid.UUID) (
 	in := projectci.Input{Run: run}
 	if err != nil {
 		return in, err
+	}
+	in.CanDispatch = func(ctx context.Context) bool { return s.TeamDispatchAllowed(ctx, run.TeamID.String(), id.String()) }
+	if !in.CanDispatch(ctx) {
+		if run.WorkflowUID == "" {
+			return in, projectci.ErrNoWork
+		}
+		in.Run.CancelRequested = false
 	}
 	p, err := s.FindProject(ctx, run.ProjectID)
 	if err != nil || p.TeamID != run.TeamID || p.Status != project.StatusActive {

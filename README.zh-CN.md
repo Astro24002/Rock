@@ -47,17 +47,21 @@ make controlplane-dev-up
 helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.1 --namespace rock
 ```
 
-新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
+新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
 
 > [!WARNING]
 > 升级到 Schema 58 前备份数据库、Helm 配置和凭证密钥环。**禁止在 v0.3.1 内置 MariaDB 13.1.2 原卷上降级。** 请先[将逻辑备份恢复到新卷](charts/rock/README.md#从-v031-内置库迁移)。RC.9 已使用 Schema 58。
 
 ## Kubernetes 资源管理
 
+**R5 开发分支，尚未发布：** 平台管理员授权环境类型，团队管理员创建环境时由 Rock 创建唯一关联的 Namespace。删除环境只撤销访问，平台管理员需另行预检并确认回收。已移除 Headlamp 和手工分配入口。[开发版 Chart](charts/rock/README.md#服务账号和权限) 默认授予集群范围的 Namespace 删除及工作负载写权限，仅适用于受控集群。升级前先[核对历史授权](docs/rock/r5-acceptance.md)。
+
+**以下为 v0.4.1 正式版行为。**
+
 进入 **运行环境 → 资源管理** 查看命名空间全景图、宽表、工作负载详情、事件及容器日志。支持比较配置历史，对 Deployment、ClusterIP Service 或 Ingress 局部修改，执行 Kubernetes 预检后双栏确认。受管资源可能被其他控制器覆盖，Rock 记录观察到的变化，不自动改回。
 
 - 平台管理员创建用户并为团队分配命名空间，团队管理员添加已有用户并将命名空间绑定到环境。角色和授权保存在 Rock，不按用户修改 Kubernetes RBAC。
-- 复核 [ServiceAccount 权限](charts/rock/README.md#原生资源只读访问)和[数据可见范围](docs/rock/resource-workspace.md#权限边界)。Chart 默认在安装命名空间绑定 admin，建议与业务团队隔离。
+- 复核 [ServiceAccount 权限](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md#原生资源只读访问)和[数据可见范围](docs/rock/resource-workspace.md#权限边界)。Chart 默认在安装命名空间绑定 admin，建议与业务团队隔离。
 - 原生工作区不依赖 Headlamp。兼容代理启用后，所有登录用户**共享同一 Kubernetes 身份**，不受 Rock 团队授权限制。仅限可信隔离环境使用。
 
 ## 可选的开发沙箱

@@ -3,7 +3,7 @@
 (() => {
   const pages = [...document.querySelectorAll('[data-page]')];
   const paths = new Set(pages.map(page => page.dataset.page));
-  const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability']);
+  const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability','/admin/users/detail','/admin/audit','/admin/teams']);
   const isPlatform = path => path === '/admin' || path.startsWith('/admin/');
   const platform = isPlatform(location.pathname);
   const links = [...document.querySelectorAll(platform ? '#platform-navigation .side-link' : '#business-navigation .side-link')];
@@ -97,7 +97,6 @@
   function permitted(path) {
     if (isPlatform(path)) return state.user?.platform_admin;
     if (state.noTeams) return path.startsWith('/settings/');
-    if (path === '/runtime/headlamp') return state.user?.headlamp === true;
     if (path.startsWith('/team/')) {
       return state.user && !selectedMembership()?.platform && RockRoles.has(selectedMembership(), 'admin');
     }
@@ -149,8 +148,7 @@
       const saved = JSON.parse(sessionStorage.getItem(key));
       const member = state.teams.find(t => !t.platform && t.team_id === saved?.team);
       if (!member || !businessPaths.has(saved.path) || sessionStorage.getItem('rock.current-team.' + state.user.id) !== saved.team ||
-          (saved.path.startsWith('/team/') && !RockRoles.has(member, 'admin')) ||
-          (saved.path === '/runtime/headlamp' && !permitted(saved.path))) {
+          (saved.path.startsWith('/team/') && !RockRoles.has(member, 'admin'))) {
         sessionStorage.removeItem(key);
         return '/workbench';
       }
@@ -175,7 +173,6 @@
       byID('return-workbench').href = allowed && state.teams.length ? businessDestination() : '/workbench';
       for (const page of pages) page.hidden = !allowed || page.dataset.page !== currentPath;
     }
-    sidebar.querySelector('[href="/runtime/headlamp"]').hidden = !permitted('/runtime/headlamp');
     search.close();
     if (state.user && !permitted(currentPath)) return navigate(fallback(), {replace: true});
     byID('identity-pending').hidden = true;
@@ -248,7 +245,7 @@
     const inAdmin = path === '/admin' || path.startsWith('/admin/');
     document.body.classList.toggle('in-admin', inAdmin);
     for (const page of pages) page.hidden = page.dataset.page !== path || (platform && !identityReady);
-    const activePath = path === '/projects/detail' ? '/projects' : path;
+    const activePath = path === '/projects/detail' ? '/projects' : path === '/admin/users/detail' ? '/admin/users' : path;
     const activeLink = links.find(link => link.pathname === activePath);
     const tab = document.querySelector('.admin-tabs a[href="' + path + '"]');
     for (const nav of document.querySelectorAll('.workspace-tabs')) nav.hidden = !tab || !nav.contains(tab);
@@ -281,7 +278,7 @@
       else location.assign(destination);
       return;
     }
-    if (path === '/login' || path === '/workbench' || path === '/team/environments' || path === '/runtime/resources' || path === '/runtime/headlamp') {
+    if (path === '/login' || path === '/workbench' || path === '/team/environments' || path === '/runtime/resources') {
       if (search.startsWith('?')) path += search;
       if (replace) location.replace(path);
       else location.assign(path);

@@ -74,15 +74,16 @@ type HistoryResult struct {
 
 // Receipts contain field names only. Actual values remain in encrypted snapshots.
 type EditReceipt struct {
-	Action        string   `json:"action"`
-	Kind          string   `json:"kind"`
-	Name          string   `json:"name"`
-	UID           string   `json:"uid"`
-	Section       string   `json:"section"`
-	BeforeVersion string   `json:"beforeVersion"`
-	AfterVersion  string   `json:"afterVersion,omitempty"`
-	Fields        []string `json:"fields,omitempty"`
-	Managers      []string `json:"managers,omitempty"`
+	Action            string   `json:"action"`
+	Kind              string   `json:"kind"`
+	Name              string   `json:"name"`
+	UID               string   `json:"uid"`
+	Section           string   `json:"section"`
+	BeforeVersion     string   `json:"beforeVersion"`
+	AfterVersion      string   `json:"afterVersion,omitempty"`
+	ImageIdentityRisk bool     `json:"image_identity_risk,omitempty"`
+	Fields            []string `json:"fields,omitempty"`
+	Managers          []string `json:"managers,omitempty"`
 }
 
 type HistoryEdit struct {

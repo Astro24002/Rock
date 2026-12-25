@@ -38,8 +38,7 @@ func (s *ProjectCIStore) checkedTarget(ctx context.Context, team uuid.UUID, d de
 	if !env.AllowDirect() && !staging || plan != nil && (env.AccessLevel != plan.AccessLevel || env.Protection != plan.Protection) {
 		return credential.KubeConfig{}, nil, delivery.ErrProtected
 	}
-	token, err := s.vault.TargetToken(t)
-	return t.KubeConfig, token, err
+	return s.resolveKubeTarget(ctx,t)
 }
 
 func (s *ProjectCIStore) InspectPlan(ctx context.Context, p *delivery.Plan) error {

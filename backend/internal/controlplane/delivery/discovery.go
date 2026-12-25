@@ -132,18 +132,24 @@ func (o discoveryObject) images() ([]string, error) {
 	return images, nil
 }
 
+type TargetConnection func(context.Context, credential.DeploymentTarget) (credential.KubeConfig, []byte, error)
+
 // Discover reads exactly one bounded page. No continuation, raw spec or arbitrary metadata leaves this boundary.
-func Discover(ctx context.Context, vault *credential.Vault, target credential.DeploymentTarget, actor DiscoveryActor, membershipVersion int) (DiscoveryPreview, error) {
-	return discover(ctx, vault, target, actor, membershipVersion, nil)
+func Discover(ctx context.Context, vault *credential.Vault, connect TargetConnection, target credential.DeploymentTarget, actor DiscoveryActor, membershipVersion int) (DiscoveryPreview, error) {
+	return discover(ctx, vault, connect, target, actor, membershipVersion, nil)
 }
 
-func discover(ctx context.Context, vault *credential.Vault, target credential.DeploymentTarget, actor DiscoveryActor, membershipVersion int, inspect func(discoveryObject, DiscoveredDeployment) error) (DiscoveryPreview, error) {
+func discover(ctx context.Context, vault *credential.Vault, connect TargetConnection, target credential.DeploymentTarget, actor DiscoveryActor, membershipVersion int, inspect func(discoveryObject, DiscoveredDeployment) error) (DiscoveryPreview, error) {
 	var empty DiscoveryPreview
-	cfg := target.KubeConfig
 	id, err := uuid.Parse(target.ID)
-	if err != nil || id == uuid.Nil || target.TeamID != actor.TeamID.String() || target.Kind != "kubernetes" || cfg.Version < 1 || strings.HasPrefix(cfg.Namespace, "kube-") {
+	if err != nil || id == uuid.Nil || target.TeamID != actor.TeamID.String() || target.Kind != "kubernetes" || target.Version < 1 || strings.HasPrefix(target.Namespace, "kube-") {
 		return empty, ErrInvalid
 	}
+	cfg, token, err := connect(ctx, target)
+	if err != nil {
+		return empty, err
+	}
+	defer clear(token)
 	endpoint, err := url.Parse(cfg.Endpoint)
 	if err != nil || endpoint.EscapedPath() != "" && endpoint.EscapedPath() != "/" {
 		return empty, ErrInvalid
@@ -153,11 +159,6 @@ func discover(ctx context.Context, vault *credential.Vault, target credential.De
 		return empty, err
 	}
 	defer client.CloseIdleConnections()
-	token, err := vault.TargetToken(target)
-	if err != nil {
-		return empty, credential.ErrClusterUnavailable
-	}
-	defer clear(token)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	source := DiscoverySource{TargetID: id, TargetVersion: cfg.Version, Namespace: cfg.Namespace, ReadOnly: true}

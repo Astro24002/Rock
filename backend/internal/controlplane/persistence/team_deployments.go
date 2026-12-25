@@ -23,14 +23,16 @@ func deploymentWriteError(err error) error {
 func (s *ProjectCIStore) DeliveryCatalogue(ctx context.Context, team uuid.UUID) ([]credential.DeliveryEnvironment, []credential.DeploymentTarget, error) {
 	envs := []credential.DeliveryEnvironment{}
 	targets := []credential.DeploymentTarget{}
-	query := s.db.WithContext(ctx).Where("team_id = ?", team.String()).Order("name")
+	query := s.db.WithContext(ctx).Where("team_id = ? AND deleted_at IS NULL", team.String()).Order("name")
 	if err := query.Find(&envs).Error; err != nil {
 		return nil, nil, err
 	}
 	for i := range envs {
 		envs[i].AccessLevel = envs[i].EffectiveAccess()
 	}
-	err := s.db.WithContext(ctx).Omit("Ciphertext", "KeyID").Where("team_id = ?", team.String()).Order("kind,name").Find(&targets).Error
+	active := s.db.WithContext(ctx).Model(&credential.DeliveryEnvironment{}).Select("id").Where("team_id=? AND deleted_at IS NULL AND status='active'", team)
+	err := s.db.WithContext(ctx).Select("id, team_id, name, kind, environment_id, namespace, version").
+		Where("team_id = ? AND kind='kubernetes' AND environment_id IN (?)", team, active).Order("name").Find(&targets).Error
 	return envs, targets, err
 }
 func accessRank(level string) int {
@@ -199,8 +201,37 @@ func (s *ProjectCIStore) kubeTarget(ctx context.Context, team, id uuid.UUID) (cr
 	if err != nil {
 		return t.KubeConfig, nil, err
 	}
-	token, err := s.vault.TargetToken(t)
-	return t.KubeConfig, token, err
+	return s.resolveKubeTarget(ctx, t)
+}
+
+// Never use an endpoint, CA or token from a legacy deployment target.
+func (s *ProjectCIStore) resolveKubeTarget(ctx context.Context, t credential.DeploymentTarget) (credential.KubeConfig, []byte, error) {
+	if s.connection != nil {
+		return s.connection(ctx, t)
+	}
+	teamID, teamErr := uuid.Parse(t.TeamID)
+	envID, envErr := uuid.Parse(t.EnvironmentID)
+	if teamErr != nil || envErr != nil || t.Kind != "kubernetes" || t.Version < 1 || t.Endpoint != "" || t.CAPEM != "" || t.KeyID != "" || len(t.Ciphertext) != 0 {
+		return credential.KubeConfig{}, nil, delivery.ErrConflict
+	}
+	grant, err := s.OwnedNamespace(ctx, teamID, envID)
+	if err != nil || grant.Namespace != t.Namespace || grant.UID == uuid.Nil {
+		return credential.KubeConfig{}, nil, delivery.ErrConflict
+	}
+	cfg, token, err := credential.PlatformKubeConnection(grant.Namespace)
+	if err != nil {
+		return credential.KubeConfig{}, nil, err
+	}
+	uid, err := credential.NamespaceUID(ctx, cfg, token, grant.Namespace)
+	if err != nil || uid != grant.UID {
+		clear(token)
+		if err != nil {
+			return credential.KubeConfig{}, nil, err
+		}
+		return credential.KubeConfig{}, nil, delivery.ErrConflict
+	}
+	cfg.Version = t.Version
+	return cfg, token, nil
 }
 func (s *ProjectCIStore) CheckTarget(ctx context.Context, team, id uuid.UUID) error {
 	cfg, token, err := s.kubeTarget(ctx, team, id)

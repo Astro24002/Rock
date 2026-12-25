@@ -55,21 +55,10 @@ mariadb:
                 app.kubernetes.io/instance: "{{ .Release.Name }}"
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
-# Legacy upgrade only: import namespaces.json once on the first schema 55 startup.
-# Manage grants in Rock afterwards; do not set this for new installations.
-resourcePolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.
 directDeployments: false
 runtimeObserver: false
 runtimeLogs: false
-# Show compatibility navigation. Shared access requires trust and a token Secret.
-headlamp:
-  enabled: true
-  trustedUsersOnly: false
-  existingSecret: "" # Name only. The token key is mounted in rock-server.
-  image:
-    repository: ghcr.io/headlamp-k8s/headlamp
-    digest: sha256:184b32c5df4ee137cd250dc9a8a70749bc4849b772f2842a56f44480500c43da # v0.47.0
 telemetry:
   prometheusURL: ""
   lokiURL: ""
@@ -81,12 +70,14 @@ bootstrap:
   # Install only. The initial administrator must change the password before access.
   enabled: true
 
-# Existing accounts are externally managed and never receive the binding below.
-serviceAccountName: ""
-# Bind the dedicated server SA to admin only in the release namespace.
-# Disable for externally managed RBAC. No binding is created during DB restore.
+serviceAccount:
+  create: true
+  name: ""
 rbac:
   create: true
+  # List-only inventory extensions for namespaced CRDs. Required for reclamation
+  # on clusters with additional resource types; no wildcard permissions.
+  inventory: []
 resources:
   requests:
     cpu: 100m

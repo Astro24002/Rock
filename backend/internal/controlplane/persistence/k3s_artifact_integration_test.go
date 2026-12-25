@@ -91,6 +91,9 @@ func TestK3sArtifactDelivery(t *testing.T) {
 	}
 	db := r.db
 	store := NewProjectCIStore(r, vault)
+	// This out-of-cluster drill uses short-lived credentials scoped to its
+	// fixtures. The installed server resolves owned namespaces in-cluster.
+	store.connection = fixtureConnection(vault)
 	teamID := uuid.MustParse(seedTeam(t, db, "rock-ci", team.TeamStatusActive).ID)
 	actor := seedUser(t, db, identity.UserStatusActive, "ci-smoke@example.org")
 	now := time.Now().UTC()

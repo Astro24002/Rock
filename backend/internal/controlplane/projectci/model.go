@@ -1,6 +1,7 @@
 package projectci
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"regexp"
@@ -187,6 +188,7 @@ func WorkflowName(id uuid.UUID) string { return "rock-ci-" + strings.ReplaceAll(
 
 type Claim struct{ MessageID, RunID, Token uuid.UUID }
 type Input struct {
-	Run   Run
-	Token []byte
+	CanDispatch func(context.Context) bool `json:"-"`
+	Run         Run
+	Token       []byte
 }

@@ -258,7 +258,7 @@
     const available=targets.filter(t=>t.kind==='kubernetes'&&destinations.has(t.environment_id));
     if(!available.length){
       releaseBody.replaceChildren(text('p','暂无审批环境 Kubernetes 目标。'));
-      if(admin())releaseBody.append(link('管理部署目标','/team/deployments'));
+      if(admin())releaseBody.append(link('环境管理','/team/environments'));
       return;
     }
     const app=item.application_id||source.payload.data.deployment.snapshot.binding?.application_id;

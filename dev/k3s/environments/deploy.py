@@ -110,44 +110,100 @@ def smoke(ns):
     print(f'{ns}: health, readiness, 4 pages, {len(assets)} assets, anonymous 401 OK')
 
 
+def chart_settings(ns, row, chart, expected_version=None):
+    # The runner has no YAML dependency. Read Helm's normalized top-level fields.
+    metadata = output('helm', 'show', 'chart', chart)
+    version = re.search(r'^version: (\S+)$', metadata, re.M)
+    check(version and (not expected_version or version[1] == expected_version) and
+          f'appVersion: {version[1]}' in metadata.splitlines(), 'Unexpected Chart or app version')
+    version = version[1]
+    match = re.search(r'^  rock\.dev/database-schema: "?(\d+)"?$', metadata, re.M)
+    schema = int(match[1]) if match else 0
+    check((schema == 64 and version.startswith('0.5.')) or
+          (schema <= 58 and re.fullmatch(r'0\.[1-4]\..+', version)),
+          'Unknown Chart/schema combination; review migration before deployment')
+    values = {}
+    if row:
+        values = json.loads(output('helm', '-n', ns, 'get', 'values', 'rock', '--revision',
+                                   str(row['revision']), '-o', 'json')) or {}
+    approval = os.environ.get('ROCK_R5_PREFLIGHT', '')
+    if schema == 64:
+        if approval:
+            check(0 <= time.time() - int(os.environ.get('ROCK_R5_CHECKED_AT', '0')) < 1800,
+                  'Expired R5 preflight; review and resubmit')
+        # Only a completed run may advance the scheduled RC cursor without a
+        # new handoff. A failed Helm revision may already have migrated the DB.
+        if not row:
+            check(approval == f'{ns}:fresh', 'R5 needs an empty-volume check via run.sh')
+        else:
+            check(row['status'] == 'deployed', 'Inspect failed/pending release and DB before R5 retry')
+            check(not values.get('serviceAccountName') and not values.get('serviceAccount') and
+                  not values.get('headlamp') and not values.get('rbac', {}).get('create'),
+                  'Review custom SA, RBAC or Headlamp before R5 reset')
+            policy = values.get('resourcePolicyConfigMap')
+            check(not policy or (policy == 'rock-resources' and values.get('namespacePolicyImported') is True),
+                  'Legacy namespace policy not imported; complete and verify import on schema 58')
+            if values.get('localAcceptanceSchema') == 64:
+                check(row['app_version'].startswith('0.5.') and not approval, 'Unexpected R5 release or approval')
+            else:
+                check(row['app_version'].startswith('0.4.'), 'Expected a reviewed schema 58 release')
+                prefix = f"{ns}:{row['revision']}:{version}:"
+                check(approval.startswith(prefix) and re.fullmatch(r'[0-9a-f]{64}', approval[len(prefix):]),
+                      f'R5 blocked: run.sh requires grant review and approved backup for {prefix}<sha256>')
+        # Never forward retired values or persist the one-run approval.
+        return ['--set', 'localAcceptanceSchema=64']
+
+    check((not approval or (not row and approval == f'{ns}:fresh')) and not values.get('localAcceptanceSchema') and
+          not (row and row['app_version'].startswith('0.5.')), 'Refusing stale R5 approval or downgrade')
+    if schema < 55:
+        return ['--set', 'resourcePolicyConfigMap=rock-resources']
+    if values.get('resourcePolicyConfigMap') and not (
+            row['status'] == 'deployed' and values.get('namespacePolicyImported') is True):
+        check(values['resourcePolicyConfigMap'] == 'rock-resources', 'Unexpected legacy policy')
+        return ['--set', 'resourcePolicyConfigMap=rock-resources,namespacePolicyImported=true']
+    return []
+
+
 def main():
     ns = os.environ['TARGET']
-    check(ns in ('rock-test', 'rock-staging'), 'Invalid target')
+    check(ns in ('rock-test', 'rock-staging', 'rock-staging-r5'), 'Invalid target')
     helm = ['helm', '-n', ns]
-    rows = json.loads(output(*helm, 'list', '--all', '--filter', '^rock$', '-o', 'json'))
-    previous = rows[0]['app_version'] if rows else None
-    if ns == 'rock-staging':
+
+    def release():
+        rows = json.loads(output(*helm, 'list', '--all', '--filter', '^rock$', '-o', 'json'))
+        check(isinstance(rows, list) and len(rows) <= 1, 'Unexpected Helm release list')
+        if rows:
+            check(rows[0]['app_version'] and rows[0]['revision'], 'Missing release identity')
+        return rows[0] if rows else None
+
+    row = release()
+    previous = row['app_version'] if row else None
+    version = None
+    if ns in ('rock-staging', 'rock-staging-r5'):
         version = next_rc(previous)
-        if rows and rows[0]['status'] != 'deployed':
+        if row and row['status'] != 'deployed':
             version = previous  # Retry failed Helm revisions before taking another RC.
         if not version:
+            check(not os.environ.get('ROCK_R5_PREFLIGHT'), 'No matching RC for R5 approval')
             print('No newer RC:', previous)
             smoke(ns)
             return
+        if ns == 'rock-staging-r5':
+            check(version.startswith('0.5.'), 'Expected a published R5 candidate')
         chart, repo, digest = published(version)
-        origin = 'http://localhost:18095'
+        origin = 'http://localhost:18098' if ns == 'rock-staging-r5' else 'http://localhost:18095'
     else:
         chart, repo, digest = '/candidate/rock.tgz', DEV_IMAGE, os.environ['DEV_DIGEST']
         origin = 'http://127.0.0.1:18094'
     check(re.fullmatch('sha256:[a-f0-9]{64}', digest), 'Invalid image digest')
+    settings = chart_settings(ns, row, chart, version)
+    check(release() == row, 'Release changed during preflight; inspect before retrying')
     print('Deploying', ns, chart, repo, digest)
-    # Preserve the old mount across the first upgrade only. A fresh managed
-    # installation must not acquire a policy from a leftover ConfigMap.
-    schema = re.search(r'rock\.dev/database-schema:\s*"?(\d+)', output('helm', 'show', 'chart', chart))
-    legacy = ['--set', 'resourcePolicyConfigMap=rock-resources']
-    if schema and int(schema[1]) >= 55:
-        legacy = []
-        if previous:
-            values = json.loads(output(*helm, 'get', 'values', 'rock', '-o', 'json')) or {}
-            imported = rows[0]['status'] == 'deployed' and values.get('namespacePolicyImported')
-            if values.get('resourcePolicyConfigMap') and not imported:
-                check(values['resourcePolicyConfigMap'] == 'rock-resources', 'Unexpected legacy policy')
-                legacy = ['--set', 'resourcePolicyConfigMap=rock-resources,namespacePolicyImported=true']
-    subprocess.run([*helm, 'upgrade', '--install', 'rock', chart, '--reset-values',
-                    '--wait', '--timeout', '7m', '--history-max', '10',
+    action = ['upgrade', '--reset-values', '--history-max', '10'] if row else ['install']
+    subprocess.run([*helm, *action, 'rock', chart, '--wait', '--timeout', '7m',
                     '--set-string', f'publicOrigin={origin},image.repository={repo},image.digest={digest}',
-                    # This restricted installer cannot bind admin. grant.sh owns its test reader.
-                    '--set', 'rbac.create=false', *legacy,
+                    # The namespaced installer must never manage cluster RBAC.
+                    '--set', 'rbac.create=false', *settings,
                     '--set', 'bootstrap.enabled=' + ('false' if previous else 'true')], check=True)
     for attempt in range(6):
         try:

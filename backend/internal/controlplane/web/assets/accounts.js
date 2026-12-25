@@ -105,6 +105,12 @@ const membershipUI=(()=>{
   return {errors,picker,memberRow,roleBadges};
 })();
 
+function accountPasswordMinimum(selector,minimum){
+  if(!Number.isInteger(minimum)||minimum<8||minimum>64)return;
+  $(selector).minLength=minimum;
+  $(selector+'-min').textContent=String(minimum);
+}
+
 (() => {
   let offset=0,query='',generation=0,teamsGeneration=0,membersGeneration=0,lookupGeneration=0,identityKey='',busy=false,lookupBusy=false,selectedTeam='',teams=[];
   const grantRoles=membershipUI.picker({id:'account-role'});
@@ -118,14 +124,16 @@ const membershipUI=(()=>{
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&accountMenu.open){accountMenu.open=false;$('#account-menu-toggle').focus();}});
   document.addEventListener('rock-navigation',()=>{accountMenu.open=false;});
   function feedback(selector,message,error=false){const box=$(selector);box.hidden=!message;box.className='inline-feedback '+(error?'error':'success');box.textContent=message;if(error&&!box.closest('[data-page]').hidden)box.focus();}
-  function message(result){return {INVALID_CREDENTIALS:'邮箱或密码不正确。',LOGIN_RATE_LIMITED:'登录尝试过多，请稍后再试。',ACCOUNT_EXISTS:'邮箱或资源用户名已被使用。',TEAM_SLUG_ALREADY_EXISTS:'团队标识已存在，请使用其他标识。',INVALID_COMMAND:'请检查输入内容。',INVALID_ORIGIN:'请求来源与平台地址不一致，请使用平台配置的访问地址。',INVALID_CSRF:'请求安全校验失败，请刷新页面后重试。'}[result.payload?.error?.code]||authMessage(result);}
+  function message(result){return {INVALID_ACCOUNT_INPUT:'请检查账号和所属团队。',INVALID_CREDENTIALS:'邮箱或密码不正确。',LOGIN_RATE_LIMITED:'登录尝试过多，请稍后再试。',ACCOUNT_EXISTS:'邮箱已被使用。',TEAM_SLUG_ALREADY_EXISTS:'团队标识已存在，请使用其他标识。',INVALID_COMMAND:'请检查输入内容。',INVALID_ORIGIN:'请求来源与平台地址不一致，请使用平台配置的访问地址。',INVALID_CSRF:'请求安全校验失败，请刷新页面后重试。'}[result.payload?.error?.code]||authMessage(result);}
   function controls(){
     $('#admin-access').hidden=allowed();$('#admin-content').hidden=!allowed();$('#refresh-admin-health').disabled=!allowed();
     $('#system-config-access').hidden=allowed();$('#system-config-content').hidden=!allowed();
     $('#accounts-access').hidden=allowed();$('#accounts-content').hidden=!allowed();$('#refresh-accounts').disabled=!allowed()||busy;
     $('#teams-access').hidden=allowed();$('#teams-content').hidden=!allowed();$('#refresh-teams').disabled=!allowed()||busy;
     $('#open-create-account').disabled=!allowed()||busy;$('#open-create-team').disabled=!allowed()||busy;
-    $('#create-account').disabled=!allowed()||busy||!$('#account-first-team').value||!firstRoles.read().length;$('#create-account-team').disabled=!allowed()||busy;
+    firstRoles.group.hidden=!$('#account-first-team').value;
+    firstRoles.group.disabled=firstRoles.group.hidden||busy;
+    $('#create-account').disabled=!allowed()||busy||(!firstRoles.group.hidden&&!firstRoles.read().length);$('#create-account-team').disabled=!allowed()||busy;
     for(const button of document.querySelectorAll('[data-close-admin-dialog],[data-manage-team],#close-team-detail'))button.disabled=busy;
     grantRoles.group.disabled=!allowed()||busy;
     $('#account-members-list').inert=busy;
@@ -144,24 +152,35 @@ const membershipUI=(()=>{
   });
   $('#password-change-form').addEventListener('submit',async event=>{
     event.preventDefault();const body={current_password:$('#password-current').value,new_password:$('#password-next').value},button=$('#password-change-submit');$('#password-current').value='';$('#password-next').value='';button.disabled=true;
-    try{const result=await request('修改密码','POST','/v1/me/password',{auth:true,body});body.current_password='';body.new_password='';if(!result.ok){feedback('#password-feedback',message(result),true);return;}clearIdentity();openLogin('password-changed');}
+    const key=state.authKey;
+    try{
+      const result=await request('修改密码','POST','/v1/me/password',{auth:true,body,background:true});
+      if(key!==state.authKey)return;
+      if(!result.ok){feedback('#password-feedback',result.status===422?'请使用符合平台密码策略且不同于当前密码的新密码。':message(result),true);return;}
+      state.sessionID=result.payload.data.session_id;
+      feedback('#password-feedback','密码已修改，其他设备已退出登录。');
+      await loadIdentity();
+    }
     finally{body.current_password='';body.new_password='';button.disabled=false;}
   });
   function renderUsers(values,more){
     const list=$('#accounts-list');list.replaceChildren();$('#accounts-count').textContent=String(values.length);$('#accounts-previous').disabled=offset===0;$('#accounts-next').disabled=!more;$('#accounts-page').textContent='第 '+(offset/50+1)+' 页';
     if(!values.length){list.textContent='没有匹配的用户。';return;}
     for(const value of values){
-      const row=document.createElement('article'),heading=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span'),email=document.createElement('p');
-      row.className='project-row';row.dataset.accountUser=value.id;heading.className='project-row-heading';name.textContent=value.display_name;
+      const row=document.createElement('article'),heading=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span'),email=document.createElement('p'),info=document.createElement('div'),link=document.createElement('a');
+      row.className='project-row team-directory-row';row.dataset.accountUser=value.id;heading.className='workspace-actions';name.textContent=value.display_name;
       status.className='badge '+(value.can_login?'success':'neutral');
-      status.textContent=value.status!=='active'?'已停用':value.has_team===false?'待分配团队':value.can_login?'可登录':'未设置密码';
-      heading.append(name,status);email.textContent=value.email;row.append(heading,email);list.append(row);
+      status.textContent=value.status==='suspended'?'已暂停':value.status!=='active'?'已停用':value.can_login?'已启用':value.locked_until?'登录已锁定':'未设置密码';
+      heading.append(name,status);email.textContent=value.email+' / '+(value.platform_admin?'平台管理员':'普通用户')+(value.has_team?'':' / 待分配团队');
+      info.append(heading,email);link.className='button';link.href='/admin/users/detail?id='+encodeURIComponent(value.id);link.textContent='查看详情';link.setAttribute('aria-label','查看 '+value.display_name+' 的详情');
+      row.append(info,link);list.append(row);
     }
   }
   async function loadUsers(){
     if(!allowed())return;const key=state.authKey,serial=++generation;
-    const result=await request('用户目录','GET','/v1/admin/users?offset='+offset+'&q='+encodeURIComponent(query),{auth:true});
-    if(serial!==generation||key!==state.authKey||!allowed())return;if(!result.ok){feedback('#accounts-feedback',message(result),true);return;}
+    const params=new URLSearchParams({offset,q:query,role:$('#account-role-filter').value,status:$('#account-status-filter').value});
+    const result=await request('用户目录','GET','/v1/admin/users?'+params,{auth:true,background:true});
+    if(serial!==generation||key!==state.authKey||!allowed()||location.pathname!=='/admin/users')return;if(!result.ok){renderUsers([],false);feedback('#accounts-feedback',message(result),true);return;}
     renderUsers(result.payload.data.items,result.payload.data.has_more);
   }
   function renderTeams(){
@@ -173,6 +192,7 @@ const membershipUI=(()=>{
       button.type='button';button.className='button';button.dataset.manageTeam=value.id;button.textContent='管理成员';button.addEventListener('click',()=>{$('#account-grant-form').reset();selectedTeam=value.id;feedback('#teams-feedback','');renderTeams();$('#account-members-title').focus();loadMembers();});row.append(details,button);list.append(row);
     }
     const selected=teams.find(value=>value.id===selectedTeam);$('#account-team-detail').hidden=!selected;$('#account-members-title').textContent=selected?selected.name+' 的成员':'团队成员';controls();
+    window.teamLifecycle?.render(teams,selectedTeam);
   }
   async function loadTeams(preferredSlug=''){
     if(!allowed())return;const key=state.authKey,serial=++teamsGeneration;
@@ -240,10 +260,16 @@ const membershipUI=(()=>{
     }
     finally{busy=false;button.disabled=false;button.removeAttribute('aria-busy');controls();}
   }
+  const username=$('#account-name'), defaultHint=username.placeholder;
+  $('#account-email').addEventListener('input',event=>{
+    username.placeholder=event.target.value.split('@')[0]||defaultHint;
+  });
+  $('#account-create-form').addEventListener('reset',()=>{username.placeholder=defaultHint;});
   $('#account-create-form').addEventListener('submit',async event=>{
-    event.preventDefault();const form=event.currentTarget,body=Object.fromEntries(new FormData(form));$('#account-password').value='';
-    body.roles=firstRoles.read();
-    try{await mutate($('#create-account'),()=>request('创建用户','POST','/v1/admin/users',{auth:true,command:true,body}),'用户已创建。',async()=>{form.reset();offset=0;query=body.email;$('#account-search').value=query;await loadUsers();});}finally{body.password='';}
+    event.preventDefault();const form=event.currentTarget,body=Object.fromEntries(new FormData(form));
+    if(!body.display_name.trim())delete body.display_name;
+    if(body.team_id)body.roles=firstRoles.read();else {delete body.team_id;delete body.roles;}
+    await mutate($('#create-account'),()=>request('创建用户','POST','/v1/admin/users',{auth:true,command:true,body}),'用户已创建。',async()=>{form.reset();$('#account-search-form').reset();offset=0;query=body.email;$('#account-search').value=query;await loadUsers();});
   });
   $('#account-grant-form').addEventListener('submit',event=>{
     event.preventDefault();
@@ -251,16 +277,41 @@ const membershipUI=(()=>{
     if(!user_id||lookupBusy||!roles.length)return;
     saveMember($('#grant-account-team'),selectedTeam,{user_id,roles});
   });
+  function teamFields(name,slug,optional){
+    const pattern=/^[a-z0-9](?:[a-z0-9-]{0,14}[a-z0-9])?$/;
+    let manual=false;
+    function validate(){
+      const value=name.value.trim(), candidate=value.toLowerCase();
+      const needsSlug=!!value&&!pattern.test(candidate);
+      name.setCustomValidity(value&&!/^[\p{L}\p{Nd}-]{1,32}$/u.test(value)?'团队名称最多 32 个字符，仅限文字、数字和连字符（-）。':'');
+      slug.required=needsSlug;
+      if(optional)optional.hidden=needsSlug;
+      slug.placeholder=needsSlug?'请手动填写团队标识':'默认根据团队名称生成';
+      slug.setCustomValidity(slug.value&&!pattern.test(slug.value)?'团队标识最多 16 个字符，仅限小写英文字母、数字和中间的连字符（-）。':needsSlug&&!slug.value?'无法自动生成标识，请手动填写。':'');
+    }
+    function suggest(){
+      const value=name.value.trim().toLowerCase();
+      if(!manual)slug.value=pattern.test(value)?value:'';
+      validate();
+    }
+    name.addEventListener('input',suggest);
+    slug.addEventListener('input',()=>{
+      slug.value=slug.value.trim().toLowerCase();
+      manual=!!slug.value;
+      validate();
+    });
+    slug.addEventListener('blur',suggest);
+    name.form.addEventListener('reset',()=>{manual=false;queueMicrotask(suggest);});
+  }
   const teamSlug=$('#account-team-slug');
-  teamSlug.addEventListener('input',()=>teamSlug.setCustomValidity(''));
-  teamSlug.addEventListener('blur',()=>{teamSlug.value=teamSlug.value.trim().toLowerCase();teamSlug.setCustomValidity('');});
-  teamSlug.addEventListener('invalid',()=>teamSlug.setCustomValidity(teamSlug.validity.valueMissing?'请输入团队标识。':'团队标识只能使用英文字母、数字和中间的连字符（-），且不能以连字符开头或结尾。'));
-  $('#account-team-create-form').addEventListener('reset',()=>teamSlug.setCustomValidity(''));
+  teamFields($('#account-team-name'),teamSlug,$('#account-team-slug-optional'));
+  teamFields($('#team-name'),$('#team-slug'));
   $('#account-team-create-form').addEventListener('submit',async event=>{
-    event.preventDefault();const slug=teamSlug.value.trim().toLowerCase();
-    await mutate($('#create-account-team'),()=>request('创建团队','POST','/v1/teams',{auth:true,command:true,body:{slug,name:$('#account-team-name').value}}),'团队已创建，请为团队分配成员。',async()=>{await loadTeams(slug);});
+    event.preventDefault();const name=$('#account-team-name').value.trim(),slug=teamSlug.value||name.toLowerCase();
+    await mutate($('#create-account-team'),()=>request('创建团队','POST','/v1/teams',{auth:true,command:true,body:{slug,name,note:$('#account-team-note')?.value||''}}),'团队已创建，请为团队分配成员。',async()=>{await loadTeams(slug);});
   });
   $('#account-search-form').addEventListener('submit',event=>{event.preventDefault();offset=0;query=$('#account-search').value;loadUsers();});
+  for(const selector of ['#account-status-filter','#account-role-filter'])$(selector).addEventListener('change',()=>$('#account-search-form').requestSubmit());
   $('#accounts-previous').addEventListener('click',()=>{offset=Math.max(0,offset-50);loadUsers();});$('#accounts-next').addEventListener('click',()=>{offset+=50;loadUsers();});
   $('#close-team-detail').addEventListener('click',()=>{const previous=selectedTeam;selectedTeam='';renderTeams();document.querySelector('[data-manage-team="'+previous+'"]')?.focus();loadMembers();});
   $('#account-selected-user').addEventListener('change',controls);
@@ -308,12 +359,10 @@ const membershipUI=(()=>{
     select.replaceChildren(new Option('正在加载团队…',''));controls();
     const result=await request('所属团队','GET','/v1/admin/teams',{auth:true});
     if(key!==state.authKey||serial!==teamsGeneration||!allowed()||!$('#account-create-dialog').open)return;
-    select.replaceChildren(new Option('选择团队',''));
+    select.replaceChildren(new Option('暂不分配团队',''));
     if(!result.ok)return feedback('#account-create-feedback',message(result),true);
-    const teams=result.payload.data;
-    if(!teams.length)return feedback('#account-create-feedback','请先在团队管理中创建业务团队。',true);
+    const teams=result.payload.data.filter(team=>team.status==='active');
     for(const team of teams)select.add(new Option(team.name+' / '+team.slug,team.id));
-    if(teams.length===1)select.value=teams[0].id;
     controls();
   }
   $('#open-create-account').addEventListener('click',()=>{if(allowed()&&!busy)loadFirstTeams();});
@@ -330,6 +379,6 @@ const membershipUI=(()=>{
   document.addEventListener('rock-identity',identityChanged);
   document.addEventListener('rock-session-expired',()=>{clearIdentity();openLogin('session-expired');});
   document.addEventListener('rock-navigation',()=>{for(const dialog of document.querySelectorAll('.admin-dialog[open]'))if(dialog.closest('[data-page]').dataset.page!==location.pathname)dialog.close();load();});
-  window.addEventListener('pagehide',()=>{for(const selector of ['#account-password','#password-current','#password-next'])$(selector).value='';});
+  window.addEventListener('pagehide',()=>{for(const selector of ['#password-current','#password-next'])$(selector).value='';});
   controls();window.RockIdentityReady.then(identityChanged);
 })();

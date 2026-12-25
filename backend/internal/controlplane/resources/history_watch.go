@@ -8,31 +8,50 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"rock/internal/controlplane/task"
 )
 
-func (h *History) Run(ctx context.Context) {
-	refresh := time.NewTicker(15 * time.Second)
+func (h *History) Run(ctx context.Context, watchReport, cleanupReport task.Report) {
+	const refreshPeriod = 15 * time.Second
+	start := time.Now()
+	refresh := time.NewTicker(refreshPeriod)
 	cleanup := time.NewTicker(time.Hour)
 	defer refresh.Stop()
 	defer cleanup.Stop()
 	var wg sync.WaitGroup
-	workers := map[uuid.UUID]context.CancelFunc{}
+	type watchGroup struct {
+		stop    context.CancelFunc
+		streams []*historyStream
+	}
+	workers := map[uuid.UUID]*watchGroup{}
 	defer func() {
-		for _, stop := range workers {
-			stop()
+		for _, group := range workers {
+			group.stop()
 		}
 		wg.Wait()
 	}()
-	prune := func() {
-		if err := h.Store.PruneHistory(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+	prune := func(tick time.Time) {
+		next := task.Next(tick, time.Hour)
+		err := h.Store.PruneHistory(ctx, time.Now().UTC())
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
 			slog.Error("resource history cleanup failed")
 		}
+		cleanupReport(next, err)
 	}
-	reconcile := func() {
+	reconcile := func(tick time.Time) {
+		if ctx.Err() != nil {
+			return
+		}
+		next := task.Next(tick, refreshPeriod)
 		if h.Vault == nil {
+			watchReport(next, ErrUnavailable)
 			return
 		}
 		grants, err := h.Store.NamespaceGrants(ctx, uuid.Nil)
@@ -50,30 +69,44 @@ func (h *History) Run(ctx context.Context) {
 				continue
 			}
 			worker, stop := context.WithCancel(ctx)
-			workers[g.Revision] = stop
+			group := &watchGroup{stop: stop}
+			workers[g.Revision] = group
 			for _, k := range resourceKinds {
 				if historyGroup(k.path) != "" {
-					wg.Go(func() { h.observe(worker, g, k.path) })
+					w := &historyStream{History: h, grant: g, kind: k.path, path: historyGroup(k.path) + "/namespaces/" + g.Namespace + "/" + k.path, digests: map[uuid.UUID]string{}}
+					group.streams = append(group.streams, w)
+					wg.Go(func() { w.observe(worker) })
 				}
 			}
 		}
-		for id, stop := range workers {
+		for id, group := range workers {
 			if !active[id] {
-				stop()
+				group.stop()
 				delete(workers, id)
+				continue
+			}
+			// One report per reconciliation, even if several streams are retrying.
+			for _, stream := range group.streams {
+				if stream.failed.Load() {
+					err = ErrUnavailable
+					break
+				}
 			}
 		}
+		if ctx.Err() == nil {
+			watchReport(next, err)
+		}
 	}
-	prune()
-	reconcile()
+	prune(start)
+	reconcile(start)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-refresh.C:
-			reconcile()
-		case <-cleanup.C:
-			prune()
+		case tick := <-refresh.C:
+			reconcile(tick)
+		case tick := <-cleanup.C:
+			prune(tick)
 		}
 	}
 }
@@ -83,10 +116,10 @@ type historyStream struct {
 	grant          Grant
 	kind, path, rv string
 	digests        map[uuid.UUID]string
+	failed         atomic.Bool
 }
 
-func (h *History) observe(ctx context.Context, g Grant, kind string) {
-	w := historyStream{History: h, grant: g, kind: kind, path: historyGroup(kind) + "/namespaces/" + g.Namespace + "/" + kind, digests: map[uuid.UUID]string{}}
+func (w *historyStream) observe(ctx context.Context) {
 	delay := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
@@ -98,11 +131,12 @@ func (h *History) observe(ctx context.Context, g Grant, kind string) {
 			delay = time.Second
 			continue
 		}
+		w.failed.Store(true)
 		if err == ErrChanged || err == ErrRBAC {
 			w.rv = ""
 		}
 		if delay == time.Second || delay == time.Minute {
-			slog.Warn("resource history stream interrupted", "namespace", g.Namespace, "kind", kind, "relist", w.rv == "")
+			slog.Warn("resource history stream interrupted", "namespace", w.grant.Namespace, "kind", w.kind, "relist", w.rv == "")
 		}
 		select {
 		case <-ctx.Done():
@@ -150,6 +184,7 @@ func (w *historyStream) cycle(ctx context.Context) error {
 	case 401, 403:
 		return ErrRBAC
 	case 200:
+		w.failed.Store(false)
 	default:
 		return ErrUnavailable
 	}

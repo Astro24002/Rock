@@ -62,6 +62,7 @@ func newDiscoveryFixture(t *testing.T) *discoveryFixture {
 func setupDiscovery(t *testing.T, repo *Repository, v *credential.Vault) *discoveryFixture {
 	t.Helper()
 	f := &discoveryFixture{ProjectCIStore: NewProjectCIStore(repo, v), app: uuid.New(), cluster: uuid.New(), namespace: uuid.New(), uid: uuid.New()}
+	f.connection = fixtureConnection(v)
 	f.actor = f.admin(t, "discovery-"+uuid.NewString())
 	require.NoError(t, f.db.Create(&appRow{ID: f.app, TeamID: f.actor.TeamID, Slug: "app", Version: 1}).Error)
 	f.list = fmt.Sprintf(`{"apiVersion":"apps/v1","kind":"DeploymentList","metadata":{"continue":"hidden-cursor"},"items":[{
@@ -103,7 +104,8 @@ func setupDiscovery(t *testing.T, repo *Repository, v *credential.Vault) *discov
 	require.NoError(t, err)
 	target := credential.DeploymentTarget{Kind: "kubernetes", Name: "qa", EnvironmentID: envs[0].ID, KubeConfig: credential.KubeConfig{Endpoint: srv.URL, Namespace: "qa", CAPEM: string(ca)}}
 	require.NoError(t, f.WriteTarget(ctx, f.actor.TeamID, uuid.Nil, target, "hidden-token"))
-	_, targets, err := f.DeliveryCatalogue(ctx, f.actor.TeamID)
+	var targets []credential.DeploymentTarget
+	err = repo.db.Where("team_id=?", f.actor.TeamID).Find(&targets).Error
 	require.NoError(t, err)
 	f.target = targets[0]
 	return f

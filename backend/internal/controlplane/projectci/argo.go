@@ -85,6 +85,9 @@ func (a *ArgoClient) request(ctx context.Context, in Input, method, path string,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if method != http.MethodGet && in.CanDispatch != nil && !in.CanDispatch(ctx) {
+		return nil, ErrNoWork
+	}
 	response, err := a.client.Do(req)
 	if err != nil {
 		return nil, ErrRemote

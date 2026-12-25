@@ -93,16 +93,11 @@ type DevelopmentEnvironmentCommands interface {
 }
 
 type Dependencies struct {
-	HeadlampDisabled               bool
 	Resources                      ResourceReader
 	ResourceStore                  ResourceStore
 	ResourceCreator                ResourceCreator
 	ResourceEditor                 ResourceEditor
 	ResourceHistory                *resources.History
-	NamespaceStore                 NamespaceStore
-	NamespaceReader                NamespaceReader
-	HeadlampURL                    string
-	HeadlampTokenFile              string
 	RuntimeLogs                    bool
 	Telemetry                      TelemetryQueries
 	DiscoveryStore                 DiscoveryStore
@@ -156,11 +151,9 @@ type Dependencies struct {
 func NewRouter(dependencies Dependencies) *gin.Engine {
 	router := gin.New()
 	router.HandleMethodNotAllowed = true
-	router.Use(requestIDMiddleware(), accessLogMiddleware(slog.Default()), recoveryMiddleware(), limitRequestBody)
+	router.Use(requestIDMiddleware(), accessLogMiddleware(slog.Default()), platformAuditMiddleware(dependencies.AccountDirectory), recoveryMiddleware(), limitRequestBody)
 	h := handlers{
 		nativeResources:    dependencies.Resources != nil,
-		headlampVisible:    !dependencies.HeadlampDisabled,
-		headlampEnabled:    !dependencies.HeadlampDisabled && dependencies.HeadlampURL != "",
 		runtimeLogsEnabled: dependencies.RuntimeLogs,
 		telemetry:          dependencies.Telemetry,
 		discoveryStore:     dependencies.DiscoveryStore,
@@ -202,9 +195,6 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	router.POST("/v1/auth/register", func(c *gin.Context) {
 		writeError(c, 403, "REGISTRATION_DISABLED", "registration is disabled")
 	})
-	if h.headlampEnabled {
-		registerHeadlamp(router, dependencies)
-	}
 	router.GET("/v1/auth/session", h.browserSession)
 	router.POST("/v1/auth/logout", h.logout)
 
@@ -233,15 +223,13 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	authenticated.GET("/me/ssh-keys", h.listSSHKeys)
 	authenticated.GET("/me/teams", h.myTeams)
 	teamScoped := authenticated.Group("/teams/:team_id", teamScopeMiddleware(dependencies.Scope))
-	if dependencies.NamespaceStore != nil && dependencies.NamespaceReader != nil {
-		manage := namespaceHandler(dependencies)
-		admin.GET("/namespaces", manage)
-		admin.GET("/namespace-grants", manage)
-		admin.PUT("/namespace-grants/:namespace", manage)
-		admin.DELETE("/namespace-grants/:namespace", manage)
-		teamScoped.GET("/namespace-grants", requireTeamAdmin, manage)
-		teamScoped.PUT("/namespace-grants/:namespace", requireTeamAdmin, manage)
-	}
+	registerAccountLifecycle(admin, authenticated, h)
+	registerPlatformAudit(admin, teamScoped, authenticated, h)
+	registerPlatformStatus(admin, h)
+	registerTeamLifecycle(admin, h)
+	registerPlatformSettings(router, admin, h)
+	authenticated.GET("/me/announcement", h.platformAnnouncement)
+	registerEnvironmentLifecycle(admin, teamScoped, h)
 	teamScoped.GET("/applications", h.applications)
 	teamScoped.GET("/runtime", h.runtimeOverview)
 	if h.nativeResources {
@@ -365,14 +353,7 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	ciCommands.POST("/projects/:project_id/ci/preview", requireDevelopment, h.previewProjectCI)
 	teamScoped.GET("/projects/:project_id/ci/templates", requireDevelopment, h.listProjectCITemplates)
 	teamScoped.GET("/workflows", requireTeamAdmin, h.teamWorkflows)
-	teamScoped.GET("/delivery", requirePrivileged, h.teamDelivery("list"))
-	teamScoped.POST("/delivery/environments", requireTeamAdmin, h.teamDelivery("environment"))
-	teamScoped.PUT("/delivery/environments/:id", requireTeamAdmin, h.teamDelivery("environment"))
-	teamScoped.DELETE("/delivery/environments/:id", requireTeamAdmin, h.teamDelivery("environment"))
-	teamScoped.POST("/delivery/targets", requireTeamAdmin, h.teamDelivery("target"))
-	teamScoped.PUT("/delivery/targets/:id", requireTeamAdmin, h.teamDelivery("target"))
-	teamScoped.DELETE("/delivery/targets/:id", requireTeamAdmin, h.teamDelivery("target"))
-	teamScoped.POST("/delivery/targets/:id/check", requireTeamAdmin, h.teamDelivery("check"))
+	teamScoped.GET("/delivery", requirePrivileged, h.teamDelivery)
 	teamScoped.GET("/ci-secret-refs", requireDevelopment, h.teamCISecretRefs)
 	teamScoped.POST("/ci-secret-refs", requireTeamAdmin, h.teamCISecretRefs)
 	teamScoped.POST("/ci-secret-refs/remove", requireTeamAdmin, h.teamCISecretRefs)

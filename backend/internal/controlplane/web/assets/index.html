@@ -9,6 +9,11 @@
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/workbench.css">
   <link rel="stylesheet" href="/telemetry.css">
+  <link rel="stylesheet" href="/team-lifecycle.css">
+  <link rel="stylesheet" href="/platform-environments.css">
+  <link rel="stylesheet" href="/platform-settings.css">
+  <link rel="stylesheet" href="/platform-status.css">
+  <link rel="stylesheet" href="/platform-audit.css">
   <link rel="stylesheet" href="/discovery.css">
   <script src="/rock-icons.js" defer></script>
   <script src="/navigation.js" defer></script>
@@ -28,17 +33,21 @@
   <script src="/system-argo.js" defer></script>
   <script src="/project-quotas.js" defer></script>
   <script src="/history-settings.js" defer></script>
-  <script src="/namespace-grants.js" defer></script>
   <script src="/environment-registry.js" defer></script>
   <script src="/ai-models.js" defer></script>
   <script src="/accounts.js" defer></script>
+  <script src="/account-devices.js" defer></script>
+  <script src="/team-lifecycle.js" defer></script>
+  <script src="/platform-environments.js" defer></script>
+  <script src="/platform-audit.js" defer></script>
+  <script src="/platform-status.js" defer></script>
   <script src="/deployment-keys.js" defer></script>
   <script src="/yaml-browser.js" defer></script>
   <script src="/workflow-manifest.js" defer></script>
   <script src="/team-administration.js" defer></script>
-  <script src="/team-delivery.js" defer></script>
   <script src="/discovery.js" defer></script>
   <script src="/telemetry.js" defer></script>
+  <script src="/platform-settings.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">跳至主要内容</a>
@@ -90,12 +99,14 @@
           </div>
           <div class="nav-group">
             <h2 class="nav-group-title">平台服务</h2>
-            <a class="side-link" href="/admin/namespaces" data-icon="Cloud"><span class="side-label">命名空间授权</span></a>
+            <a class="side-link" href="/admin/environment-types" data-icon="Layers"><span class="side-label">环境类型</span></a>
+            <a class="side-link" href="/admin/reclaims" data-icon="Cloud"><span class="side-label">资源回收站</span></a>
           </div>
           <div class="nav-group">
             <h2 class="nav-group-title">系统管理</h2>
             <a class="side-link" href="/admin/settings" data-icon="Settings2"><span class="side-label">系统配置</span></a>
             <a class="side-link" href="/admin/status" data-icon="HeartPulse"><span class="side-label">系统运行状态</span></a>
+            <a class="side-link" href="/admin/audit" data-icon="Layers"><span class="side-label">操作审计</span></a>
           </div>
         </div>
         <div id="business-navigation">
@@ -121,7 +132,6 @@
           <div id="nav-runtime">
             <a class="side-link" href="/runtime" data-icon="Layers"><span class="side-label">环境总览</span></a>
             <a class="side-link" href="/runtime/resources" data-icon="Cloud"><span class="side-label">资源管理</span></a>
-            <a class="side-link" href="/runtime/headlamp" data-icon="Monitor" hidden><span class="side-label">Headlamp<small>兼容</small></span></a>
           </div>
         </div>
         <div class="nav-group">
@@ -141,7 +151,7 @@
             <a class="side-link" href="/team/artifacts" data-icon="Database"><span class="side-label">仓库管理</span></a>
             <a class="side-link" href="/team/workflows" data-icon="Workflow"><span class="side-label">工作流管理</span></a>
             <a class="side-link" href="/team/environments" data-icon="Settings2"><span class="side-label">环境管理</span></a>
-            <a class="side-link" href="/team/deployments" data-icon="Server"><span class="side-label">部署连接</span></a>
+            <a class="side-link" href="/team/audit" data-icon="Layers"><span class="side-label">操作审计</span></a>
             <a class="side-link" href="/team/discovery" data-icon="Link2"><span class="side-label">已有应用接入</span></a>
           </div>
         </div>
@@ -233,29 +243,6 @@
           </div>
         </section>
 
-        <section class="content-section" data-page="/team/deployments" hidden>
-          <div class="section-heading"><h1>部署连接</h1><button id="delivery-target-add" class="button primary" type="button" disabled>添加部署连接</button></div>
-          <div class="admin-actions" role="group" aria-label="部署类型">
-            <button class="button" type="button" data-deploy-kind="kubernetes" aria-pressed="true">Kubernetes 部署</button>
-            <button class="button" type="button" data-deploy-kind="compose" aria-pressed="false">Docker Compose 部署</button>
-          </div>
-          <div id="delivery-target-status" role="status"></div><div id="delivery-target-list" class="project-list"></div>
-        </section>
-        <dialog id="delivery-dialog" class="admin-dialog" aria-labelledby="delivery-title">
-          <h2 id="delivery-title"></h2>
-          <form id="delivery-form" class="project-form" autocomplete="off">
-            <label class="field">名称<input id="delivery-name" required maxlength="80"></label>
-            <label class="field" id="delivery-binding">绑定环境<select id="delivery-environment"></select></label>
-            <fieldset class="ci-config-module" id="delivery-kube-fields"><legend>Kubernetes 连接</legend>
-              <label class="field">API Server<input id="delivery-url" type="url" required maxlength="2048" placeholder="https://cluster.example.com:6443"></label>
-              <label class="field">Namespace<input id="delivery-namespace" required maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?"></label>
-              <label class="field">ServiceAccount Token<input id="delivery-token" type="password" autocomplete="new-password" maxlength="16384"></label>
-              <label class="field">CA 证书（PEM，可选）<textarea id="delivery-ca" rows="4" maxlength="60000"></textarea></label>
-            </fieldset>
-            <div id="delivery-error" role="alert"></div>
-            <div class="dialog-actions"><button type="button" class="button" id="delivery-close">取消</button><button type="submit" class="button primary">保存</button></div>
-          </form>
-        </dialog>
         <section class="content-section" data-page="/team/workflows" hidden>
           <div class="section-heading"><h1>工作流管理</h1><div class="admin-actions"><button class="button" id="team-workflows-refresh" type="button">刷新</button><button class="button primary" id="workflow-add" type="button" hidden>新增工作流</button></div></div>
           <div id="team-workflows-access" class="empty-content">请选择有管理员权限的团队。</div>
@@ -353,27 +340,21 @@
           </div>
         </section>
 
-        <section id="namespace-admin" class="content-section" data-page="/admin/namespaces" hidden>
-          <div class="section-heading"><h1>Kubernetes 命名空间</h1>
-            <form id="ns-search" class="team-directory-actions">
-              <input type="search" aria-label="Namespace 完整名称" placeholder="Namespace 完整名称" maxlength="63" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?">
-              <button class="button" type="submit">查询</button><button class="button" type="reset">刷新全部</button>
-            </form>
-          </div>
-          <p id="ns-status" role="status"></p>
-          <div id="ns-list" class="project-list"></div>
-          <template id="ns-row">
-            <article class="project-row team-directory-entry">
-              <div><strong></strong><p></p></div>
-              <div class="team-directory-actions">
-                <select aria-label="所属团队"></select>
-                <button class="button primary" type="button" data-save>分配</button>
-                <button class="button" type="button" data-revoke>撤销</button>
-              </div>
-            </article>
-          </template>
-        </section>
 
+        <section class="content-section" data-page="/admin/audit" hidden>
+          <div class="section-heading"><h1>操作审计</h1></div><div id="platform-audit"></div>
+        </section>
+        <section class="content-section" data-page="/team/audit" hidden>
+          <div class="section-heading"><h1>操作审计</h1></div><div id="team-audit"></div>
+        </section>
+        <section class="content-section" data-page="/admin/environment-types" hidden>
+          <div class="section-heading"><h1>环境类型</h1><button class="button primary" id="type-add">创建环境类型</button></div>
+          <div id="environment-types"></div>
+        </section>
+        <section class="content-section" data-page="/admin/reclaims" hidden>
+          <div class="section-heading"><h1>资源回收站</h1><button class="button" id="reclaim-refresh">刷新</button></div>
+          <div id="environment-reclaims"></div>
+        </section>
         <section id="system-config-section" class="content-section" data-page="/admin/settings" hidden>
           <div class="section-heading"><h1>系统配置</h1></div>
           <div id="system-config-access" class="empty-content">需要平台管理员权限。</div>
@@ -431,7 +412,16 @@
           <div id="accounts-content" hidden>
               <section class="account-directory" aria-labelledby="accounts-title">
                 <div class="panel-heading"><h2 id="accounts-title">用户</h2><span id="accounts-count" class="count-badge">0</span></div>
-                <form id="account-search-form" class="account-search"><label class="visually-hidden" for="account-search">搜索姓名或邮箱</label><input id="account-search" type="search" maxlength="200" placeholder="搜索姓名或邮箱"><button class="button" type="submit">搜索</button></form>
+                <form id="account-search-form" class="account-search workspace-actions">
+                  <div class="admin-actions">
+                    <label class="visually-hidden" for="account-search">搜索用户名或邮箱</label><input id="account-search" type="search" maxlength="200" placeholder="搜索用户名或邮箱">
+                    <button class="button" type="submit">搜索</button>
+                  </div>
+                  <div class="workspace-actions">
+                    <select id="account-role-filter" aria-label="平台身份"><option value="">全部身份</option><option value="platform_admin">平台管理员</option><option value="user">普通用户</option></select>
+                    <select id="account-status-filter" aria-label="账号状态"><option value="">全部状态</option><option value="active">已启用</option><option value="disabled">已停用</option><option value="suspended">已暂停</option></select>
+                  </div>
+                </form>
                 <div id="accounts-list" class="project-list"></div>
                 <div class="account-pagination"><button id="accounts-previous" class="button" type="button" disabled>上一页</button><span id="accounts-page" class="field-help">第 1 页</span><button id="accounts-next" class="button" type="button" disabled>下一页</button></div>
               </section>
@@ -439,16 +429,46 @@
               <h2 id="account-create-title">创建用户</h2>
               <form id="account-create-form" class="project-form">
                 <div class="field"><label for="account-email">邮箱</label><input id="account-email" name="email" type="email" autocomplete="off" required maxlength="320"></div>
-                <div class="field"><label for="account-name">显示名称</label><input id="account-name" name="display_name" required maxlength="200" autocomplete="off"></div>
-                <div class="field"><label for="account-username">资源用户名（可选）</label><input id="account-username" name="resource_username" maxlength="32" pattern="[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?" autocomplete="off"></div>
-                <div class="field"><label for="account-password">初始密码</label><input id="account-password" name="password" type="password" required minlength="6" maxlength="72" autocomplete="new-password"><span class="field-help">6 至 72 字节。用户可在登录后修改。</span></div>
-                <div class="field"><label for="account-first-team">所属团队</label><select id="account-first-team" name="team_id" required></select></div>
+                <div class="field"><label for="account-name">用户名（可选）</label><input id="account-name" name="display_name" maxlength="200" autocomplete="off" placeholder="默认使用邮箱 @ 前的内容"></div>
+                <div class="field"><label for="account-first-team">所属团队（可选）</label><select id="account-first-team" name="team_id"><option value="">暂不分配团队</option></select></div>
                 <div class="field"><div id="account-first-roles"></div></div>
                 <div id="account-create-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
                 <div class="dialog-actions"><button class="button" type="button" data-close-admin-dialog>取消</button><button id="create-account" class="button primary" type="submit">创建用户</button></div>
               </form>
               </dialog>
           </div>
+        </section>
+
+        <section id="account-detail-section" class="content-section" data-page="/admin/users/detail" hidden>
+          <div class="section-heading"><h1>用户详情</h1><a class="text-link" href="/admin/users">返回用户列表</a></div>
+          <div id="account-detail-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
+          <div id="account-detail-content" hidden>
+            <div class="project-row"><div class="project-row-heading"><strong id="account-detail-name"></strong></div><p id="account-detail-email"></p><div id="account-detail-badges" class="workspace-actions"></div></div>
+            <form id="account-edit-form" class="project-form password-change-form">
+              <div class="form-grid">
+                <label class="field">用户名<input id="account-edit-name" required maxlength="200" autocomplete="off"></label>
+                <label class="field">平台身份<select id="account-edit-role"><option value="user">普通用户</option><option value="platform_admin">平台管理员</option></select></label>
+              </div>
+              <div class="workspace-actions">
+                <button class="button primary" id="account-save" type="submit">保存资料</button>
+                <button class="button" id="account-open-reset" type="button">重置密码</button>
+                <button class="button" id="account-force-logout" type="button">强制下线</button>
+                <button class="button danger" id="account-toggle-status" type="button">停用账号</button>
+              </div>
+            </form>
+            <div class="section-heading"><h2>所属团队</h2></div><div id="account-detail-teams" class="project-list password-change-form"></div>
+            <div class="section-heading"><h2>最近登录</h2><a id="account-login-history" class="text-link">全部登录记录</a></div><div id="account-detail-logins" class="project-list password-change-form"></div>
+            <div class="section-heading"><h2>最近操作</h2><a id="account-action-history" class="text-link">全部操作记录</a></div><div id="account-detail-events" class="project-list"></div>
+          </div>
+          <dialog id="account-reset-dialog" class="admin-dialog" aria-labelledby="account-reset-title">
+            <h2 id="account-reset-title">重置密码</h2>
+            <form id="account-reset-form" class="project-form">
+              <p>确定要重置 <strong id="account-reset-email"></strong> 的密码吗？</p>
+              <p class="field-help">所有设备将立即下线。用户下次使用默认初始密码登录后，必须设置新密码。</p>
+              <div id="account-reset-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
+              <div class="dialog-actions"><button class="button" id="account-reset-cancel" type="button" autofocus>取消</button><button class="button danger" type="submit">确认重置</button></div>
+            </form>
+          </dialog>
         </section>
 
         <section id="team-admin-section" class="content-section" data-page="/admin/teams" hidden>
@@ -464,7 +484,7 @@
                 <div id="account-members-list" class="project-list"><div class="empty-content">选择团队后查看成员。</div></div>
                 <section class="account-memberships" aria-labelledby="account-add-member-title">
                   <h2 id="account-add-member-title">添加成员</h2>
-                  <form id="team-user-search-form" class="account-search"><label class="visually-hidden" for="team-user-search">搜索成员姓名或邮箱</label><input id="team-user-search" type="search" maxlength="200" placeholder="搜索姓名或邮箱"><button id="search-team-users" class="button" type="submit" disabled>搜索用户</button></form>
+                  <form id="team-user-search-form" class="account-search"><label class="visually-hidden" for="team-user-search">搜索成员用户名或邮箱</label><input id="team-user-search" type="search" maxlength="200" placeholder="搜索用户名或邮箱"><button id="search-team-users" class="button" type="submit" disabled>搜索用户</button></form>
                   <form id="account-grant-form" class="account-grant-form">
                     <div class="field"><label for="account-selected-user">用户</label><select id="account-selected-user" required disabled><option value="">选择用户</option></select></div>
                     <div class="field"><label for="account-role">角色</label><select id="account-role"><option value="viewer">查看者</option><option value="developer" selected>开发者</option><option value="admin">团队管理员</option></select></div>
@@ -477,8 +497,8 @@
               <dialog id="team-create-dialog" class="admin-dialog" aria-labelledby="team-create-title">
               <h2 id="team-create-title">创建团队</h2>
               <form id="account-team-create-form" class="project-form">
-                <div class="field"><label for="account-team-slug">团队标识</label><input id="account-team-slug" required maxlength="63" pattern="[a-zA-Z0-9]+(?:-+[a-zA-Z0-9]+)*" placeholder="例如：platform-team" aria-describedby="account-team-slug-help"><span id="account-team-slug-help" class="field-help">用于系统识别，只能使用英文字母、数字和中间的连字符（-），最多 63 个字符；字母会转换为小写。</span></div>
-                <div class="field"><label for="account-team-name">团队名称</label><input id="account-team-name" required maxlength="120" placeholder="例如：平台研发团队"><span class="field-help">显示名称，支持中文。</span></div>
+                <div class="field"><label for="account-team-name">团队名称</label><input id="account-team-name" required maxlength="32" placeholder="例如：平台研发团队" aria-describedby="account-team-name-help"><span class="field-help" id="account-team-name-help">最多 32 个字符，仅限文字、数字和连字符（-）。</span></div>
+                <div class="field"><label for="account-team-slug">团队标识<span id="account-team-slug-optional">（可选）</span></label><input id="account-team-slug" maxlength="16" placeholder="默认根据团队名称生成" aria-describedby="account-team-slug-help"><span id="account-team-slug-help" class="field-help">最多 16 个字符，仅限小写英文字母、数字和中间的连字符（-）。</span></div>
                 <div id="team-create-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
                 <div class="dialog-actions"><button class="button" type="button" data-close-admin-dialog>取消</button><button id="create-account-team" class="button primary" type="submit" disabled>创建团队</button></div>
               </form>
@@ -516,10 +536,16 @@
           <div class="section-heading"><div><h1>身份与团队</h1></div><button id="refresh-identity" class="button" type="button" disabled>刷新</button></div>
           <form id="password-change-form" class="project-form password-change-form" hidden>
             <h2>修改密码</h2>
-            <div class="form-grid"><div class="field"><label for="password-current">当前密码</label><input id="password-current" type="password" required maxlength="72" autocomplete="current-password"></div><div class="field"><label for="password-next">新密码</label><input id="password-next" type="password" required minlength="6" maxlength="72" autocomplete="new-password"></div></div>
+            <div class="form-grid"><div class="field"><label for="password-current">当前密码</label><input id="password-current" type="password" required maxlength="72" autocomplete="current-password"></div><div class="field"><label for="password-next">新密码</label><input id="password-next" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></div></div>
+            <p class="field-help">新密码至少 <span id="password-next-min">8</span> 位，包含字母和数字，最多 72 字节。修改后其他设备将退出登录。</p>
             <div id="password-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
-            <button id="password-change-submit" class="button" type="submit">修改密码并重新登录</button>
+            <button id="password-change-submit" class="button" type="submit">修改密码</button>
           </form>
+          <section id="account-devices" class="password-change-form" aria-labelledby="account-devices-heading" hidden>
+            <div class="section-heading"><h2 id="account-devices-heading">登录设备</h2><div class="workspace-actions"><button id="account-devices-refresh" type="button" class="button">刷新设备</button><button id="account-devices-others" type="button" class="button" disabled>退出其他设备</button></div></div>
+            <div id="account-devices-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
+            <div id="account-device-list" class="project-list" aria-live="polite"></div>
+          </section>
           <div class="identity-grid">
             <article class="panel data-panel">
               <div class="panel-heading"><div><h3>当前用户</h3></div><span id="user-state" class="badge neutral">未查询</span></div>
@@ -892,8 +918,8 @@
             <form id="command-create" class="command-form" data-command-form="create" role="tabpanel" aria-labelledby="tab-create">
               <div class="form-intro"><h3>创建团队</h3><p>POST /v1/teams · 需要平台管理员权限</p></div>
               <div class="form-grid">
-                <div class="field"><label for="team-slug">团队标识</label><input id="team-slug" name="slug" required maxlength="63" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="platform-team"></div>
-                <div class="field"><label for="team-name">团队名称</label><input id="team-name" name="name" required maxlength="120" placeholder="Platform Team"></div>
+                <div class="field"><label for="team-name">团队名称</label><input id="team-name" name="name" required maxlength="32" placeholder="Platform-Team"></div>
+                <div class="field"><label for="team-slug">团队标识</label><input id="team-slug" name="slug" maxlength="16" placeholder="默认根据团队名称生成"></div>
               </div>
               <div class="form-actions"><span class="field-help">成功响应返回 operation_id。</span><button class="button primary" type="submit">创建团队</button></div>
             </form>

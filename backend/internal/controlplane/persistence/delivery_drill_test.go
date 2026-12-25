@@ -29,6 +29,13 @@ func drillDB(t *testing.T) (*Repository, *credential.Vault) {
 	return NewRepository(db), vault
 }
 
+func fixtureConnection(v *credential.Vault) delivery.TargetConnection {
+	return func(_ context.Context, target credential.DeploymentTarget) (credential.KubeConfig, []byte, error) {
+		token, err := v.TargetToken(target)
+		return target.KubeConfig, token, err
+	}
+}
+
 type drillStore struct {
 	*ProjectCIStore
 	available map[string]bool
@@ -95,6 +102,7 @@ func runDeliveryDrill(t *testing.T, staging bool) {
 	require.NoError(t, db.Create(&teamRegistryRow{TeamRegistry: projectci.TeamRegistry{RegistryKey: "default", TeamID: tid.String(), Version: 1, Category: "image", Endpoint: "https://registry.example:5000"}}).Error)
 	require.NoError(t, db.Create(&systemArgoRow{ID: "argo", ServerURL: "https://argo.example", Namespace: "rock", Version: 1, Enabled: true, UpdatedBy: actor.ID, UpdatedAt: clock(), KeyID: "fixture", Ciphertext: []byte("fixture")}).Error)
 	store := &drillStore{ProjectCIStore: NewProjectCIStore(r, vault), available: map[string]bool{}, crash: true}
+	store.connection = fixtureConnection(vault)
 	submit := func(id uuid.UUID, kind operation.Type, fn func(*Repository) error) error {
 		op := testOperation(actor.ID, uuid.NewString(), clock())
 		op.ID, op.Type, op.TeamID, op.ScopeType = id, kind, &tid, operation.ScopeTeam
@@ -303,7 +311,7 @@ func runDeliveryDrill(t *testing.T, staging bool) {
 	restore.RestoreFrom = &first.ID
 	p, err := r.PreviewDeployment(ctx, tid, binding, restore, clock())
 	require.NoError(t, err)
-	require.ErrorIs(t, NewProjectCIStore(r, nil).InspectPlan(ctx, &p), credential.ErrUnavailable)
+	require.ErrorIs(t, NewProjectCIStore(r, nil).InspectPlan(ctx, &p), delivery.ErrConflict)
 	store.available[r1.Components[0].Image] = false
 	missing := deploy(restore, "IMAGE_UNAVAILABLE")
 	require.Equal(t, "failed", missing.Status)

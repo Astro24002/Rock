@@ -38,6 +38,8 @@ type teamRow struct {
 	ID             string    `gorm:"type:char(36);primaryKey"`
 	Slug           string    `gorm:"type:varchar(63);not null;uniqueIndex:uk_teams_slug"`
 	Name           string    `gorm:"type:varchar(200);not null"`
+	Note           string    `gorm:"type:varchar(500);not null;default:''"`
+	DeletedAt      *time.Time
 	Status         string    `gorm:"type:varchar(20);not null;index;check:chk_teams_status,status IN ('active','suspended','disabled')"`
 	ConfigVersion  int       `gorm:"not null;default:1;check:chk_teams_config_version,config_version > 0"`
 	CreatedAt      time.Time `gorm:"not null"`

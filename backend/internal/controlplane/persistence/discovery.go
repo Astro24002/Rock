@@ -85,7 +85,7 @@ func (s *ProjectCIStore) PreviewDiscovery(ctx context.Context, a delivery.Discov
 	if err != nil {
 		return delivery.DiscoveryPreview{}, err
 	}
-	p, err := delivery.Discover(ctx, s.vault, target, a, version)
+	p, err := delivery.Discover(ctx, s.vault, s.resolveKubeTarget, target, a, version)
 	if err != nil {
 		return delivery.DiscoveryPreview{}, err
 	}
@@ -177,7 +177,7 @@ func (s *ProjectCIStore) ImportDiscovery(ctx context.Context, a delivery.Discove
 	if err := s.discoveryTx(ctx, a, check); err != nil || replay {
 		return result, err
 	}
-	p, err := delivery.Discover(ctx, s.vault, target, a, version)
+	p, err := delivery.Discover(ctx, s.vault, s.resolveKubeTarget, target, a, version)
 	if err != nil {
 		return result, err
 	}

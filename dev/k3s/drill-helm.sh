@@ -21,6 +21,12 @@ export ROCK_DRILL_FIXTURE=0
 bundled=${ROCK_DRILL_MARIADB_DIGEST:-}
 oldDb=${ROCK_DRILL_MARIADB_13_DIGEST:-}
 oldServer=${ROCK_DRILL_030_DIGEST:-}
+r5Base=${ROCK_DRILL_040_DIGEST:-}
+if [[ -n $r5Base ]]; then
+  [[ $r5Base =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade && -z $oldServer && -z $oldDb && $manual == 0 && $headlamp == 0 && $resources == 0 ]]
+  "$helm" show chart "$chart" | grep -Fxq 'version: 0.4.0'
+  "$helm" show chart "$upgrade" | grep -Eq '^  rock\.dev/database-schema: "?64"?$'
+fi
 if [[ -n $oldDb ]]; then
   [[ -z $oldServer && ${ROCK_DRILL_031_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
   oldServer=$ROCK_DRILL_031_DIGEST
@@ -34,7 +40,7 @@ if [[ -n $bundled || -n $oldDb ]]; then
   if [[ -n $oldDb ]]; then
     [[ $oldDb =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade ]]
   else
-    [[ -z $upgrade ]]
+    [[ -z $upgrade || -n $r5Base ]]
   fi
 fi
 # Resources: candidate alone, v0.3.0 with a real trial reader, or v0.3.2-rc.2.
@@ -98,8 +104,10 @@ uid=$(jq -r .metadata.uid <<<"$created")
 k() { kube -n "$ns" "$@"; }
 cleanup() {
   if [[ -n ${pf:-} ]]; then kill "$pf" || true; fi
+  if [[ -n ${backup:-} ]]; then rm -f -- "$backup"; fi
   if [[ -n ${certDir:-} ]]; then rm -f "$certDir/tls.key" "$certDir/tls.crt"; rmdir "$certDir"; fi
   if [[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && $(kube get ns "$ns" -o jsonpath='{.metadata.uid}') == "$uid" ]]; then
+    if [[ ${schema:-0} == 64 || -n $r5Base ]]; then h uninstall rock --ignore-not-found --wait || true; fi
     kube delete namespace "$ns" --wait=true --timeout=60s
   fi
 }
@@ -216,6 +224,10 @@ fi
 candidate=(--set-string "image.repository=$registry/rock-server,image.digest=${ROCK_SERVER_DIGEST:-}")
 # The native resource drill grants and revokes its own restricted reader.
 if [[ $resources == 1 ]]; then candidate+=(--set rbac.create=false); fi
+if [[ ${ROCK_DRILL_NO_RBAC:-0} == 1 ]]; then
+  [[ -z $upgrade && ${ROCK_DRILL_LIFECYCLE:-0} == 0 ]]
+  candidate+=(--set rbac.create=false)
+fi
 if [[ -n $bundled ]]; then
   # The drill mirrors the pinned upstream image into the local, single-platform registry.
   candidate+=(--set-string "mariadb.image.registry=localhost:15002,mariadb.image.digest=$bundled" --set global.security.allowInsecureImages=true)
@@ -233,12 +245,19 @@ elif $legacy; then
 else
   install=("${candidate[@]}")
 fi
+if [[ -n $r5Base ]]; then
+  # The compatibility proxy only ever sees a nonfunctional test token.
+  k create secret generic trial-headlamp --from-literal=token=fixture-not-a-real-token
+  lampUID=$(k get secret trial-headlamp -o jsonpath='{.metadata.uid}')
+  lampDigest=$(.local/k3s/tools/crane digest "$registry/headlamp:r3-047")
+  install+=(--set-string "image.digest=$r5Base,headlamp.image.repository=$registry/headlamp,headlamp.image.digest=$lampDigest,headlamp.existingSecret=trial-headlamp" --set headlamp.trustedUsersOnly=true)
+fi
 seed_fixture() {
   # File bootstrap only accepts an empty identity store. Never target an existing release.
   [[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && $bootstrap == false ]]
   kube get ns "$ns" -o json | jq -e --arg uid "$uid" '.metadata | .uid==$uid and .labels["rock.dev/purpose"]=="local-helm-drill"' >/dev/null
   [[ $(sql 'SELECT COUNT(*) FROM login_accounts') == 0 ]]
-  k get deployment rock-server -o json | jq -e --arg image "$registry/rock-server@$ROCK_SERVER_DIGEST" '
+  k get deployment rock-server -o json | jq -e --arg image "$registry/rock-server@${r5Base:-$ROCK_SERVER_DIGEST}" '
     .spec.template.spec as $pod | $pod.containers[] | select(.name=="server" and .image==$image) |
     [.env[] | select(.name=="ROCK_DB_PASSWORD" or .name=="ROCK_CONTROL_PLANE_DATABASE_DSN")] as $env |
     select($env[-1].valueFrom.secretKeyRef.name=="rock-secret" or
@@ -292,7 +311,7 @@ use_chart_schema() {
   # Helm rollback restores the old image, not the migrated database.
   local version
   version=$("$helm" show chart "$1" | awk '/rock.dev\/database-schema:/ {gsub(/"/, "", $2); print $2}')
-  if [[ $version =~ ^5[345678]$ ]] && ((version > schema)); then schema=$version; fi
+  if [[ $version =~ ^(5[345678]|64)$ ]] && ((version > schema)); then schema=$version; fi
 }
 check_replay() {
   [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == "$schema" ]]
@@ -314,10 +333,14 @@ check() {
   local release=${service%-*}
   [[ $(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}') == "$secretVersion" ]]
   if [[ $mode == server ]]; then
-    [[ $(k get deploy -l "app.kubernetes.io/instance=$release" -o name) == deployment.apps/"$service" ]]
+    if [[ -n $r5Base && $schema == 58 ]]; then
+      k rollout status deployment/rock-headlamp --timeout=60s
+    else
+      [[ $(k get deploy -l "app.kubernetes.io/instance=$release" -o name) == deployment.apps/"$service" ]]
+    fi
     [[ -z $(k get svc rock-nginx --ignore-not-found -o name) ]]
     k rollout status "deployment/$service" --timeout=60s
-    k get pods -l "app.kubernetes.io/instance=$release,app.kubernetes.io/name=rock" -o json | jq -e --arg image "$registry/rock-server@$expected" '
+    k get pods -l "app.kubernetes.io/instance=$release,app.kubernetes.io/name=rock,app.kubernetes.io/component!=headlamp" -o json | jq -e --arg image "$registry/rock-server@$expected" '
       (.items | length) == 1 and (.items[0] | [.spec.containers[].image] == [$image] and
       (.status.containerStatuses[0] | .ready and .restartCount == 0))' >/dev/null
   fi
@@ -338,6 +361,11 @@ check() {
       [[ $("${probe[@]}" --resolve "$host:443:$edgeIP") == 403 ]]
       echo 'TLS: hostname and certificate verified, loopback 200, direct ingress 403'
     fi
+  fi
+  if [[ $schema == 64 && ${ROCK_DRILL_LIFECYCLE:-0} == 1 && -z ${lifecycleDone:-} ]]; then
+    [[ $ROCK_DRILL_FIXTURE == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ ]]
+    printf '%s' "$password" | KUBECONFIG="$config" node dev/k3s/check-lifecycle.mjs "$ns" "$uid"
+    lifecycleDone=1
   fi
   printf '%s' "$password" | node dev/k3s/check-web.mjs "http://$(k get svc "$service" -o jsonpath='{.spec.clusterIP}'):$port" "$mode"
   if [[ -n ${pf:-} ]]; then kill "$pf"; wait "$pf" || true; unset pf; fi
@@ -362,9 +390,13 @@ if $legacy; then
   original=(rock-nginx 80 legacy-proxy)
   check rock-api 8090 legacy-direct
 else
-  original=(rock-server 80 server "${oldServer:-$ROCK_SERVER_DIGEST}")
+  original=(rock-server 80 server "${r5Base:-${oldServer:-$ROCK_SERVER_DIGEST}}")
 fi
 check "${original[@]}"
+if [[ -n $r5Base ]]; then
+  source dev/k3s/drill-r5-upgrade.sh
+  exit 0
+fi
 if [[ -n $bundled ]]; then
   actual=$(sql 'SELECT VERSION()')
   expected=$(k get sts rock-mariadb -o jsonpath='{.metadata.labels.app\.kubernetes\.io/version}')

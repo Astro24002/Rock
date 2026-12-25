@@ -55,6 +55,8 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 		r := httptest.NewRequest(method, path, bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Rock-CSRF", "1")
+		r.Header.Set("X-Forwarded-For", "203.0.113.99")
+		r.Header.Set("User-Agent", "SENTINEL Linux Firefox/100")
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
@@ -107,8 +109,11 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	me := decode(request("GET", "/v1/me", nil, admin, ""))["data"].(map[string]any)
 	require.Equal(t, true, me["platform_admin"])
 	require.Equal(t, 403, request("POST", "/v1/teams", map[string]string{"slug": "csrf-team", "name": "CSRF"}, admin, "https://attacker.invalid").Code)
-	create := map[string]string{"email": "new-user@example.com", "display_name": "New user", "resource_username": "new-user", "password": "new-user-password-7392"}
-	require.Equal(t, 400, request("POST", "/v1/admin/users", create, admin, "http://example.com").Code)
+	const initial = "Rock@1234"
+	create := map[string]string{"email": "new-user@example.com", "display_name": "New user"}
+	for _, field := range []string{"password", "resource_username"} {
+		require.Equal(t, 400, request("POST", "/v1/admin/users", map[string]string{"email": create["email"], field: "not-allowed"}, admin, "http://example.com").Code)
+	}
 	create["team_id"], create["role"] = manifest.Team.ID.String(), "viewer"
 	created := request("POST", "/v1/admin/users", create, admin, "http://example.com", "new-account-key")
 	require.Equal(t, 200, created.Code, created.Body.String())
@@ -119,11 +124,24 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	replay := request("POST", "/v1/admin/users", create, admin, "http://example.com", "new-account-key")
 	require.Equal(t, 200, replay.Code, replay.Body.String())
 	require.Equal(t, decode(created)["data"], decode(replay)["data"])
-	modified := map[string]string{"email": create["email"], "display_name": create["display_name"], "resource_username": create["resource_username"], "password": "different-user-password-8212"}
+	modified := map[string]string{"email": create["email"], "display_name": "Changed user"}
 	modified["team_id"], modified["role"] = create["team_id"], create["role"]
 	require.Equal(t, 409, request("POST", "/v1/admin/users", modified, admin, "http://example.com", "new-account-key").Code)
 	require.Equal(t, 409, request("POST", "/v1/admin/users", create, admin, "http://example.com").Code)
-	user := login(create["email"], create["password"])
+	challenge := request("POST", "/v1/auth/login", map[string]string{"email": create["email"], "password": initial}, nil, "http://example.com")
+	require.Equal(t, 403, challenge.Code)
+	require.Contains(t, challenge.Body.String(), "PASSWORD_CHANGE_REQUIRED")
+	require.Empty(t, challenge.Result().Cookies())
+	service := account.Service{Store: repo, Clock: clock}
+	_, _, err = service.Login(t.Context(), create["email"], initial)
+	var proof *account.InitialLogin
+	require.ErrorAs(t, err, &proof)
+	_, _, err = service.CompleteInitialLogin(t.Context(), proof, "password-without-digit")
+	require.ErrorIs(t, err, account.ErrInvalidInput)
+	const changedPassword = "new-user-changed-4281"
+	_, raw, err := service.CompleteInitialLogin(t.Context(), proof, changedPassword)
+	require.NoError(t, err)
+	user := &http.Cookie{Name: "rock_session", Value: raw}
 	require.Equal(t, 403, request("GET", "/v1/admin/overview", nil, user, "").Code)
 	overview := request("GET", "/v1/admin/overview", nil, admin, "")
 	require.Equal(t, http.StatusOK, overview.Code, overview.Body.String())
@@ -206,23 +224,140 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	m, err := repo.FindEffectiveMembership(t.Context(), manifest.User.ID, uuid.MustParse(other), now)
 	require.NoError(t, err)
 	require.Equal(t, "developer,release_manager", string(m.Membership.Role))
-	second := login(create["email"], create["password"])
+	second := login(create["email"], changedPassword)
 	require.Equal(t, []any{}, decode(request("GET", "/v1/me/teams", nil, second, ""))["data"])
-	changed := request("POST", "/v1/me/password", map[string]string{"current_password": create["password"], "new_password": "changed-user-password-8821"}, user, "http://example.com")
+	devices := request("GET", "/v1/me/sessions", nil, second, "")
+	require.Equal(t, 200, devices.Code, devices.Body.String())
+	require.Equal(t, "no-store", devices.Header().Get("Cache-Control"))
+	require.NotContains(t, devices.Body.String(), second.Value)
+	require.NotContains(t, devices.Body.String(), "token_hash")
+	require.NotContains(t, devices.Body.String(), "SENTINEL")
+	require.Contains(t, devices.Body.String(), "Firefox / Linux")
+	items := decode(devices)["data"].(map[string]any)["items"].([]any)
+	require.Len(t, items, 2)
+	var otherDevice string
+	for _, item := range items {
+		device := item.(map[string]any)
+		if device["current"] == true {
+			require.Equal(t, "192.0.2.1", device["ip"])
+		} else {
+			otherDevice = device["id"].(string)
+		}
+	}
+	require.NotEmpty(t, otherDevice)
+	require.Equal(t, 404, request("DELETE", "/v1/me/sessions/"+otherDevice, nil, admin, "http://example.com").Code)
+	require.Equal(t, 200, request("DELETE", "/v1/me/sessions/"+otherDevice, nil, second, "http://example.com").Code)
+	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
+	user = login(create["email"], changedPassword)
+	require.Equal(t, 200, request("POST", "/v1/me/sessions/revoke-others", nil, user, "http://example.com").Code)
+	require.Equal(t, 401, request("GET", "/v1/me", nil, second, "").Code)
+	second = login(create["email"], changedPassword)
+	changed := request("POST", "/v1/me/password", map[string]string{"current_password": changedPassword, "new_password": "changed-user-password-8821"}, user, "http://example.com")
 	require.Equal(t, 200, changed.Code, changed.Body.String())
 	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
 	require.Equal(t, 401, request("GET", "/v1/me", nil, second, "").Code)
-	old := request("POST", "/v1/auth/login", map[string]string{"email": create["email"], "password": create["password"]}, nil, "http://example.com")
+	require.Len(t, changed.Result().Cookies(), 1)
+	rotated := changed.Result().Cookies()[0]
+	require.NotEqual(t, user.Value, rotated.Value)
+	require.Equal(t, 86400, rotated.MaxAge)
+	require.Equal(t, 200, request("GET", "/v1/me", nil, rotated, "").Code)
+	old := request("POST", "/v1/auth/login", map[string]string{"email": create["email"], "password": changedPassword}, nil, "http://example.com")
 	require.Equal(t, 401, old.Code)
 	user = login(create["email"], "changed-user-password-8821")
 	require.Equal(t, 200, request("POST", "/v1/auth/logout", map[string]any{}, user, "http://example.com").Code)
 	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
-	clock.Time = now.Add(9 * time.Hour)
+	const origin = "http://example.com"
+	const usersPath = "/v1/admin/users/"
+	zeroTeam := request("POST", "/v1/admin/users", map[string]string{"email": "standalone@example.com"}, admin, origin)
+	require.Equal(t, 200, zeroTeam.Code, zeroTeam.Body.String())
+	require.NotContains(t, zeroTeam.Body.String(), initial)
+	filtered := request("GET", "/v1/admin/users?role=user&status=active&q=Standalone", nil, admin, "")
+	require.Equal(t, 200, filtered.Code, filtered.Body.String())
+	require.Contains(t, filtered.Body.String(), `"has_team":false`)
+	require.Contains(t, filtered.Body.String(), `"display_name":"standalone"`)
+	require.NotContains(t, filtered.Body.String(), manifest.User.Email)
+	path := usersPath + userID
+	require.Equal(t, 403, request("PATCH", path, map[string]any{"expected_version": 1, "platform_admin": true}, rotated, origin).Code)
+	require.Equal(t, 403, request("PATCH", usersPath+manifest.User.ID.String(), map[string]any{"expected_version": 1, "status": "disabled"}, admin, origin).Code)
+	require.Equal(t, 409, request("PATCH", usersPath+manifest.User.ID.String(), map[string]any{"expected_version": 1, "platform_admin": false}, admin, origin).Code)
+	standaloneID := decode(zeroTeam)["data"].(map[string]any)["user_id"].(string)
+	_, _, err = service.Login(t.Context(), "standalone@example.com", initial)
+	require.ErrorAs(t, err, &proof)
+	standalonePath := usersPath + standaloneID
+	require.Equal(t, 200, request("POST", standalonePath+"/revoke-sessions", map[string]int{"expected_version": 1}, admin, origin).Code)
+	_, _, err = service.CompleteInitialLogin(t.Context(), proof, "replacement-234")
+	require.ErrorIs(t, err, account.ErrInvalidCredentials)
+	_, _, err = service.Login(t.Context(), "standalone@example.com", initial)
+	require.ErrorAs(t, err, &proof)
+	_, standaloneRaw, err := service.CompleteInitialLogin(t.Context(), proof, "replacement-234")
+	require.NoError(t, err)
+	standaloneCookie := &http.Cookie{Name: "rock_session", Value: standaloneRaw}
+	require.Equal(t, []any{}, decode(request("GET", "/v1/me/teams", nil, standaloneCookie, ""))["data"])
+	require.Equal(t, 200, request("PATCH", standalonePath, map[string]any{"expected_version": 2, "platform_admin": true}, admin, origin).Code)
+	require.Equal(t, 200, request("GET", path, nil, standaloneCookie, "").Code)
+	require.Equal(t, 200, request("PATCH", standalonePath, map[string]any{"expected_version": 3, "platform_admin": false}, admin, origin).Code)
+	require.Equal(t, 403, request("GET", path, nil, standaloneCookie, "").Code)
+	force := request("POST", path+"/revoke-sessions", map[string]int{"expected_version": 1}, admin, origin, "force-test")
+	require.Equal(t, 200, force.Code, force.Body.String())
+	require.Equal(t, decode(force)["data"], decode(request("POST", path+"/revoke-sessions", map[string]int{"expected_version": 1}, admin, origin, "force-test"))["data"])
+	require.Equal(t, 401, request("GET", "/v1/me", nil, rotated, "").Code)
+	_, raw, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
+	require.NoError(t, err)
+	user.Value = raw
+	require.Equal(t, 409, request("PATCH", path, map[string]any{"expected_version": 1, "status": "disabled"}, admin, origin).Code)
+	require.Equal(t, 200, request("PATCH", path, map[string]any{"expected_version": 2, "status": "disabled"}, admin, origin).Code)
+	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
+	_, _, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
+	require.ErrorIs(t, err, account.ErrInvalidCredentials)
+	require.Equal(t, 200, request("PATCH", path, map[string]any{"expected_version": 3, "status": "active", "display_name": "Renamed"}, admin, origin).Code)
+	_, raw, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
+	require.NoError(t, err)
+	user.Value = raw
+	clock.Time = now.Add(time.Minute)
+	confirm := map[string]any{"expected_version": 4, "confirm": true}
+	require.Equal(t, 403, request("POST", path+"/reset-password", confirm, user, origin).Code)
+	for _, invalid := range []map[string]any{
+		{"expected_version": 4},
+		{"expected_version": 4, "confirm": false},
+		{"expected_version": 4, "confirm": true, "password": "temporary-123"},
+	} {
+		require.Equal(t, 422, request("POST", path+"/reset-password", invalid, admin, origin).Code)
+	}
+	require.Equal(t, 200, request("GET", "/v1/me", nil, user, "").Code)
+	reset := request("POST", path+"/reset-password", confirm, admin, origin, "reset-test")
+	require.Equal(t, 200, reset.Code, reset.Body.String())
+	require.NotContains(t, reset.Body.String(), initial)
+	require.Equal(t, 200, request("POST", path+"/reset-password", confirm, admin, origin, "reset-test").Code)
+	require.Equal(t, 409, request("POST", path+"/reset-password", confirm, admin, origin, "stale-reset").Code)
+	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
+	_, _, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
+	require.ErrorIs(t, err, account.ErrInvalidCredentials)
+	_, _, err = service.Login(t.Context(), create["email"], initial)
+	require.ErrorAs(t, err, &proof)
+	detail := request("GET", path, nil, admin, "")
+	require.Equal(t, 200, detail.Code, detail.Body.String())
+	require.Contains(t, detail.Body.String(), "Renamed")
+	require.Contains(t, detail.Body.String(), "user.reset_password")
+	for _, secret := range []string{"temporary-123", initial, "command_hash", "key_hash", raw, "password_hash"} {
+		require.NotContains(t, detail.Body.String(), secret)
+	}
+	_, _, err = service.CompleteInitialLogin(t.Context(), proof, "updated-test-234")
+	require.NoError(t, err)
+	current, currentRaw, err := service.Login(t.Context(), create["email"], "updated-test-234")
+	require.NoError(t, err)
+	user.Value = currentRaw
+	selfExit := request("DELETE", "/v1/me/sessions/"+current.ID.String(), nil, user, origin)
+	require.Equal(t, 200, selfExit.Code, selfExit.Body.String())
+	require.Equal(t, -1, selfExit.Result().Cookies()[0].MaxAge)
+	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
+	clock.Time = now.Add(24 * time.Hour)
 	require.Equal(t, 401, request("GET", "/v1/me", nil, admin, "").Code)
 	var payloads []struct{ CommandPayload string }
 	require.NoError(t, db.Table("operations").Select("command_payload").Find(&payloads).Error)
 	for _, value := range payloads {
-		require.NotContains(t, value.CommandPayload, create["password"])
+		require.NotContains(t, value.CommandPayload, initial)
+		require.NotContains(t, value.CommandPayload, "password_commitment")
+		require.NotContains(t, value.CommandPayload, changedPassword)
 		require.NotContains(t, value.CommandPayload, password)
 		require.NotContains(t, value.CommandPayload, "$2a$")
 	}

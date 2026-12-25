@@ -160,7 +160,7 @@ func initialize(ctx context.Context, db *gorm.DB, manifestPath, passwordPath str
 		manifest := bootstrap.Manifest{PlatformAdmin: true, GrantReference: "initial-administrator"}
 		manifest.User.ID = uuid.New()
 		manifest.User.Email, manifest.User.DisplayName, manifest.User.ResourceUsername = account.DefaultAdminEmail, "admin", "admin"
-		_, err := applyBootstrap(ctx, db, manifest, account.DefaultAdminHash)
+		_, err := applyBootstrap(ctx, db, manifest, account.DefaultInitialHash)
 		return err
 	}
 	manifest, err := readManifest(filepath.Clean(manifestPath))

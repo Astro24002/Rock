@@ -11,6 +11,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/google/uuid"
 	"rock/internal/controlplane/project"
+	"rock/internal/controlplane/task"
 )
 
 const SyncInterval = 30 * time.Minute
@@ -225,41 +226,37 @@ func (s *Service) attachSnapshot(result *Overview, p project.Project) {
 }
 
 // Run synchronizes previously initialized repositories even without an open browser.
-func (s *Service) Run(ctx context.Context) {
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	s.SyncDue(ctx, time.Now().UTC())
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			s.SyncDue(ctx, now.UTC())
-		}
-	}
+func (s *Service) Run(ctx context.Context, report task.Report) {
+	task.Poll(ctx, time.Minute, 1, func(ctx context.Context) error {
+		return s.SyncDue(ctx, time.Now().UTC())
+	}, report)
 }
 
-func (s *Service) SyncDue(ctx context.Context, now time.Time) {
+func (s *Service) SyncDue(ctx context.Context, now time.Time) error {
 	store, ok := s.source.(LocalStore)
 	if !ok {
-		return
+		return ErrUnavailable
 	}
 	targets, err := store.DueRepositories(ctx, now.Add(-SyncInterval))
 	if err != nil {
-		return
+		return err
 	}
 	load := func(ctx context.Context, _ uuid.UUID, team, id uuid.UUID) (Access, error) {
 		return store.SyncAccess(ctx, team, id)
 	}
+	var failure error
 	for _, target := range targets {
 		if ctx.Err() != nil {
-			return
+			return ctx.Err()
 		}
 		access, err := load(ctx, uuid.Nil, target.TeamID, target.ProjectID)
 		clear(access.Secret)
-		if err != nil {
-			continue
+		if err == nil {
+			err = s.synchronize(ctx, uuid.Nil, access.Project, load)
 		}
-		_ = s.synchronize(ctx, uuid.Nil, access.Project, load)
+		if err != nil {
+			failure = err
+		}
 	}
+	return failure
 }

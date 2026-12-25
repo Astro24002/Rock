@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"rock/internal/controlplane/credential"
+	"rock/internal/controlplane/task"
 )
 
 type Lease struct {
@@ -24,21 +25,8 @@ type Store interface {
 
 type Controller struct{ Store Store }
 
-func (c Controller) Run(ctx context.Context) {
-	tick := time.NewTicker(3 * time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		for i := 0; i < 10; i++ {
-			if c.Once(ctx) != nil {
-				break
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+func (c Controller) Run(ctx context.Context, report task.Report) {
+	task.Poll(ctx, 3*time.Second, 10, c.Once, report)
 }
 
 func progress(status, code string) Event { return Event{Status: status, Code: code} }

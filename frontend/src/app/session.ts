@@ -8,7 +8,7 @@ export interface Membership { role?: Role; roles?: Role[] }
 interface Team extends Membership { team_id: string; name: string; is_default?: boolean; platform?: boolean }
 interface User {
   id: string; display_name: string; email: string; platform_admin: boolean
-  native_resources?: boolean; headlamp?: boolean; headlamp_unconfigured?: boolean
+  native_resources?: boolean
 }
 export interface Project {
   id: string; name: string; slug: string; project_number: string; repository_url: string

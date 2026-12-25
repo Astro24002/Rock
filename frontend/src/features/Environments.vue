@@ -5,102 +5,77 @@ import { ApiError, message } from '../api/client'
 import { useSession } from '../app/session'
 import ApprovalPolicy from './ApprovalPolicy.vue'
 
-const stages = {unknown:'未指定', development:'开发', test:'测试', staging:'预发', production:'生产'}
-const levels = {normal:'普通', protected:'受保护', approval:'审批'}
-interface Environment {id: string; name: string; protection: keyof typeof stages; access_level: keyof typeof levels}
-interface Catalogue {environments: Environment[]; targets: {environment_id:string}[]}
-interface Grant {namespace:string; revision:string; environment_id?:string}
-const grants = ref<Grant[]>([])
-const selected = ref<Record<string,string>>({})
-const grantStatus = ref('')
+interface Environment {
+  id:string; type_id?:string; name:string; note:string; status:string; version:number; access_level:string
+}
+interface EnvironmentType {id:string; name:string; slug:string; namespace:string; occupied:boolean}
+interface Catalogue {environments:Environment[]; targets:{environment_id:string; namespace:string}[]}
 const session = useSession()
 const signal = session.signal
 const catalogue = ref<Catalogue>()
+const types = ref<EnvironmentType[]>([])
 const dialog = ref<HTMLDialogElement>()
-const editing = ref<Environment>()
+const deleting = ref<Environment>()
 const policy = ref<Environment>()
-const name = ref('')
-const stage = ref<Environment['protection']>('unknown')
-const access = ref<Environment['access_level']>('normal')
-const level = (env:Environment) => env.protection === 'production' ? 'approval' : env.access_level
+const typeID = ref('')
+const selected = computed(() => types.value.find(t => t.id === typeID.value && !t.occupied))
+const note = ref('')
+const confirmName = ref('')
 const status = ref('')
 const error = ref('')
 const busy = ref(false)
-const uncertain = ref(false)
-const disabled = computed(() => busy.value || uncertain.value || !catalogue.value)
+const disabled = computed(() => busy.value || !catalogue.value || !session.admin || signal.aborted)
 let disposed = false
-onUnmounted(() => { disposed = true })
+let timer: ReturnType<typeof setTimeout>
+onUnmounted(() => { disposed = true; clearTimeout(timer) })
 
-async function load(note = '') {
+async function load(notice = '') {
+  clearTimeout(timer)
   if (!session.admin || signal.aborted || disposed) return
   busy.value = true
-  status.value = '正在读取…'
-  catalogue.value = undefined
-  grants.value = []
-  grantStatus.value = ''
   try {
-    const data = await session.api<Catalogue>('/delivery')
-    catalogue.value = {environments:data.environments || [], targets:data.targets || []}
-    uncertain.value = false
-    status.value = note
-    try {
-      grants.value = await session.api<Grant[]>('/namespace-grants')
-      selected.value = Object.fromEntries(grants.value.map(g => [g.namespace, g.environment_id || '']))
-    } catch (e) { grantStatus.value = message(e) }
-  } catch (e) { status.value = message(e) }
+    const [data, choices] = await Promise.all([
+      session.api<Catalogue>('/delivery'), session.api<{types:EnvironmentType[]}>('/environment-types'),
+    ])
+    if (disposed || signal.aborted) return
+    catalogue.value = data
+    types.value = choices.types
+    status.value = notice
+    if (data.environments.some(e => e.status === 'creating')) timer = setTimeout(() => load(), 5000)
+  } catch (e) { catalogue.value = undefined; status.value = message(e) }
   finally { busy.value = false }
 }
 onMounted(() => load())
 
-async function bind(grant:Grant) {
-  if (disabled.value || !session.admin || signal.aborted || disposed) return
-  busy.value = true
-  try {
-    await session.api('/namespace-grants/' + encodeURIComponent(grant.namespace), {
-      method:'PUT', body:{revision:grant.revision, environment_id:selected.value[grant.namespace] || null},
-    })
-    await load(`${grant.namespace} 的环境绑定已更新。`)
-  } catch (e) { await load(message(e)) }
-  finally { busy.value = false }
-}
-
-function edit(env?: Environment) {
+function open(env?:Environment) {
   if (disabled.value) return
-  editing.value = env
-  name.value = env?.name || ''
-  stage.value = env?.protection || 'unknown'
-  access.value = env?.access_level || 'normal'
-  error.value = ''
+  clearTimeout(timer)
+  deleting.value = env
+  note.value = confirmName.value = typeID.value = error.value = ''
   dialog.value?.showModal()
 }
-async function write(method: 'POST'|'PUT'|'DELETE', id?: string, body?: object) {
-  if (disabled.value || !session.admin || signal.aborted || disposed) return
+async function save() {
+  if (disabled.value || !dialog.value?.open || disposed) return
+  const env = deleting.value
+  if (env ? confirmName.value !== env.name : !selected.value) return
   busy.value = true
-  error.value = status.value = ''
   try {
-    await session.api('/delivery/environments' + (id ? '/' + encodeURIComponent(id) : ''), {method, body})
-    if (signal.aborted || disposed) return
+    const result = await session.api<{status:string}>('/delivery/environments' + (env ? '/' + env.id : ''), env
+      ? {method:'DELETE',body:{expected_version:env.version,confirm_name:confirmName.value}}
+      : {method:'POST',body:{type_id:typeID.value,note:note.value.trim()}})
     dialog.value?.close()
-    await load(method === 'DELETE' ? '已删除。' : '已保存。')
+    await load(env ? '环境已删除，Namespace 保留在平台资源回收站。' : result.status === 'active' ? '环境已创建。' : '已提交创建请求。')
   } catch (e) {
-    uncertain.value = !(e instanceof ApiError) || !e.status || e.status >= 500
-    if (uncertain.value) status.value = '提交结果未知，请刷新环境列表核对。'
-    else if (!dialog.value?.open) status.value = message(e)
-    error.value = status.value || message(e)
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 409) error.value = message(e)
+    else {
+      dialog.value?.close()
+      await load(e instanceof ApiError && e.status === 409 ? message(e) : '提交结果待确认，请刷新核对。')
+    }
   } finally { busy.value = false }
 }
-function save() {
-  if (!name.value.trim() || !dialog.value?.open) return
-  write(editing.value ? 'PUT' : 'POST', editing.value?.id, {
-    name:name.value.trim(), protection:stage.value, access_level:stage.value === 'production' ? 'approval' : access.value,
-  })
-}
-function remove(env:Environment) {
-  if (confirm(`删除「${env.name}」？`)) write('DELETE', env.id)
-}
-function closePolicy(note?:string) {
+function closePolicy(notice?:string) {
   policy.value = undefined
-  if (note) load(note)
+  if (notice) load(notice)
 }
 </script>
 
@@ -109,51 +84,43 @@ function closePolicy(note?:string) {
     <div class="section-heading"><h1>环境列表</h1>
       <div class="team-directory-actions">
         <button class="button" title="刷新环境列表" aria-label="刷新环境列表" :disabled="busy" @click="load()"><RefreshCw :size="15" /></button>
-        <button id="delivery-env-add" class="button primary" :disabled="disabled" @click="edit()">创建环境</button>
+        <button id="delivery-env-add" class="button primary" :disabled="disabled || !types.some(t => !t.occupied)" @click="open()">创建环境</button>
       </div>
     </div>
-    <div id="delivery-env-status" role="status">{{ status }}</div>
+    <p id="delivery-env-status" role="status">{{ status }}</p>
     <div id="delivery-env-list" class="project-list">
-      <p v-if="catalogue && !catalogue.environments.length">暂无环境</p>
+      <p v-if="catalogue && !catalogue.environments.length" class="empty-content">{{ types.length ? '暂无环境' : '暂无可用环境类型，请联系平台管理员。' }}</p>
       <article v-for="env in catalogue?.environments" :key="env.id" class="project-row team-directory-entry">
-        <div><strong>{{ env.name }}</strong><p>{{ stages[env.protection] || '未指定' }} · {{ levels[level(env)] || '权限未指定' }} · {{ catalogue?.targets.filter(t => t.environment_id === env.id).length }} 个部署项</p></div>
-        <div class="team-directory-actions">
-          <button class="button" :disabled="disabled" @click="edit(env)">编辑</button>
-          <button v-if="level(env) === 'approval'" class="button" :disabled="disabled" @click="policy = env">{{ env.protection === 'production' ? '生产审批' : '审批授权' }}</button>
-          <button class="button" :disabled="disabled || grants.some(g => g.environment_id === env.id)" :title="grants.some(g => g.environment_id === env.id) ? '请先解除命名空间绑定' : ''" @click="remove(env)">删除</button>
+        <div><strong>{{ types.find(t => t.id === env.type_id)?.name || env.name }}</strong>
+          <p>Namespace · {{ catalogue?.targets.find(t => t.environment_id === env.id)?.namespace || env.name }}</p>
+          <p v-if="env.note">{{ env.note }}</p>
         </div>
+        <div v-if="env.status === 'active'" class="team-directory-actions">
+          <button v-if="env.access_level === 'approval'" class="button" :disabled="disabled" @click="policy = env">审批授权</button>
+          <button class="button" :disabled="disabled" @click="open(env)">删除</button>
+        </div>
+        <span v-else>{{ env.status === 'legacy' ? '历史环境 · 待核对' : env.status === 'creating' ? '创建中' : '创建异常，请联系平台管理员' }}</span>
       </article>
     </div>
-    <div class="section-heading namespace-heading"><h2>命名空间绑定</h2></div>
-    <div class="project-list" id="environment-grants">
-      <p v-if="grantStatus" role="status">{{ grantStatus }}</p>
-      <p v-else-if="catalogue && !busy && !grants.length">当前团队暂无已分配的 Namespace。</p>
-      <article v-for="g in grants" :key="g.namespace" class="project-row team-directory-entry">
-        <div><strong>{{ g.namespace }}</strong><p>Kubernetes</p></div>
-        <div class="team-directory-actions">
-          <select v-model="selected[g.namespace]" :aria-label="`${g.namespace} 绑定环境`" :disabled="disabled">
-            <option value="">未绑定环境</option>
-            <option v-for="env in catalogue?.environments" :key="env.id" :value="env.id">{{ env.name }}</option>
-          </select>
-          <button class="button" :disabled="disabled || selected[g.namespace] === (g.environment_id || '')" @click="bind(g)">保存</button>
-        </div>
-      </article>
-    </div>
-    <dialog ref="dialog" id="delivery-dialog" class="admin-dialog" aria-labelledby="delivery-title" @cancel="busy && $event.preventDefault()">
-      <h2 id="delivery-title">{{ editing ? '编辑' : '创建' }}环境</h2>
+    <dialog ref="dialog" id="delivery-dialog" class="admin-dialog" aria-labelledby="delivery-title" @cancel="busy && $event.preventDefault()" @close="!busy && load()">
+      <h2 id="delivery-title">{{ deleting ? '删除环境' : '创建环境' }}</h2>
       <form id="delivery-form" class="project-form" autocomplete="off" @submit.prevent="save">
-        <label class="field">名称<input id="delivery-name" v-model="name" required maxlength="80" list="delivery-env-examples" autofocus></label>
-        <datalist id="delivery-env-examples"><option v-for="label in ['开发环境','测试环境','预发环境','生产环境']" :key="label" :value="label"></option></datalist>
-        <label class="field">环境阶段<select id="delivery-protection" v-model="stage" :disabled="editing?.protection === 'production'">
-          <option v-for="(text,key) in stages" :key="key" :value="key">{{ text }}</option>
-        </select></label>
-        <label class="field">访问级别<select id="delivery-access-level" :value="stage === 'production' ? 'approval' : access" :disabled="stage === 'production'"
-          @change="access = ($event.target as HTMLSelectElement).value as Environment['access_level']">
-          <option v-for="(text,key) in levels" :key="key" :value="key">{{ text }}</option>
-        </select></label>
+        <template v-if="deleting">
+          <p>团队将失去该环境的访问权限。Namespace 和其中的资源不会立即删除。</p>
+          <label class="field">输入环境名称 {{ deleting.name }} 确认<input v-model="confirmName" required /></label>
+        </template>
+        <template v-else>
+          <label class="field">环境类型<select v-model="typeID" required>
+            <option disabled value="">选择环境类型</option>
+            <option v-for="t in types" :key="t.id" :value="t.id" :disabled="t.occupied">{{ t.name }} · {{ t.slug }}{{ t.occupied ? '（已使用）' : '' }}</option>
+          </select></label>
+          <label class="field">Namespace<input :value="selected?.namespace" readonly placeholder="自动生成" /></label>
+          <label class="field">备注（可选）<textarea v-model="note" rows="3" maxlength="500"></textarea></label>
+        </template>
         <div id="delivery-error" role="alert">{{ error }}</div>
-        <div class="dialog-actions"><button type="button" class="button" id="delivery-close" :disabled="busy" @click="dialog?.close()">取消</button>
-          <button type="submit" class="button primary" :disabled="disabled || !name.trim()">保存</button></div>
+        <div class="dialog-actions"><button type="button" class="button" :disabled="busy" @click="dialog?.close()">取消</button>
+          <button type="submit" class="button primary" :disabled="disabled || (deleting ? confirmName !== deleting.name : !selected)">{{ deleting ? '确认删除' : '创建环境' }}</button>
+        </div>
       </form>
     </dialog>
     <ApprovalPolicy v-if="policy" :environment="policy" @close="closePolicy" />

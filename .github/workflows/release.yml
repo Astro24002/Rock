@@ -75,6 +75,8 @@ jobs:
           make controlplane-test controlplane-build controlplane-race
           go -C backend vet ./...
           docker build --platform linux/amd64 --provenance=false \
+            --build-arg ROCK_VERSION="$VERSION" --build-arg ROCK_COMMIT="$GITHUB_SHA" \
+            --build-arg ROCK_BUILT_AT="$(date -u +%FT%TZ)" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -f backend/Dockerfile.controlplane -t "rock-server:$VERSION" .

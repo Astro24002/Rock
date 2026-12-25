@@ -135,9 +135,9 @@
           actions.append(target);
         }
         if(value.id)action('映射到 K8s',async()=>{
-          if(!delivery.ok||kubeTargets.length&&!target.value){feedback('#team-credentials-feedback','请选择目标 Kubernetes 部署项。',true);return;}
+          if(!delivery.ok||!target.value){feedback('#team-credentials-feedback',!delivery.ok?'环境读取失败，请刷新重试。':kubeTargets.length?'请选择目标环境。':'暂无可用目标，请先在环境管理中创建环境。',true);return;}
           const key=context();busy=true;controls();
-          try{const res=await request('映射到 K8s','POST',teamPath+'/credentials/'+value.id+'/map',{auth:true,teamID:id,command:true,body:target.value?{target_id:target.value}:{}});
+          try{const res=await request('映射到 K8s','POST',teamPath+'/credentials/'+value.id+'/map',{auth:true,teamID:id,command:true,body:{target_id:target.value}});
             if(key!==context())return;
             feedback('#team-credentials-feedback',res.ok?'已映射到 '+res.payload.data.target:res.payload?.error?.message||errorMessage(res),!res.ok);
             if(res.ok)await loadCredentials();

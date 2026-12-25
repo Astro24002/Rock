@@ -47,17 +47,21 @@ Preview the manifests without modifying a cluster:
 helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.1 --namespace rock
 ```
 
-New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an external database. Follow the [Helm guide](charts/rock/README.md) to prepare Secrets, storage and an HTTPS origin. Bootstrap only an empty database and restrict access until the initial administrator changes the password.
+New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an external database. Follow the [Helm guide](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md) to prepare Secrets, storage and an HTTPS origin. Bootstrap only an empty database and restrict access until the initial administrator changes the password.
 
 > [!WARNING]
 > Back up the database, Helm values and credential keyring before upgrading to schema 58. **Do not downgrade the bundled v0.3.1 MariaDB 13.1.2 volume in place.** [Restore a logical backup into a new volume](charts/rock/README.md#从-v031-内置库迁移) first. RC.9 already uses schema 58.
 
 ## Kubernetes resource management
 
+**R5 development branch, not released:** Platform admins grant environment types. Creating an environment creates one dedicated namespace. Removing the environment revokes access; reclaiming the namespace requires a separate platform admin review and confirmation. Headlamp and manual namespace assignment are removed. The [development Chart](charts/rock/README.md#服务账号和权限) grants cluster-wide namespace deletion and workload writes by default. Use a controlled cluster and [review legacy grants](docs/rock/r5-acceptance.md) before upgrading.
+
+**The following describes the v0.4.1 release.**
+
 Open **运行环境 → 资源管理** for namespace topology, wide tables, workload details, events and container logs. Compare configuration history, preview changes with Kubernetes dry-run and confirm selected Deployment, ClusterIP Service or Ingress edits. Managed resources may be overwritten by another controller. Rock records observed changes without reapplying the edit.
 
 - Platform admins create users and assign namespaces to teams. Team admins add existing users and bind namespaces to environments. Team roles and grants are stored in Rock, not in per-user Kubernetes bindings.
-- Review [ServiceAccount permissions](charts/rock/README.md#原生资源只读访问) and [data visibility](docs/rock/resource-workspace.md#权限边界). The chart binds namespace admin in the installation namespace by default. Keep it separate from team workloads.
+- Review [ServiceAccount permissions](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md#原生资源只读访问) and [data visibility](docs/rock/resource-workspace.md#权限边界). The chart binds namespace admin in the installation namespace by default. Keep it separate from team workloads.
 - The native workspace does not need Headlamp. Its optional compatibility proxy uses **one shared Kubernetes identity** outside Rock's team grants. Leave it unconfigured unless all users are trusted.
 
 ## Optional development sandboxes

@@ -1,4 +1,5 @@
-"""Render the candidate and optional v0.1.0/v0.2.0 baselines without cluster access."""
+"""Render the candidate and optional historical baselines without cluster access."""
+import hashlib
 import os
 import re
 import subprocess
@@ -18,8 +19,8 @@ def version(chart):
     return info['version']
 
 
-def render(chart, *values, name='rock', reject=False):
-    cmd = [HELM, 'template', name, chart, '--namespace', 'trial']
+def render(path, *values, name='rock', namespace='trial', reject=False):
+    cmd = [HELM, 'template', name, path, '--namespace', namespace]
     if not builtin:
         cmd.extend(['--set', 'bootstrap.enabled=true'])
     for value in values:
@@ -29,6 +30,11 @@ def render(chart, *values, name='rock', reject=False):
         assert result.returncode != 0, values
         return result.stderr
     assert not result.returncode, result.stderr
+    current = r5 and path == chart
+    if current:
+        manifest = result.stdout.lower()
+        for retired in ('headlamp', 'rock_resource_policy_file', 'resource-policy', 'namespaces.json'):
+            assert retired not in manifest, retired
     objects = {}
     for doc in yaml.safe_load_all(result.stdout):
         if not doc:
@@ -37,8 +43,10 @@ def render(chart, *values, name='rock', reject=False):
         assert key not in objects, key
         if key[1].endswith('-headlamp'):
             assert doc['metadata']['namespace'] == 'trial'
-        assert doc['kind'] != 'ClusterRoleBinding', key
-        objects[key] = doc if key[0] == 'RoleBinding' else doc.get('spec', {})
+        if not current:
+            assert key[0] != 'ClusterRoleBinding', key
+        keep_metadata = key[0] in ('RoleBinding', 'ClusterRole', 'ClusterRoleBinding', 'ServiceAccount')
+        objects[key] = doc if keep_metadata else doc.get('spec', {})
     return objects
 
 
@@ -52,6 +60,121 @@ def check_server_binding(objects, server='rock-server'):
     assert ('ServiceAccount', server) in objects
     assert objects['Deployment', server]['template']['spec']['serviceAccountName'] == server
     return key
+
+
+def check_cluster_binding(objects, release='rock', namespace='trial', server='rock-server',
+                          account=None, external_sa=False, inventory=()):
+    account = account or server
+    template = objects['Deployment', server]['template']
+    pod = template['spec']
+    container, = pod['containers']
+    assert template['metadata']['annotations']['kubectl.kubernetes.io/default-container'] == container['name']
+    assert pod['serviceAccountName'] == pod['serviceAccount'] == account
+    assert pod['automountServiceAccountToken'] is False
+    if external_sa:
+        assert not any(kind == 'ServiceAccount' for kind, _ in objects)
+    else:
+        sa = objects['ServiceAccount', account]
+        assert sa['metadata']['namespace'] == namespace and sa['automountServiceAccountToken'] is False
+
+    prefix = f'{namespace}-{release}'[:47].removesuffix('-')
+    suffix = hashlib.sha256(f'{namespace}/{release}'.encode()).hexdigest()[:14]
+    name = f'{prefix}-{suffix}'
+    keys = {('ClusterRole', name), ('ClusterRoleBinding', name)}
+    assert {k for k in objects if k[0].endswith(('Role', 'RoleBinding'))} == keys
+    role = objects['ClusterRole', name]
+    binding = objects['ClusterRoleBinding', name]
+    assert all('namespace' not in objects[k]['metadata'] for k in keys)
+    assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'ClusterRole', 'name': name}
+    assert binding['subjects'] == [{'kind': 'ServiceAccount', 'name': account, 'namespace': namespace}]
+
+    # Compare effective permissions independently of how rules are grouped.
+    assert 'aggregationRule' not in role
+    grants = {}
+    for rule in role['rules']:
+        assert set(rule) == {'apiGroups', 'resources', 'verbs'}, rule
+        for group in rule['apiGroups']:
+            for resource in rule['resources']:
+                grants.setdefault((group, resource), set()).update(rule['verbs'])
+    read = 'get list watch'
+    create = read + ' create'
+    patch = create + ' patch'
+    rules = [
+        ('', 'namespaces', 'get create delete'),
+        ('authorization.k8s.io', 'selfsubjectaccessreviews', 'create'),
+        ('', 'pods/log', 'get'),
+        ('', 'pods endpoints events serviceaccounts', read),
+        ('', 'persistentvolumeclaims configmaps', create),
+        ('', 'services', patch),
+        ('apps', 'deployments', patch),
+        ('apps', 'replicasets', read),
+        ('apps', 'daemonsets statefulsets', create),
+        ('batch', 'jobs cronjobs', create),
+        ('networking.k8s.io', 'ingresses', patch),
+        ('networking.k8s.io', 'ingressclasses networkpolicies', 'get list'),
+        ('discovery.k8s.io', 'endpointslices', read),
+        ('autoscaling', 'horizontalpodautoscalers', read),
+        ('policy', 'poddisruptionbudgets', 'get list'),
+        ('metrics.k8s.io', 'pods', 'get list'),
+        ('', 'limitranges podtemplates replicationcontrollers resourcequotas', 'list'),
+        ('apps', 'controllerrevisions', 'list'),
+        ('events.k8s.io', 'events', 'list'),
+        ('coordination.k8s.io', 'leases', 'list'),
+        ('certificates.k8s.io', 'podcertificaterequests', 'list'),
+        ('resource.k8s.io', 'resourceclaims resourceclaimtemplates', 'list'),
+        ('storage.k8s.io', 'csistoragecapacities', 'list'),
+        ('rbac.authorization.k8s.io', 'roles rolebindings', 'list'),
+        *inventory,
+    ]
+    allowed = {(group, resource): set(verbs.split())
+               for group, resources, verbs in rules for resource in resources.split()}
+    assert grants == allowed, {k: (grants.get(k), allowed.get(k)) for k in grants.keys() | allowed.keys()
+                               if grants.get(k) != allowed.get(k)}
+    return keys
+
+
+def check_r5(chart, fresh, defaults):
+    assert defaults['serviceAccount'] == {'create': True, 'name': ''}
+    assert defaults['rbac'] == {'create': True, 'inventory': []}
+    assert not {'headlamp', 'resourcePolicyConfigMap', 'serviceAccountName'} & defaults.keys()
+    for retired in (ENABLE, 'headlamp.enabled=false', 'resourcePolicyConfigMap=rock-resources',
+                    'resourcePolicyConfigMap=', 'serviceAccountName=existing', 'serviceAccountName='):
+        error = render(chart, retired, reject=True)
+        assert 'Retired values' in error and '--reset-values' in error, error
+    assert defaults['logLevel'] == 'info'
+    for job in ('rock-bootstrap', 'rock-migrate'):
+        pod = fresh['Job', job]['template']['spec']
+        assert pod['automountServiceAccountToken'] is False and 'volumes' not in pod
+    for level in ('info', 'debug', 'warn', 'error'):
+        objects = fresh if level == 'info' else render(chart, f'logLevel={level}')
+        server, = objects['Deployment', 'rock-server']['template']['spec']['containers']
+        assert {'name': 'ROCK_CONTROL_PLANE_LOG_LEVEL', 'value': level} in server['env']
+        for field in ('namespace', 'name', 'uid'):
+            assert {'name': 'ROCK_POD_' + field.upper(), 'valueFrom': {'fieldRef': {'fieldPath': 'metadata.' + field}}} in server['env']
+
+    keys = check_cluster_binding(fresh)
+    no_rbac = render(chart, *external, 'rbac.create=false')
+    assert no_rbac == {k: v for k, v in fresh.items() if k not in keys}
+    check_cluster_binding(render(chart, *external, 'serviceAccount.name=dedicated'), account='dedicated')
+    existing = 'serviceAccount.create=false,serviceAccount.name=existing'
+    check_cluster_binding(render(chart, *external, existing), account='existing', external_sa=True)
+    unbound = render(chart, *external, existing, 'rbac.create=false')
+    assert not any(kind in ('ServiceAccount', 'Role', 'RoleBinding', 'ClusterRole', 'ClusterRoleBinding')
+                   for kind, _ in unbound)
+    assert unbound['Deployment', 'rock-server']['template']['spec']['serviceAccountName'] == 'existing'
+    check_cluster_binding(render(chart, 'compatibility.legacyApi=true,service.port=8090'), server='rock-api')
+    check_cluster_binding(render(chart, name='42'), release='42', server='rock-42-server')
+    # Both release and namespace differences must survive identical truncated prefixes.
+    for ns, release in [('a' * 50, 'rock'), ('a' * 50, 'other'), ('a' * 49 + 'b', 'rock')]:
+        check_cluster_binding(render(chart, *external, name=release, namespace=ns), release, ns, release + '-server')
+    group = 'rbac.inventory[0].group=example.org,rbac.inventory[0].resources[0]='
+    check_cluster_binding(render(chart, group + 'widgets'), inventory=[('example.org', 'widgets', 'list')])
+    for bad in ('logLevel=trace', 'serviceAccount.create=false', 'serviceAccount.create=yes',
+                'serviceAccount.name=bad/name', 'rbac.create=yes', 'rbac.create=null', 'rbac.clusterAdmin=true',
+                group + '*', group + 'widgets/status', group + 'widgets,rbac.inventory[0].verbs[0]=get',
+                'rbac.inventory[0].group=*,rbac.inventory[0].resources[0]=widgets'):
+        render(chart, bad, reject=True)
+    return keys
 
 
 def workload(objects, name, port, secret, image):
@@ -120,9 +243,8 @@ def check_headlamp(chart, release, server, lamp, *options, image=HEADLAMP_IMAGE)
     assert enabled == base
 
 
-def check_resource_policy(chart):
+def check_resource_policy(chart, defaults):
     # The published RC4 package predates the option but shares the development version.
-    defaults = yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
     if chart.endswith('.tgz') and candidate in ('0.3.2-rc.3', '0.3.2-rc.4') and 'resourcePolicyConfigMap' not in defaults:
         return
     assert defaults['resourcePolicyConfigMap'] == ''
@@ -159,10 +281,17 @@ def check_resource_policy(chart):
 
 chart = sys.argv[1]
 candidate = version(chart)
+r5 = candidate.startswith('0.5.')
 builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2')
-managed_rbac = not chart.endswith('.tgz') or 'rbac' in yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
+defaults = yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
+managed_rbac = not chart.endswith('.tgz') or 'rbac' in defaults
 # Keep the documented v0.2.0 packaged release drill reproducible.
-assert re.fullmatch(r'0\.[34]\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
+if r5:
+    assert re.fullmatch(r'0\.5\.\d+(-(dev|rc)\.[1-9]\d*)?', candidate)
+    meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
+    assert meta['annotations']['rock.dev/database-schema'] == '64'
+else:
+    assert re.fullmatch(r'0\.[34]\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 if candidate.startswith('0.4.'):
     meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
     released = chart.endswith('.tgz') and candidate in ('0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.3')
@@ -174,7 +303,7 @@ repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astr
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
 fresh = render(chart, *external)
-optional_origin = not chart.endswith('.tgz') or (candidate.startswith('0.4.') and candidate not in ('0.4.0-rc.1', '0.4.0-rc.2'))
+optional_origin = r5 or not chart.endswith('.tgz') or (candidate.startswith('0.4.') and candidate not in ('0.4.0-rc.1', '0.4.0-rc.2'))
 if optional_origin:
     for objects in (fresh, render(chart, 'publicOrigin='), render(chart, 'publicOrigin=null'),
                     render(chart, 'ingress.enabled=true,ingress.host=rock.example.com,ingress.tlsSecretName=cert')):
@@ -184,15 +313,20 @@ if optional_origin:
 expected = {('Deployment', 'rock-server'), ('Service', 'rock-server'),
             ('Job', 'rock-migrate'), ('Job', 'rock-bootstrap')}
 if builtin:
-    check_resource_policy(chart)
+    if r5:
+        expected.update(check_r5(chart, fresh, defaults))
+    else:
+        check_resource_policy(chart, defaults)
     render(chart, 'bootstrap.existingSecret=rock-bootstrap', reject=True)
     expected.add(('ServiceAccount', 'rock-server'))
     job = fresh['Job', 'rock-bootstrap']['template']['spec']
     assert job['containers'][0]['args'] == ['-default-admin'] and 'volumes' not in job
-    custom = render(chart, 'serviceAccountName=existing,bootstrap.enabled=false')
+    account = 'serviceAccount.create=false,serviceAccount.name=existing,rbac.create=false' if r5 else 'serviceAccountName=existing'
+    custom = render(chart, account, 'bootstrap.enabled=false')
     assert ('ServiceAccount', 'rock-server') not in custom
+    assert ('ServiceAccount', 'existing') not in custom
     assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in custom)
-    if managed_rbac:
+    if managed_rbac and not r5:
         binding = check_server_binding(fresh)
         expected.add(binding)
         assert render(chart, *external, 'rbac.create=false') == {k: v for k, v in fresh.items() if k != binding}
@@ -242,7 +376,9 @@ if external:
             assert sources[0]['serviceAccountToken'] == {'path': 'token', 'expirationSeconds': 3600}
             assert sources[1]['configMap']['name'] == 'kube-root-ca.crt'
             assert sources[2]['downwardAPI']['items'][0]['fieldRef']['fieldPath'] == 'metadata.namespace'
-            if managed_rbac:
+            if r5:
+                check_cluster_binding(objects)
+            elif managed_rbac:
                 check_server_binding(objects)
             else:
                 assert not any(kind.endswith(('Role', 'RoleBinding')) for kind, _ in objects)
@@ -298,7 +434,7 @@ assert ingress['tls'][0]['secretName'] == 'cert'
 assert ingress['rules'][0]['http']['paths'][0]['backend']['service'] == {
     'name': 'rock-42-server', 'port': {'number': 8888}}
 legacy = 'compatibility.legacyApi=true,service.port=8090'
-if candidate != '0.2.0':
+if not r5 and candidate != '0.2.0':
     check_headlamp(chart, 'rock', 'rock-server', 'rock-headlamp')
     check_headlamp(chart, 'rock', 'rock-api', 'rock-headlamp', legacy, 'serviceAccountName=custom')
     check_headlamp(chart, '42', 'rock-42-server', 'rock-42-headlamp', *tls_options,
@@ -319,11 +455,26 @@ for bad in ('nginx.enabled=false', 'service.port=0', 'service.port=65536',
     render(chart, bad, reject=True)
 for baseline in sys.argv[2:]:
     previous = version(baseline)
+    if r5 and previous in ('0.4.0', '0.4.1'):
+        # Model reset-values: the old release used the proxy, the candidate must not.
+        for options in ([], external):
+            before = render(baseline, *options, ENABLE)
+            after = render(chart, *options, 'bootstrap.enabled=false')
+            assert ('Deployment', 'rock-headlamp') in before and ('Secret', 'trial-credential') not in before
+            assert ('Secret', 'trial-credential') not in after
+            check_server_binding(before)
+            check_cluster_binding(after)
+            assert workload(before, 'rock-server', 80, 'rock-secret', repository + ':' + previous) == workload(
+                after, 'rock-server', 80, 'rock-secret', server_image)
+            if not options:
+                db = ('StatefulSet', 'rock-mariadb')
+                assert before[db]['volumeClaimTemplates'] == after[db]['volumeClaimTemplates']
+        continue
     if previous in ('0.2.0', '0.3.0'):
         assert candidate not in ('0.2.0', previous)
         for name, port, options in [('rock-server', 80, []), ('rock-api', 8090, [legacy])]:
             before = render(baseline, *options, 'existingSecret=custom-config')
-            after = render(chart, *external, *options, 'existingSecret=custom-config', ENABLE)
+            after = render(chart, *external, *options, 'existingSecret=custom-config', *([] if r5 else [ENABLE]))
             assert workload(before, name, port, 'custom-config', 'rock-server:' + previous) == workload(
                 after, name, port, 'custom-config', server_image)
         continue

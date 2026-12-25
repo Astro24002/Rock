@@ -12,7 +12,6 @@
   {"path":"/releases","entry":"legacy","group":"应用中心","label":"发布管理","icon":"Rocket","query":["team","deployment"]},
   {"path":"/runtime","entry":"legacy","group":"运行环境","label":"环境总览","icon":"Layers","query":["team","binding","review"]},
   {"path":"/runtime/resources","entry":"console","group":"运行环境","label":"资源管理","title":"资源管理","icon":"Cloud"},
-  {"path":"/runtime/headlamp","entry":"console","group":"运行环境","feature":"headlamp","label":"Headlamp","title":"Headlamp（兼容模式）","icon":"Monitor"},
   {"path":"/observability","entry":"legacy","group":"可观测性","label":"应用观测","icon":"Activity","query":["team","binding"]},
   {"path":"/system/status","entry":"legacy","group":"可观测性","label":"服务状态","icon":"HeartPulse"},
   {"path":"/team/overview","entry":"legacy","group":"团队管理","access":"admin","label":"团队概览","icon":"Building2"},
@@ -21,7 +20,7 @@
   {"path":"/team/artifacts","entry":"legacy","group":"团队管理","access":"admin","label":"仓库管理","icon":"Database"},
   {"path":"/team/workflows","entry":"legacy","group":"团队管理","access":"admin","label":"工作流管理","icon":"Workflow"},
   {"path":"/team/environments","entry":"console","group":"团队管理","access":"admin","label":"环境管理","title":"环境列表","icon":"Settings2","query":["team"]},
-  {"path":"/team/deployments","entry":"legacy","group":"团队管理","access":"admin","label":"部署连接","icon":"Server"},
+  {"path":"/team/audit","entry":"legacy","group":"团队管理","access":"admin","label":"操作审计","icon":"Layers"},
   {"path":"/team/discovery","entry":"legacy","group":"团队管理","access":"admin","label":"已有应用接入","icon":"Link2"},
   {"path":"/settings/identity","entry":"legacy","group":"个人设置","label":"个人信息"},
   {"path":"/settings/models","entry":"legacy","group":"个人设置","label":"模型供应商"},
@@ -32,7 +31,10 @@
   {"path":"/admin","entry":"legacy","group":"平台管理","access":"platform","label":"平台概览"},
   {"path":"/admin/teams","entry":"legacy","group":"组织管理","access":"platform","label":"团队管理"},
   {"path":"/admin/users","entry":"legacy","group":"组织管理","access":"platform","label":"用户管理"},
-  {"path":"/admin/namespaces","entry":"legacy","group":"平台服务","access":"platform","label":"命名空间授权"},
+  {"path":"/admin/users/detail","entry":"legacy","group":"组织管理","access":"platform","title":"用户详情","query":["id"]},
+  {"path":"/admin/environment-types","entry":"legacy","group":"平台服务","access":"platform","label":"环境类型"},
+  {"path":"/admin/reclaims","entry":"legacy","group":"平台服务","access":"platform","label":"资源回收站"},
   {"path":"/admin/settings","entry":"legacy","group":"系统管理","access":"platform","label":"系统配置"},
-  {"path":"/admin/status","entry":"legacy","group":"系统管理","access":"platform","label":"系统运行状态"}
+  {"path":"/admin/status","entry":"legacy","group":"系统管理","access":"platform","label":"系统运行状态"},
+  {"path":"/admin/audit","entry":"legacy","group":"系统管理","access":"platform","label":"操作审计","query":["actor_id","team_id","view"]}
 ]

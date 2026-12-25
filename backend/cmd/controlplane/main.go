@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"rock/internal/controlplane/repobrowse"
 	"rock/internal/controlplane/resources"
 	"rock/internal/controlplane/scope"
+	"rock/internal/controlplane/task"
 	"rock/internal/controlplane/team"
 	"rock/internal/controlplane/telemetry"
 	"rock/internal/controlplane/verification"
@@ -85,10 +87,6 @@ func run(level *slog.LevelVar) error {
 
 	clock := systemClock{}
 	repository := persistence.NewRepository(db)
-	legacy := resources.New(os.Getenv("ROCK_RESOURCE_POLICY_FILE"))
-	if err := repository.ImportNamespacePolicy(context.Background(), legacy.LegacyGrants); err != nil {
-		return fmt.Errorf("import legacy namespace policy: %w", err)
-	}
 	repository.VerificationPolicies, err = verification.LoadPolicies(os.Getenv("ROCK_VERIFICATION_POLICIES_FILE"))
 	if err != nil {
 		return fmt.Errorf("load project verification policies: %w", err)
@@ -118,57 +116,8 @@ func run(level *slog.LevelVar) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	syncDone := make(chan struct{})
-	go func() {
-		defer close(syncDone)
-		browser.Run(ctx)
-	}()
-	defer func() { stop(); <-syncDone }()
-	historyDone := make(chan struct{})
-	go func() {
-		defer close(historyDone)
-		history := resources.History{Reader: resources.NewManaged(repository), Store: repository, Vault: vault}
-		history.Run(ctx)
-	}()
-	defer func() { stop(); <-historyDone }()
-	ciDone := make(chan struct{})
-	go func() {
-		defer close(ciDone)
-		controller := &projectci.Controller{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
-		controller.Run(ctx)
-	}()
-	defer func() { stop(); <-ciDone }()
-	artifactDone := make(chan struct{})
-	go func() {
-		defer close(artifactDone)
-		checks := artifact.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
-		checks.Run(ctx)
-	}()
-	defer func() { stop(); <-artifactDone }()
-	verifyDone := make(chan struct{})
-	go func() {
-		defer close(verifyDone)
-		controller := projectci.VerificationController{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
-		controller.Run(ctx)
-	}()
-	defer func() { stop(); <-verifyDone }()
-	if os.Getenv("ROCK_RUNTIME_OBSERVER") == "true" {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			persistence.NewProjectCIStore(repository, vault).RunObserver(ctx)
-		}()
-		defer func() { stop(); <-done }()
-	}
-	if os.Getenv("ROCK_DIRECT_DEPLOYMENTS") == "true" {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			controller := delivery.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
-			controller.Run(ctx)
-		}()
-		defer func() { stop(); <-done }()
-	}
+	wait := startControllers(ctx, repository, browser, vault, persistence.RecordPlatformTask)
+	defer func() { stop(); wait() }()
 	listener, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -195,6 +144,37 @@ func run(level *slog.LevelVar) error {
 	return nil
 }
 
+// Bind platform task names here so the controllers need no dependency on persistence.
+func startControllers(ctx context.Context, repository *persistence.Repository, browser *repobrowse.Service, vault *credential.Vault, record func(string, time.Time, error)) func() {
+	var workers sync.WaitGroup
+	report := func(name string) task.Report {
+		return func(next time.Time, err error) { record(name, next, err) }
+	}
+	start := func(name string, run func(context.Context, task.Report)) {
+		workers.Go(func() { run(ctx, report(name)) })
+	}
+	start("environment_lifecycle", repository.RunEnvironmentLifecycle)
+	start("retention_cleanup", repository.RunRetentionTask)
+	start("repository_sync", browser.Run)
+	history := resources.History{Reader: resources.NewManaged(repository), Store: repository, Vault: vault}
+	workers.Go(func() { history.Run(ctx, report("history_watch"), report("history_cleanup")) })
+
+	ci := projectci.Controller{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
+	checks := artifact.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
+	verify := projectci.VerificationController{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
+	start("project_ci", ci.Run)
+	start("artifact_check", checks.Run)
+	start("verification", verify.Run)
+	if os.Getenv("ROCK_RUNTIME_OBSERVER") == "true" {
+		start("runtime_observer", persistence.NewProjectCIStore(repository, vault).RunObserver)
+	}
+	if os.Getenv("ROCK_DIRECT_DEPLOYMENTS") == "true" {
+		deploy := delivery.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
+		start("deployment", deploy.Run)
+	}
+	return workers.Wait
+}
+
 func buildRouter(repository *persistence.Repository, authenticator authn.Authenticator, clock interface{ Now() time.Time }, accessConfigs ...workspaceaccess.Config) *gin.Engine {
 	return buildRouterWithVault(repository, authenticator, clock, nil, accessConfigs...)
 }
@@ -219,12 +199,7 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 		ResourceHistory:     &resources.History{Reader: reader, Store: repository, Vault: vault},
 		ResourceCreator:     &resources.Creator{Reader: reader, Store: repository},
 		ResourceEditor:      &resources.Editor{Reader: reader, Store: repository},
-		NamespaceReader:     reader,
-		NamespaceStore:      repository,
 		ResourceStore:       projectStore,
-		HeadlampDisabled:    os.Getenv("ROCK_HEADLAMP_ENABLED") == "false",
-		HeadlampURL:         os.Getenv("ROCK_HEADLAMP_URL"),
-		HeadlampTokenFile:   os.Getenv("ROCK_HEADLAMP_TOKEN_FILE"),
 		DiscoveryStore:      projectStore,
 		DirectDeployments:   os.Getenv("ROCK_DIRECT_DEPLOYMENTS") == "true",
 		RuntimeLogs:         os.Getenv("ROCK_RUNTIME_LOGS") == "true",

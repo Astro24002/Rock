@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -40,7 +41,77 @@ func TestEditSections(t *testing.T) {
 	result.detectManagers(objectMap{"name": "rock-server", "annotations": objectMap{"argocd.argoproj.io/tracking-id": "apps"}, "ownerReferences": []any{objectMap{}}})
 	result.detectManagers(objectMap{"labels": objectMap{"rock.dev/binding-id": "managed", "app.kubernetes.io/managed-by": "Helm"}})
 	require.Equal(t, []string{"Rock", "Argo CD", "ownerReferences", "Rock Delivery", "Helm"}, result.Managers)
-	require.False(t, safeImageTarget(objectMap{"spec": objectMap{"automountServiceAccountToken": false, "volumes": []any{objectMap{"secret": objectMap{}}}}}))
+}
+
+func TestImageTagRisk(t *testing.T) {
+	const repo = "registry.example:5000/dev/web"
+	before := repo + ":old@sha256:" + strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		spec  objectMap
+		after string
+		risk  bool
+		err   error
+	}{
+		{objectMap{}, repo + ":new", true, nil},
+		{objectMap{"serviceAccountName": "default"}, repo + ":new", true, nil},
+		{objectMap{}, "other/web:new", false, ErrUnsafeImage},
+		{objectMap{}, repo + ":old", false, ErrUnsafeImage},
+		{objectMap{}, repo + ":new@sha256:" + strings.Repeat("b", 64), false, ErrUnsafeImage},
+		{objectMap{"automountServiceAccountToken": false}, "other/web:new", false, nil},
+		{objectMap{"automountServiceAccountToken": true}, repo + ":new", false, ErrImageIdentity},
+		{objectMap{"serviceAccountName": "custom"}, repo + ":new", false, ErrImageIdentity},
+		{objectMap{"hostNetwork": true}, repo + ":new", false, ErrImagePrivileges},
+		{objectMap{"automountServiceAccountToken": false, "volumes": []any{objectMap{"secret": objectMap{}}}}, repo + ":new", false, ErrImageMount},
+		{objectMap{"containers": []any{objectMap{"envFrom": []any{objectMap{"secretRef": objectMap{}}}}}}, repo + ":new", false, ErrImageMount},
+	} {
+		risk, err := imageChangeRisk(objectMap{"spec": tc.spec}, before, tc.after)
+		require.ErrorIs(t, err, tc.err)
+		require.Equal(t, tc.risk, risk)
+	}
+}
+
+func TestImageTagRequiresIndependentConfirmation(t *testing.T) {
+	var writes atomic.Int32
+	var rewrite atomic.Bool
+	r := testAPIReader(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == nsPath {
+			io.WriteString(w, activeNS)
+			return
+		}
+		image := "app:v1"
+		if req.Method == http.MethodPatch {
+			image = "app:v2"
+			if rewrite.Load() {
+				image = "other/app:v2"
+			}
+			if req.URL.Query().Get("dryRun") != "All" {
+				writes.Add(1)
+			}
+		}
+		json.NewEncoder(w).Encode(objectMap{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": objectMap{"namespace": "dev", "uid": podUID, "name": "api", "resourceVersion": "22"}, "spec": objectMap{"template": objectMap{"spec": objectMap{"containers": []any{objectMap{"name": "web", "image": image}}}}}})
+	})
+	store := &editReceipts{claimed: true}
+	store.grant = Grant{Team: testTeam, Namespace: "dev", UID: uuid.MustParse(nsUID), Revision: uuid.New()}
+	target := EditTarget{testTeam, uuid.New(), uuid.New(), uuid.MustParse(podUID), "dev", "deployments", "api"}
+	edit := Editor{Reader: r, Store: store}
+	input := &EditRequest{Version: "22", Section: "image:web", Values: map[string]string{"image": "app:v2"}}
+	run := func() (EditResult, error) { return edit.Edit(t.Context(), target, input, func() error { return nil }) }
+	preview, err := run()
+	require.NoError(t, err)
+	require.True(t, preview.ImageIdentityRisk)
+	input.PlanID = preview.PlanID
+	input.Acknowledge = true
+	_, err = run()
+	require.ErrorIs(t, err, ErrImageConfirmation)
+	input.AcknowledgeImage = true
+	rewrite.Store(true)
+	_, err = run()
+	require.ErrorIs(t, err, ErrUnsafeImage)
+	require.Zero(t, writes.Load())
+	rewrite.Store(false)
+	_, err = run()
+	require.NoError(t, err)
+	require.Equal(t, int32(1), writes.Load())
 }
 
 type editReceipts struct {

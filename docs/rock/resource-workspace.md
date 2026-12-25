@@ -67,7 +67,7 @@ Resources 的 CPU、内存请求和限制分别选择单位。数值框仅接受
 
 | 样板 | 单次可改内容 | 边界 |
 | --- | --- | --- |
-| Deployment | `spec.replicas`、一个普通容器的 `image` 或该容器 CPU/内存 `requests`、`limits` | 副本数取期望值；HPA 接管时须确认自动调节可能覆盖本次修改。镜像要求显式 `automountServiceAccountToken: false`，拒绝自定义 SA、宿主命名空间、敏感挂载及高权限容器等。清空已配置的资源项表示删除该值。 |
+| Deployment | `spec.replicas`、一个普通容器的 `image` 或该容器 CPU/内存 `requests`、`limits` | 副本数取期望值；HPA 接管时须确认自动调节可能覆盖本次修改。未设置 `automountServiceAccountToken` 且使用默认 SA 时，仅允许同仓库切换显式标签（可解除旧摘要），原模板和准入结果均校验，需独立确认 `acknowledge_image_identity`。跨仓库或指定新摘要仍要求显式禁用令牌挂载。自定义 SA、显式开启令牌挂载、宿主命名空间、敏感挂载及高权限容器仍拒绝。清空已配置的资源项表示删除该值。 |
 | Service | 一个现有 ClusterIP 服务端口的 `port`、`targetPort` | 保留协议、端口名、选择器和分配地址。目标端口支持数字和名称。不会级联更新调用方。 |
 | Ingress | 一个现有 HTTP Path 的 `path`、`pathType` 和 `backend.service` 名称与端口 | 后端候选来自同一 Namespace；核验 TCP 服务端口号或名称，不接受 ExternalName。保留 Host、TLS、Class、默认后端和其他路径。 |
 

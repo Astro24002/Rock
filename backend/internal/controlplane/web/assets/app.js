@@ -184,7 +184,7 @@ $('.team-switcher').addEventListener('focusout',event=>{if(!event.currentTarget.
 document.addEventListener('pointerdown',event=>{if(!$('.team-switcher').contains(event.target))closeTeamList();});
 
 function renderIdentity(){
-  const name=state.user?.display_name||state.user?.resource_username||(state.authKey?'身份与团队':'登录');
+  const name=state.user?.display_name||state.user?.email||(state.authKey?'身份与团队':'登录');
   $('#account-display-name').textContent=name;$('#account-menu-name').textContent=name;$('#account-avatar').textContent=Array.from(name)[0]?.toUpperCase()||'R';
   $('#identity-link').href=state.authKey?'/settings/identity':'/login';
   $('#account-email-label').textContent=state.user?.email||'';
@@ -195,7 +195,7 @@ function renderIdentity(){
   if(!state.user){userBox.className='empty-content';userBox.textContent=state.authKey?'尚未读取用户身份。':'登录后查询用户身份。';$('#user-state').className='badge neutral';$('#user-state').textContent=state.authKey?'查询失败':'未查询';}
   else{
     userBox.className='definition-list';$('#user-state').className='badge success';$('#user-state').textContent=state.user.status==='active'?'有效':'已停用';
-    for(const [label,value,mono]of [['显示名称',state.user.display_name,false],['资源用户名',state.user.resource_username,true],['Email',state.user.email,false],['User UUID',state.user.id,true]]){
+    for(const [label,value,mono]of [['用户名',state.user.display_name,false],['Email',state.user.email,false],['User UUID',state.user.id,true]]){
       const row=document.createElement('div'),term=document.createElement('dt'),description=document.createElement('dd');row.className='definition-row';term.textContent=label;description.textContent=value; if(mono)description.className='mono';row.append(term,description);userBox.append(row);
     }
   }
@@ -524,7 +524,7 @@ async function applyWorkspaceProjectDefault(){
 function updateWorkspaceOwnerSelect(){
   const select=$('#workspace-owner-select'),selected=select.value;select.replaceChildren();
   const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent=state.workspaceOwners.length?'选择 Workspace Owner':'当前团队没有可分配成员';select.append(placeholder);
-  for(const owner of state.workspaceOwners){const option=document.createElement('option');option.value=owner.user_id;option.textContent=[owner.display_name||owner.user_id,owner.resource_username,RockRoles.labels(owner)].filter(Boolean).join(' / ');select.append(option);}
+  for(const owner of state.workspaceOwners){const option=document.createElement('option');option.value=owner.user_id;option.textContent=[owner.display_name||owner.user_id,RockRoles.labels(owner)].filter(Boolean).join(' / ');select.append(option);}
   if(state.workspaceOwners.some(owner=>owner.user_id===selected))select.value=selected;
   else if(state.user&&state.workspaceOwners.some(owner=>owner.user_id===state.user.id))select.value=state.user.id;
   select.disabled=!state.authKey||!state.workspaceOwners.length;
@@ -680,7 +680,7 @@ function renderWorkspaces(values,message=''){
     row.className='workspace-row';row.dataset.workspaceId=workspace.id;heading.className='project-row-heading';name.textContent=workspace.name;status.className='badge '+(workspace.status==='failed'||workspace.status==='ready'&&!healthy?'error':healthy?'success':'neutral');status.textContent=workspace.status==='ready'?({healthy:'运行正常',degraded:'服务异常',unknown:'健康状态未知',stale:'检查已过期'}[health]||'健康状态未知'):workspace.status;heading.append(name,status);
     details.className='mono';details.textContent=workspace.source_branch+'@'+workspace.source_commit+' → '+workspace.work_branch;
     const ownerRecord=state.workspaceOwners.find(value=>value.user_id===workspace.owner_user_id);
-    owner.className='workspace-owner';owner.textContent='Owner '+(ownerRecord?[ownerRecord.display_name,ownerRecord.resource_username].filter(Boolean).join(' / '):workspace.owner_user_id)+' / Version '+workspace.version;
+    owner.className='workspace-owner';owner.textContent='Owner '+(ownerRecord?ownerRecord.display_name||ownerRecord.user_id:workspace.owner_user_id)+' / Version '+workspace.version;
     image.className='mono workspace-image';image.textContent=workspace.image_reference;
     noteForm.className='workspace-note-form';noteForm.dataset.workspace=workspace.id;noteForm.dataset.version=String(workspace.version);
     noteInput.name='note';noteInput.maxLength=500;noteInput.value=workspace.note;noteInput.setAttribute('aria-label','开发空间备注');noteInput.placeholder='平台备注';

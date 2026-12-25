@@ -74,6 +74,7 @@ func (r *Repository) ClaimVerification(ctx context.Context, now time.Time) (veri
 	var v verification.Record
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := tx.Where("status IN ('pending','running') AND next_check<=?", now).Order("next_check,id").Limit(1)
+		q = q.Where(`workflow_uid <> '' OR EXISTS (SELECT 1 FROM teams t LEFT JOIN team_dispatch_holds h ON h.operation_id=verifications.id WHERE t.id=verifications.team_id AND ` + dispatchEnabled + ` )`)
 		if tx.Dialector.Name() == "mysql" {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}

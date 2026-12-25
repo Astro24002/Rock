@@ -19,10 +19,14 @@ import (
 )
 
 var (
-	ErrUnconfirmed = errors.New("overwrite risk not acknowledged")
-	ErrUnsafeImage = errors.New("unsafe pod identity or mounts")
-	ErrNoChange    = errors.New("no effective change")
-	ErrBackend     = errors.New("ingress backend not found")
+	ErrUnconfirmed       = errors.New("overwrite risk not acknowledged")
+	ErrImageConfirmation = errors.New("image identity risk not acknowledged")
+	ErrUnsafeImage       = errors.New("unsafe pod identity or mounts")
+	ErrImageIdentity     = errors.New("custom or explicit pod credentials")
+	ErrImageMount        = errors.New("sensitive pod mount or credential")
+	ErrImagePrivileges   = errors.New("privileged pod")
+	ErrNoChange          = errors.New("no effective change")
+	ErrBackend           = errors.New("ingress backend not found")
 )
 
 type EditStore interface {
@@ -41,12 +45,13 @@ type EditTarget struct {
 }
 
 type EditRequest struct {
-	Version     string            `json:"resourceVersion"`
-	Section     string            `json:"section"`
-	Values      map[string]string `json:"values"`
-	Changes     []FieldChange     `json:"changes,omitempty"`
-	PlanID      *uuid.UUID        `json:"plan_id,omitempty"`
-	Acknowledge bool              `json:"acknowledge_overwrite,omitempty"`
+	Version          string            `json:"resourceVersion"`
+	Section          string            `json:"section"`
+	Values           map[string]string `json:"values"`
+	Changes          []FieldChange     `json:"changes,omitempty"`
+	PlanID           *uuid.UUID        `json:"plan_id,omitempty"`
+	Acknowledge      bool              `json:"acknowledge_overwrite,omitempty"`
+	AcknowledgeImage bool              `json:"acknowledge_image_identity,omitempty"`
 }
 
 type FieldChange struct {
@@ -61,14 +66,15 @@ type SectionDiff struct {
 }
 
 type EditResult struct {
-	Version  string            `json:"resourceVersion"`
-	Helm     bool              `json:"helm,omitempty"`
-	Managers []string          `json:"managers,omitempty"`
-	Sections []EditSection     `json:"sections,omitempty"`
-	Before   map[string]string `json:"before,omitempty"`
-	After    map[string]string `json:"after,omitempty"`
-	Diffs    []SectionDiff     `json:"diffs,omitempty"`
-	PlanID   *uuid.UUID        `json:"plan_id,omitempty"`
+	Version           string            `json:"resourceVersion"`
+	Helm              bool              `json:"helm,omitempty"`
+	Managers          []string          `json:"managers,omitempty"`
+	ImageIdentityRisk bool              `json:"image_identity_risk,omitempty"`
+	Sections          []EditSection     `json:"sections,omitempty"`
+	Before            map[string]string `json:"before,omitempty"`
+	After             map[string]string `json:"after,omitempty"`
+	Diffs             []SectionDiff     `json:"diffs,omitempty"`
+	PlanID            *uuid.UUID        `json:"plan_id,omitempty"`
 }
 
 func (t EditTarget) matches(obj objectMap) bool {
@@ -216,12 +222,25 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 		if after[key].Values == nil {
 			return empty, ErrChanged
 		}
+		if strings.HasPrefix(key, "image:") {
+			// Admission may rewrite the image or inject a new mount. Check both templates.
+			for _, podTemplate := range []objectMap{template, child(child(preview, "spec"), "template")} {
+				risk, err := imageChangeRisk(podTemplate, before[key].Values["image"], after[key].Values["image"])
+				if err != nil {
+					return empty, err
+				}
+				result.ImageIdentityRisk = result.ImageIdentityRisk || risk
+			}
+		}
 		if !maps.Equal(before[key].Values, after[key].Values) {
 			result.Diffs = append(result.Diffs, SectionDiff{key, before[key].Values, after[key].Values})
 		}
 	}
 	if len(result.Diffs) == 0 {
 		return empty, ErrNoChange
+	}
+	if input.PlanID != nil && result.ImageIdentityRisk && !input.AcknowledgeImage {
+		return empty, ErrImageConfirmation
 	}
 	if input.Section != "" {
 		result.Before, result.After = result.Diffs[0].Before, result.Diffs[0].After
@@ -236,6 +255,7 @@ func (e *Editor) Edit(ctx context.Context, t EditTarget, input *EditRequest, rec
 	// Bind both the intended change and the admitted values to the single-use receipt.
 	data, _ := json.Marshal([]any{"edit/v3", id, path, keys, ops, changes, result})
 	item := EditReceipt{Action: "edit", Kind: kind, Name: t.Name, UID: t.UID.String(), Section: strings.Join(keys, ","), BeforeVersion: rv, Managers: result.Managers}
+	item.ImageIdentityRisk = result.ImageIdentityRisk
 	for _, diff := range result.Diffs {
 		for key, value := range diff.After {
 			if diff.Before[key] != value {
@@ -309,8 +329,8 @@ func (c *connection) prepareChanges(ctx context.Context, t EditTarget, obj objec
 		}
 		switch {
 		case strings.HasPrefix(s.Key, "image:"):
-			if !safeImageTarget(child(child(obj, "spec"), "template")) {
-				return nil, nil, ErrUnsafeImage
+			if _, err := imageChangeRisk(child(child(obj, "spec"), "template"), s.Values["image"], field.Values["image"]); err != nil {
+				return nil, nil, err
 			}
 		case strings.HasPrefix(s.Key, "route:"):
 			values := maps.Clone(s.Values)
@@ -415,35 +435,44 @@ func (c *connection) checkBackend(ctx context.Context, ns string, values map[str
 }
 
 // An arbitrary image inherits the existing Pod identity and mounted credentials.
-func safeImageTarget(template objectMap) bool {
+func imageChangeRisk(template objectMap, before, after string) (bool, error) {
 	pod := child(template, "spec")
-	if pod["automountServiceAccountToken"] != false || pod["hostNetwork"] == true || pod["hostPID"] == true || pod["hostIPC"] == true || (pod["serviceAccountName"] != nil && pod["serviceAccountName"] != "default") {
-		return false
+	if pod["hostNetwork"] == true || pod["hostPID"] == true || pod["hostIPC"] == true {
+		return false, ErrImagePrivileges
+	}
+	if pod["automountServiceAccountToken"] == true || (pod["serviceAccountName"] != nil && pod["serviceAccountName"] != "" && pod["serviceAccountName"] != "default") {
+		return false, ErrImageIdentity
 	}
 	for _, v := range objects(pod, "volumes") {
 		vol, _ := v.(objectMap)
 		if !only(vol, "name emptyDir configMap") {
-			return false
+			return false, ErrImageMount
 		}
 	}
 	for _, entry := range objects(pod, "containers") {
 		container, _ := entry.(objectMap)
 		sec := child(container, "securityContext")
 		if sec["privileged"] == true || sec["allowPrivilegeEscalation"] == true || len(objects(child(sec, "capabilities"), "add")) > 0 {
-			return false
+			return false, ErrImagePrivileges
 		}
 		for _, env := range objects(container, "env") {
 			v, _ := env.(objectMap)
 			if child(v, "valueFrom")["secretKeyRef"] != nil {
-				return false
+				return false, ErrImageMount
 			}
 		}
 		for _, env := range objects(container, "envFrom") {
 			v, _ := env.(objectMap)
 			if v["secretRef"] != nil {
-				return false
+				return false, ErrImageMount
 			}
 		}
 	}
-	return true
+	if pod["automountServiceAccountToken"] == false {
+		return false, nil
+	}
+	if !sameRepositoryTagChange(before, after) {
+		return false, ErrUnsafeImage
+	}
+	return true, nil
 }

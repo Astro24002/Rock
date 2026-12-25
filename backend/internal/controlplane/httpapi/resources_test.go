@@ -380,8 +380,6 @@ func TestNativeResourceRead(t *testing.T) {
 			stub := &resourceStub{t: t}
 			r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
 				reader.membership.Membership.Role = role
-				d.HeadlampURL = "http://disabled.invalid"
-				d.HeadlampDisabled = true
 				d.Resources = stub
 				stub.afterRead = func() { reader.membershipErr = team.ErrAccessDenied }
 			}})

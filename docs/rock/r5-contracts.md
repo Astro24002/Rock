@@ -9,9 +9,9 @@
 | 任务 | 路径与方法（目标） | 最小请求、结果和检查 |
 | --- | --- | --- |
 | 01/02 | GET M、GET M/teams、PUT M/default-team | platform_admin 独立；仅返回有效业务成员关系及 roles[]。无团队为 []；拒绝非法默认项，不持久化平台为默认团队。 |
-| 03 | GET/POST P/users、PATCH P/users/:id、POST P/users/:id/reset-password、POST P/users/:id/revoke-sessions | 创建允许无初始授权；账号修改携带 expected_version；一次性密码不回显、不写审计、改密前无正式会话。 |
+| 03 | GET/POST P/users、PATCH P/users/:id、POST P/users/:id/reset-password、POST P/users/:id/revoke-sessions | 创建只需 email；display_name 缺省或全空白时取邮箱前缀。可附 team_id 和 roles。禁止提交 password 或 resource_username。重置只接受 expected_version 和 confirm=true，撤销全部会话及旧挑战。统一初始密码不回显、不写审计，首次改密前无正式会话。 |
 | 03 | GET M/sessions、DELETE M/sessions/:id、POST M/sessions/revoke-others | 返回非凭证会话 ID、当前标识、终端、地址、时间。禁止枚举其他用户的会话。 |
-| 04 | POST /teams、GET P/teams、PATCH/DELETE P/teams/:id、P/teams/:id/memberships、T/memberships | 复用既有命令。角色集合去重排序，非空且限四种。团队状态写入带版本，冲突时返回阻塞类型和数量，不返回业务正文。 |
+| 04 | POST /teams、GET P/teams、PATCH/DELETE P/teams/:id、P/teams/:id/memberships、T/memberships | 创建传 name、可选 slug 和 note；名称最多 32 个字符，仅文字、数字和连字符。slug 默认取合法名称的小写形式，最多 16 个 ASCII 字母、数字和中间连字符，保存为小写。角色集合去重排序，非空且限四种。团队状态写入带版本，冲突时返回阻塞类型和数量，不返回业务正文。 |
 | 05 | GET/POST P/environment-types、PATCH/DELETE P/environment-types/:id、PUT P/teams/:id/environment-types、GET T/environment-types | 创建传 name、slug、scope、team_ids、note；校验范围与 ID，显式团队授权不能改全局范围；团队只列可用类型及占用状态。 |
 | 06 | POST T/delivery/environments、DELETE T/delivery/environments/:id | 创建只传 type_id、note；服务端从团队和类型生成名称，拒绝客户端 Namespace、凭证、连接覆盖。删除须核对版本和确认名称。禁用旧 PUT 及手动授予、重绑旁路。 |
 | 06 | GET P/reclaims、POST P/reclaims/:id/preflight、POST P/reclaims/:id/confirm | 目标只接受记录 ID。预检返回 plan_id、过期时间、名称、种类计数、持久化风险；确认传 plan_id、confirm_name。平台域查询操作结果，不需要原团队成员身份。 |

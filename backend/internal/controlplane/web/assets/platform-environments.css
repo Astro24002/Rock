@@ -1,0 +1,12 @@
+.platform-env-table { width:100%; border-collapse:collapse; margin-top:16px; text-align:left; font-size:14px; }
+.platform-env-table th { background:#f5f7fa; color:#515e70; font-weight:600; white-space:nowrap; }
+.platform-env-table :is(td,th) { padding:13px 12px; border-bottom:1px solid #e1e6ee; overflow-wrap:anywhere; }
+.platform-env-table :is(td,th):last-child { width:1%; white-space:nowrap; text-align:right; }
+.platform-env-table small { display:block; margin-top:4px; color:#64748b; }
+.platform-env-table .team-directory-actions { flex-wrap:nowrap; }
+.platform-env-dialog .platform-env-fields { display:grid; grid-column:1/-1; gap:14px; min-width:0; overflow-wrap:anywhere; }
+.platform-env-checks:not([hidden]), .platform-env-counts { display:grid; gap:9px; max-height:225px; overflow:auto; }
+.platform-env-checks label { display:flex; align-items:center; gap:8px; }
+.platform-env-checks input[type=checkbox] { width:16px; height:16px; }
+.platform-env-danger,.platform-env-dialog [role=alert] { color:#a72920; }
+#team-env-types { margin-top:20px; border-top:1px solid #e1e6ee; padding:16px 0; }

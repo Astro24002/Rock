@@ -63,10 +63,6 @@ type ProjectCIAccess interface {
 	EditTeamCredential(context.Context, uuid.UUID, uuid.UUID, string, string, string, string) error
 	MapTeamCredential(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) (string, error)
 	DeliveryCatalogue(context.Context, uuid.UUID) ([]credential.DeliveryEnvironment, []credential.DeploymentTarget, error)
-	WriteEnvironment(context.Context, uuid.UUID, uuid.UUID, string, string, string, bool) error
-	WriteTarget(context.Context, uuid.UUID, uuid.UUID, credential.DeploymentTarget, string) error
-	DeleteTarget(context.Context, uuid.UUID, uuid.UUID) error
-	CheckTarget(context.Context, uuid.UUID, uuid.UUID) error
 	DeleteTeamCredential(context.Context, uuid.UUID, uuid.UUID) error
 	SystemArgoInput(context.Context) (projectci.Input, error)
 	LoadProjectCIInput(context.Context, uuid.UUID) (projectci.Input, error)

@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"rock/internal/controlplane/delivery"
+	"rock/internal/controlplane/task"
 	"rock/internal/controlplane/team"
 )
 
@@ -194,6 +195,9 @@ func (s *ProjectCIStore) observeDue(ctx context.Context) error {
 		Joins("LEFT JOIN runtime_observations o ON o.team_id=d.team_id AND o.binding_id=d.binding_id AND o.generation=d.generation").
 		Where("o.next_attempt IS NULL OR o.next_attempt<=?", time.Now().UTC()).Order("o.next_attempt,d.created_at,d.id").Limit(12).Scan(&due).Error
 	if err != nil {
+		if ctx.Err() == nil {
+			log.Print("runtime observation queue unavailable")
+		}
 		return err
 	}
 	jobs := make(chan delivery.Deployment, len(due))
@@ -201,6 +205,8 @@ func (s *ProjectCIStore) observeDue(ctx context.Context) error {
 		jobs <- d
 	}
 	close(jobs)
+	var failure error
+	var firstFailure sync.Once
 	var group sync.WaitGroup
 	for i := 0; i < min(len(due), 4); i++ {
 		group.Go(func() {
@@ -210,27 +216,22 @@ func (s *ProjectCIStore) observeDue(ctx context.Context) error {
 				}
 				at := time.Now().UTC()
 				state := s.observe(ctx, d)
-				if ctx.Err() == nil && s.saveObservation(ctx, d, at, state) != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := s.saveObservation(ctx, d, at, state); err != nil {
 					log.Print("runtime observation could not be saved")
+					firstFailure.Do(func() { failure = err })
+				} else if state.Error != "" {
+					firstFailure.Do(func() { failure = errors.New("runtime observation failed") })
 				}
 			}
 		})
 	}
 	group.Wait()
-	return nil
+	return failure
 }
 
-func (s *ProjectCIStore) RunObserver(ctx context.Context) {
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		if err := s.observeDue(ctx); err != nil && ctx.Err() == nil {
-			log.Print("runtime observation queue unavailable")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+func (s *ProjectCIStore) RunObserver(ctx context.Context, report task.Report) {
+	task.Poll(ctx, 5*time.Second, 1, s.observeDue, report)
 }

@@ -1,5 +1,7 @@
 {{- $origin := trimSuffix "/" (default "" .Values.publicOrigin) }}
-{{- $headlamp := and .Values.headlamp.enabled .Values.headlamp.existingSecret }}
+{{- if or (hasKey .Values "headlamp") (hasKey .Values "resourcePolicyConfigMap") (hasKey .Values "serviceAccountName") }}
+{{- fail "Retired values detected. Review the R5 migration guide, remove headlamp, resourcePolicyConfigMap and serviceAccountName, then use --reset-values with the reviewed configuration." }}
+{{- end }}
 {{- $octet := `(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])` }}
 {{- $private := printf `(10\.%s|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.%s\.%s` $octet $octet $octet }}
 {{- $http := printf `^http://(localhost|127\.0\.0\.1|%s)(:[1-9][0-9]{0,4})?$` $private }}
@@ -10,11 +12,11 @@
 {{- if and $port (or (hasPrefix "0" $port) (gt (len $port) 5) (gt (atoi $port) 65535)) }}
 {{- fail "publicOrigin port must be between 1 and 65535" }}
 {{- end }}
-{{- if not .Values.serviceAccountName }}
+{{- if .Values.serviceAccount.create }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "rock.serverName" . }}
+  name: {{ include "rock.accountName" . | quote }}
   namespace: {{ .Release.Namespace | quote }}
   labels: {{- include "rock.serverLabels" . | nindent 4 }}
 automountServiceAccountToken: false
@@ -57,7 +59,7 @@ spec:
         {{- include "rock.versionLabels" . | nindent 8 }}
     spec:
       {{- include "rock.pod" . | nindent 6 }}
-      {{- $account := default (include "rock.serverName" .) .Values.serviceAccountName }}
+      {{- $account := include "rock.accountName" . }}
       # Track both names so Helm also clears the API-populated alias on rollback to pre-SA charts.
       serviceAccountName: {{ $account | quote }}
       serviceAccount: {{ $account | quote }}
@@ -97,6 +99,12 @@ spec:
               containerPort: 8090
           env:
             {{- include "rock.databaseEnv" (list . false) | nindent 12 }}
+            - name: ROCK_POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            - name: ROCK_POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: ROCK_POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
             - name: ROCK_CONTROL_PLANE_LOG_LEVEL
               value: {{ .Values.logLevel | quote }}
             - name: ROCK_CONTROL_PLANE_PUBLIC_ORIGIN
@@ -109,18 +117,6 @@ spec:
               value: {{ .Values.runtimeObserver | quote }}
             - name: ROCK_RUNTIME_LOGS
               value: {{ .Values.runtimeLogs | quote }}
-            {{- if .Values.resourcePolicyConfigMap }}
-            - name: ROCK_RESOURCE_POLICY_FILE
-              value: /resource-policy/namespaces.json
-            {{- end }}
-            - name: ROCK_HEADLAMP_ENABLED
-              value: {{ .Values.headlamp.enabled | quote }}
-            {{- if $headlamp }}
-            - name: ROCK_HEADLAMP_URL
-              value: {{ printf "http://%s:4466" (include "rock.headlampName" .) | quote }}
-            - name: ROCK_HEADLAMP_TOKEN_FILE
-              value: /headlamp/token
-            {{- end }}
             - name: ROCK_PROMETHEUS_URL
               value: {{ .Values.telemetry.prometheusURL | quote }}
             - name: ROCK_LOKI_URL
@@ -145,16 +141,6 @@ spec:
             - name: kubernetes-api
               mountPath: /var/run/secrets/kubernetes.io/serviceaccount
               readOnly: true
-            {{- if .Values.resourcePolicyConfigMap }}
-            - name: resource-policy
-              mountPath: /resource-policy
-              readOnly: true
-            {{- end }}
-            {{- if $headlamp }}
-            - name: headlamp
-              mountPath: /headlamp
-              readOnly: true
-            {{- end }}
             {{- if .Values.verificationPolicyConfigMap }}
             - name: verification
               mountPath: /verification
@@ -178,24 +164,6 @@ spec:
                   items:
                     - path: namespace
                       fieldRef: {fieldPath: metadata.namespace}
-        {{- with .Values.resourcePolicyConfigMap }}
-        - name: resource-policy
-          configMap:
-            name: {{ . | quote }}
-            items:
-              - key: namespaces.json
-                path: namespaces.json
-        {{- end }}
-        {{- if $headlamp }}
-        - name: headlamp
-          secret:
-            secretName: {{ required "headlamp.existingSecret is required" .Values.headlamp.existingSecret | quote }}
-            optional: true
-            defaultMode: 0440
-            items:
-              - key: token
-                path: token
-        {{- end }}
         {{- with .Values.verificationPolicyConfigMap }}
         - name: verification
           configMap:

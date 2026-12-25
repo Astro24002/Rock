@@ -408,7 +408,7 @@ function appendDeploymentIssue(container,deployment,events){
     if(admin&&choices.length)bindingChoice.add(new Option('新增环境绑定','new'));
     if(!bindingChoice.length){
       bindingNotice.textContent=admin?'暂无可绑定的开发、测试或预发环境。':'暂无环境绑定。';
-      if(admin){const link=text('a','查看部署管理','text-link');link.href='/team/deployments';bindingNotice.append(link);}
+      if(admin){const link=text('a','查看环境管理','text-link');link.href='/team/environments';bindingNotice.append(link);}
       return;
     }
     bindingChoice.hidden=bindingChoice.length===1;

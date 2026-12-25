@@ -1,8 +1,11 @@
 package httpapi
 
 import (
-	"github.com/gin-gonic/gin"
+	"errors"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"rock/internal/controlplane/project"
 )
 
@@ -32,6 +35,10 @@ func (h handlers) adminProjectQuota(c *gin.Context) {
 		err = h.projects.SetProjectQuota(c.Request.Context(), id, q)
 	} else {
 		q, err = h.projects.ProjectQuota(c.Request.Context(), id)
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		writeError(c, 404, "TEAM_NOT_FOUND", "团队不存在。")
+		return
 	}
 	if err != nil {
 		writeError(c, 500, "QUOTA_UNAVAILABLE", "团队配额读取或保存失败")

@@ -60,12 +60,12 @@ func TestBuildRouterWiresCreateTeamCommand(t *testing.T) {
 			var body struct{ Data map[string]any }
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 			require.Equal(t, true, body.Data["native_resources"])
-			require.Equal(t, tc.flag != "false", body.Data["headlamp"] == true)
-			require.Equal(t, tc.flag != "false", body.Data["headlamp_unconfigured"] == true)
+			require.NotContains(t, body.Data, "headlamp")
+			require.NotContains(t, body.Data, "headlamp_unconfigured")
 		})
 	}
 	router := buildRouter(repository, nil, testkit.FixedClock{Time: now})
-	request := httptest.NewRequest(http.MethodPost, "/v1/teams", strings.NewReader(`{"slug":"runtime-team","name":"Runtime Team"}`))
+	request := httptest.NewRequest(http.MethodPost, "/v1/teams", strings.NewReader(`{"slug":"runtime-team","name":"Runtime-Team"}`))
 	request.AddCookie(&http.Cookie{Name: "rock_session", Value: raw})
 	request.Header.Set("Origin", "http://example.com")
 	request.Header.Set("X-Rock-CSRF", "1")

@@ -25,17 +25,25 @@ type teamProjectQuota struct {
 func (teamProjectQuota) TableName() string { return "team_project_quotas" }
 
 func (r *Repository) ProjectQuota(ctx context.Context, id uuid.UUID) (project.Quota, error) {
+	if err := r.db.WithContext(ctx).Select("id").Where("id=? AND platform_marker IS NULL AND deleted_at IS NULL", id).Take(&teamRow{}).Error; err != nil {
+		return project.Quota{}, err
+	}
 	var row teamProjectQuota
 	err := r.db.WithContext(ctx).Where("team_id = ?", id.String()).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return project.DefaultQuota(), nil
+		return r.DefaultProjectQuota(ctx)
 	}
 	return row.Quota, err
 }
 
 func (r *Repository) SetProjectQuota(ctx context.Context, id uuid.UUID, q project.Quota) error {
 	row := teamProjectQuota{TeamID: id.String(), Quota: q}
-	return r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "team_id"}}, DoUpdates: clause.AssignmentColumns([]string{"total_limit", "daily_limit", "monthly_limit"})}).Create(&row).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id=? AND platform_marker IS NULL AND deleted_at IS NULL", id).Take(&teamRow{}).Error; err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "team_id"}}, DoUpdates: clause.AssignmentColumns([]string{"total_limit", "daily_limit", "monthly_limit"})}).Create(&row).Error
+	})
 }
 
 // Take current reads under the year lock; an idempotency lookup may already have established an older snapshot.
@@ -50,11 +58,10 @@ func (r *Repository) allocateProjectNumber(ctx context.Context, id uuid.UUID, no
 	if err := db.Clauses(lock).First(&seq, "year_key = ?", now.Year()).Error; err != nil {
 		return "", err
 	}
-	row := teamProjectQuota{TeamID: id.String(), Quota: project.DefaultQuota()}
-	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
-		return "", err
-	}
-	if err := db.Clauses(lock).Take(&row, "team_id = ?", id.String()).Error; err != nil {
+	// Only explicit overrides belong in team_project_quotas. Read the current
+	// platform default under the same lock instead of pinning it on first use.
+	quota, err := NewRepository(db.Clauses(lock)).ProjectQuota(ctx, id)
+	if err != nil {
 		return "", err
 	}
 	var times []time.Time
@@ -73,11 +80,11 @@ func (r *Repository) allocateProjectNumber(ctx context.Context, id uuid.UUID, no
 		}
 	}
 	switch {
-	case len(times) >= row.Total:
+	case len(times) >= quota.Total:
 		return "", project.ErrTotalLimit
-	case daily >= row.Daily:
+	case daily >= quota.Daily:
 		return "", project.ErrDailyLimit
-	case monthly >= row.Monthly:
+	case monthly >= quota.Monthly:
 		return "", project.ErrMonthlyLimit
 	case seq.LastNumber >= 999:
 		return "", project.ErrYearLimit

@@ -76,6 +76,12 @@ func AutoMigrateForTest(db *gorm.DB) error {
 	if err := db.AutoMigrate(&userRow{}, &deploymentKeyRow{}, &teamRow{}, &projectRow{}, &repositoryCacheRow{}, &developmentEnvironmentRow{}, &developmentEnvironmentVersionRow{}, &workspaceRow{}, &membershipRow{}, &platformRoleBindingRow{}, &operationRow{}, &outboxRow{}, &workspaceTicketRow{}, &workspaceSessionRow{}, &environmentCheckRow{}, &environmentBuildRow{}, &credentialRow{}, &modelProviderRow{}, &modelBindingRow{}, &modelCheckRow{}); err != nil {
 		return err
 	}
+	if err := db.AutoMigrate(&platformAuditEvent{}, &platformAuditResourceAccess{}, &platformSetting{}, &platformSettingChange{}, &brandImage{}, &accountEvent{}, &accountAdminGuard{}, &teamChangeRow{}, &teamDispatchHold{}); err != nil {
+		return err
+	}
+	if err := MigrateEnvironmentLifecycle(db); err != nil {
+		return err
+	}
 	if err := db.Exec("CREATE UNIQUE INDEX uk_memberships_one_active ON team_memberships(user_id, team_id) WHERE status = 'active'").Error; err != nil {
 		return err
 	}
@@ -686,7 +692,11 @@ func isRetryableTransactionError(err error) bool {
 
 func (r *Repository) FindTeam(ctx context.Context, id uuid.UUID) (team.Team, error) {
 	var row teamRow
-	err := r.db.WithContext(ctx).First(&row, "id = ?", id.String()).Error
+	query := r.db.WithContext(ctx).Where("deleted_at IS NULL")
+	if _, inTransaction := query.Statement.ConnPool.(gorm.TxCommitter); inTransaction {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err := query.First(&row, "id = ?", id.String()).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return team.Team{}, gorm.ErrRecordNotFound
 	}
@@ -863,7 +873,7 @@ func activeMemberships(db *gorm.DB, now time.Time) *gorm.DB {
 		Select("team_memberships.*").
 		Joins("JOIN users ON users.id = team_memberships.user_id").
 		Joins("JOIN teams ON teams.id = team_memberships.team_id").
-		Where("teams.platform_marker IS NULL").
+		Where("teams.platform_marker IS NULL AND teams.deleted_at IS NULL").
 		Where("users.status = ?", string(identity.UserStatusActive)).
 		Where("teams.status = ?", string(team.TeamStatusActive)).
 		Where("team_memberships.status = ?", string(team.MembershipStatusActive)).
@@ -941,6 +951,7 @@ func rowFromTeam(value team.Team) teamRow {
 	}
 	return teamRow{
 		PlatformMarker: marker,
+		Note:           value.Note,
 		ID:             value.ID.String(), Slug: value.Slug, Name: value.Name, Status: string(value.Status),
 		ConfigVersion: value.ConfigVersion, CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC(),
 	}
@@ -1023,7 +1034,7 @@ func mapTeam(row teamRow) (team.Team, error) {
 	if err != nil {
 		return team.Team{}, fmt.Errorf("invalid stored team id: %w", err)
 	}
-	return team.Team{ID: id, Platform: row.PlatformMarker != nil, Slug: row.Slug, Name: row.Name, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC()}, nil
+	return team.Team{ID: id, Platform: row.PlatformMarker != nil, Slug: row.Slug, Name: row.Name, Note: row.Note, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC()}, nil
 }
 
 func mapProject(row projectRow) (project.Project, error) {

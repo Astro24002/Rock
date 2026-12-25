@@ -150,7 +150,7 @@ func TestInitialPasswordChallenge(t *testing.T) {
 	require.Equal(t, 403, post("/change", gin.H{"change_token": token, "refresh": true}, "https://other.invalid").Code)
 	token = challenge(post("/change", gin.H{"change_token": token, "captcha": answer(token), "new_password": "initial-test"}, origin), "INVALID_NEW_PASSWORD")
 	require.Zero(t, store.sessions)
-	input := gin.H{"change_token": token, "captcha": answer(token), "new_password": "updated-test"}
+	input := gin.H{"change_token": token, "captcha": answer(token), "new_password": "updated-test1"}
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
 		go func() { responses <- post("/change", input, origin) }()
@@ -161,5 +161,5 @@ func TestInitialPasswordChallenge(t *testing.T) {
 	require.Equal(t, 1, store.sessions)
 	require.Equal(t, 401, post("/change", input, origin).Code)
 	require.Equal(t, 401, post("/login", gin.H{"email": "admin", "password": "initial-test"}, origin).Code)
-	require.Equal(t, 200, post("/login", gin.H{"email": "admin", "password": "updated-test"}, origin).Code)
+	require.Equal(t, 200, post("/login", gin.H{"email": "admin", "password": "updated-test1"}, origin).Code)
 }

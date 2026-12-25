@@ -87,6 +87,18 @@ func (r *Repository) RecordDeployment(ctx context.Context, l delivery.Lease, e d
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		d := l.Deployment
 		lock := clause.Locking{Strength: "UPDATE"}
+		// Preserve a returned external result, but never issue another intent
+		// or fail an undispatched lease just because its team was disabled.
+		returned := release && (e.Code == "SUBMITTED" || e.Code == "UNCONFIRMED" || e.Code == "REJECTED")
+		if !returned {
+			var row teamRow
+			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("id=?", d.TeamID).Take(&row).Error; err != nil {
+				return err
+			}
+			if !NewRepository(tx).TeamDispatchAllowed(ctx, d.TeamID.String(), d.ID.String()) {
+				return projectci.ErrNoWork
+			}
+		}
 		var event outboxRow
 		query := tx.Clauses(lock).Where("id=? AND operation_id=? AND aggregate_id=? AND event_type=? AND status='processing' AND lease_token=? AND lease_until>?", l.MessageID, d.ID, d.ID, outbox.EventDeploymentRequested, l.Token, now)
 		if err := query.Take(&event).Error; err != nil {

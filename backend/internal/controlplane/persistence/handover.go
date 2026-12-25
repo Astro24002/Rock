@@ -157,7 +157,7 @@ func (s *ProjectCIStore) handover(ctx context.Context, a delivery.DiscoveryActor
 	if err != nil {
 		return empty, err
 	}
-	backup, err := delivery.InspectHandover(ctx, s.vault, target, a, version, item)
+	backup, err := delivery.InspectHandover(ctx, s.vault, s.resolveKubeTarget, target, a, version, item)
 	if err != nil {
 		return empty, err
 	}

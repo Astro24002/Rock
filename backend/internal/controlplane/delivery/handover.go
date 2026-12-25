@@ -38,9 +38,9 @@ func (r HandoverRequest) Valid(approve bool) bool {
 
 // The original operator must release this specific import, not merely allow
 // discovery. Never interpret a missing manager or a controller as manual.
-func InspectHandover(ctx context.Context, vault *credential.Vault, target credential.DeploymentTarget, actor DiscoveryActor, version int, item DiscoveryImport) (credential.Envelope, error) {
+func InspectHandover(ctx context.Context, vault *credential.Vault, connect TargetConnection, target credential.DeploymentTarget, actor DiscoveryActor, version int, item DiscoveryImport) (credential.Envelope, error) {
 	var backup credential.Envelope
-	p, err := discover(ctx, vault, target, actor, version, func(o discoveryObject, d DiscoveredDeployment) error {
+	p, err := discover(ctx, vault, connect, target, actor, version, func(o discoveryObject, d DiscoveredDeployment) error {
 		if d.Name != item.Name {
 			return nil
 		}

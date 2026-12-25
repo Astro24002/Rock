@@ -24,7 +24,7 @@ func TestCreateTeamCommitsSucceededOperationAndOutbox(t *testing.T) {
 	store := newMemoryStore()
 	service := NewService(store, allowAuthorizer{}, fixedClock{now})
 
-	got, err := service.CreateTeam(context.Background(), actor, "create-team", CreateTeam{Slug: " Platform ", Name: " Platform Team "})
+	got, err := service.CreateTeam(context.Background(), actor, "create-team", CreateTeam{Slug: " Platform ", Name: " Platform-Team "})
 	require.NoError(t, err)
 	require.Equal(t, operation.StatusSucceeded, got.Status)
 	require.Len(t, store.teams, 1)

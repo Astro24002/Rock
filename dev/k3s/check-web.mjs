@@ -19,7 +19,7 @@ function compare(path, content) {
   assert.equal(hash(content), hash(readFileSync(`${web}/${path}`)), `embedded ${path}`)
 }
 const routes = `/ /login /register /workbench /releases /applications /runtime /artifacts
-  /team/artifacts /team/workflows /team/environments /team/deployments /admin /admin/users
+  /team/artifacts /team/workflows /team/environments /admin /admin/users
   /admin/teams /admin/settings /team/overview /team/members /team/credentials /projects
   /projects/detail?team=22222222-2222-4222-8222-222222222222&project=test /workspaces
   /environments /settings/models /settings/credentials /settings/ssh-keys /settings/identity
@@ -39,6 +39,12 @@ for (const path of routes) {
   assert.equal(r.headers.get('referrer-policy'), 'no-referrer')
   assert.match(r.headers.get('content-security-policy'), /script-src 'self';.*frame-ancestors 'none'/)
   const html = await r.text()
+  if (path === '/admin') {
+    if (html.includes('id="environment-reclaims"')) {
+      routes.push('/admin/environment-types','/admin/reclaims','/admin/users/detail','/admin/audit','/team/audit')
+      for (const retired of ['/runtime/headlamp','/headlamp/','/admin/namespaces','/team/deployments']) await request(retired,404)
+    } else routes.push('/team/deployments')
+  }
   // Older chart revisions in upgrade and rollback drills still use the tabbed admin page.
   if (path === '/admin' && html.includes('id="platform-overview"')) {
     platformWorkspace = true
@@ -82,10 +88,32 @@ assert.equal(me.email, username === 'admin' ? 'admin@rock.invalid' : username)
 const memberships = (await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data
 assert.ok(memberships.some(t => t.team_id === teamID))
 const managed = memberships.some(t => t.is_default)
+if (routes.includes('/admin/reclaims')) {
+  const get = async (path, code=200) => (await (await request('/v1/'+path,code,{headers:{cookie}})).json()).data
+  const status = await get('admin/status')
+  assert.equal(status.schema_version,64)
+  assert.equal(status.checks.find(check=>check.name==='database').state,'ok')
+  const tasks = await get('admin/status/tasks')
+  assert.ok(tasks.items.length)
+  await get('admin/status/logs/other',422)
+  const restricted = process.env.ROCK_DRILL_NO_RBAC === '1'
+  const batch = await get('admin/status/logs/server?tailLines=200',restricted?503:200)
+  if (!restricted) assert.equal(typeof batch.logs,'string')
+  if (process.env.ROCK_DRILL_MARIADB_DIGEST && !restricted) {
+    for (const c of ['wait-database','migrate']) await get('admin/status/logs/'+c+'?tailLines=200')
+  }
+  await get('admin/status/permissions')
+  await get('admin/audit')
+  await get('admin/logins')
+  await get('admin/settings/general')
+  await get('me/sessions')
+  assert.equal(me.headlamp,undefined)
+  console.log('Platform: schema, tasks, logs, permissions, audit, settings and sessions OK')
+}
 // Submit the identical command on every revision, including the restored old server.
 const replay = await request('/v1/teams', 200, {method:'POST',
   headers:{...headers, cookie, 'Idempotency-Key':'helm-drill-replay'},
-  body:JSON.stringify({slug:'drill-replay', name:'Helm drill'})})
+  body:JSON.stringify({slug:'drill-replay', name:'Helm-drill'})})
 const operation = (await replay.json()).data.operation_id
 assert.match(operation, /^[0-9a-f-]{36}$/)
 if (process.env.ROCK_DRILL_OPERATION) assert.equal(operation, process.env.ROCK_DRILL_OPERATION)

@@ -59,28 +59,10 @@ func (s *ProjectCIStore) EditTeamCredential(ctx context.Context, teamID, id uuid
 func (s *ProjectCIStore) MapTeamCredential(ctx context.Context, teamID, id, targetID uuid.UUID) (string, error) {
 	var target string
 	err := s.withTeamCredential(ctx, teamID, id, func(tx *gorm.DB, m credential.Metadata, e credential.Envelope) error {
-		var cfg credential.KubeConfig
-		var token []byte
-		var err error
-		if targetID != uuid.Nil {
-			cfg, token, err = NewProjectCIStore(NewRepository(tx), s.vault).kubeTarget(ctx, teamID, targetID)
-		} else {
-			var count int64
-			if err := tx.Model(&credential.DeploymentTarget{}).Where("team_id = ? AND kind = 'kubernetes'", teamID.String()).Count(&count).Error; err != nil {
-				return err
-			}
-			if count > 0 {
-				return credential.ErrDeploymentInput
-			}
-			argo, e := NewRepository(tx).FindSystemArgoConfig(ctx)
-			if e != nil {
-				return e
-			}
-			if argo == nil {
-				return projectci.ErrNotConfigured
-			}
-			cfg, token, err = credential.PlatformKubeConnection(argo.Namespace)
+		if targetID == uuid.Nil {
+			return credential.ErrDeploymentInput
 		}
+		cfg, token, err := NewProjectCIStore(NewRepository(tx), s.vault).kubeTarget(ctx, teamID, targetID)
 		if err != nil {
 			return err
 		}

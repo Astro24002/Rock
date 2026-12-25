@@ -27,7 +27,7 @@ import (
 func TestCreateTeamCommandRequiresOneCleanIdempotencyKey(t *testing.T) {
 	service := &fakeCommandService{operationID: uuid.New()}
 	router := newCommandTestRouter(t, commandFixture{commands: service})
-	body := `{"slug":"platform-team","name":"Platform Team"}`
+	body := `{"slug":"platform-team","name":"Platform-Team"}`
 
 	tests := []struct {
 		name    string
@@ -51,7 +51,7 @@ func TestCreateTeamCommandRequiresOneCleanIdempotencyKey(t *testing.T) {
 func TestCreateTeamCommandLimitsIdempotencyKeyTo255Bytes(t *testing.T) {
 	service := &fakeCommandService{operationID: uuid.New()}
 	router := newCommandTestRouter(t, commandFixture{commands: service})
-	body := `{"slug":"platform-team","name":"Platform Team"}`
+	body := `{"slug":"platform-team","name":"Platform-Team"}`
 
 	acceptedKey := strings.Repeat("a", 255)
 	accepted := performJSONRequest(router, http.MethodPost, "/v1/teams", body, "Bearer valid-token", map[string][]string{"Idempotency-Key": {acceptedKey}})
@@ -70,7 +70,7 @@ func TestCreateTeamCommandUsesPlatformScopeAndReturnsOnlyOperationID(t *testing.
 	service := &fakeCommandService{operationID: operationID}
 	router := newCommandTestRouter(t, commandFixture{commands: service})
 
-	response := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform Team"}`, "Bearer valid-token", map[string][]string{
+	response := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform-Team"}`, "Bearer valid-token", map[string][]string{
 		"Idempotency-Key": {"create-team-1"}, "X-Request-ID": {"command-request-1"},
 	})
 	require.Equal(t, http.StatusOK, response.Code)
@@ -81,7 +81,7 @@ func TestCreateTeamCommandUsesPlatformScopeAndReturnsOnlyOperationID(t *testing.
 	require.Len(t, data, 1)
 	require.Len(t, service.createCalls, 1)
 	require.Equal(t, "create-team-1", service.createCalls[0].key)
-	require.Equal(t, command.CreateTeam{Slug: "platform-team", Name: "Platform Team"}, service.createCalls[0].create)
+	require.Equal(t, command.CreateTeam{Slug: "platform-team", Name: "Platform-Team"}, service.createCalls[0].create)
 	require.Equal(t, scope.ScopePlatform, service.createCalls[0].actor.Scope.ScopeType)
 	require.Nil(t, service.createCalls[0].actor.Scope.ActiveTeamID)
 	require.Nil(t, service.createCalls[0].actor.Scope.MembershipID)
@@ -201,7 +201,7 @@ func TestCommandRejectsUnauthenticatedAndInvalidPathUUIDRequests(t *testing.T) {
 	service := &fakeCommandService{operationID: uuid.New()}
 	router := newCommandTestRouter(t, commandFixture{commands: service, membershipRole: team.RoleAdmin})
 
-	unauthenticated := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform Team"}`, "", map[string][]string{"Idempotency-Key": {"no-auth"}})
+	unauthenticated := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform-Team"}`, "", map[string][]string{"Idempotency-Key": {"no-auth"}})
 	require.Equal(t, http.StatusUnauthorized, unauthenticated.Code)
 	requireJSONError(t, unauthenticated, "AUTHENTICATION_REQUIRED")
 
@@ -235,7 +235,7 @@ func TestCommandMapsStableErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			service := &fakeCommandService{createErr: tt.err}
 			router := newCommandTestRouter(t, commandFixture{commands: service})
-			response := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform Team"}`, "Bearer valid-token", map[string][]string{"Idempotency-Key": {"map-" + tt.name}})
+			response := performJSONRequest(router, http.MethodPost, "/v1/teams", `{"slug":"platform-team","name":"Platform-Team"}`, "Bearer valid-token", map[string][]string{"Idempotency-Key": {"map-" + tt.name}})
 			require.Equal(t, tt.status, response.Code)
 			requireJSONError(t, response, tt.code)
 		})

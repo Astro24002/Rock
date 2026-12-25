@@ -29,6 +29,7 @@ async function loginFixture(t, me, teams) {
     if (path === '/v1/auth/session') return data({session_id:'session'},signedIn ? 200 : 401)
     if (path === '/v1/me') return data(me,signedIn ? 200 : 401)
     if (path === '/v1/me/teams') return data(teams)
+    if (path === '/v1/me/sessions') return data({items:[]})
     if (path.startsWith('/v1/teams/') || path.startsWith('/v1/admin/')) reads.push(path)
     if (path === '/v1/admin/overview') return data({users:1,teams:0,projects:0,applications:0,environments:0})
     if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
@@ -80,7 +81,7 @@ test('zero-team login restricts both shells to personal settings and logout', as
   await page.reload()
   await page.locator('#password-change-form').waitFor()
   await accountOnly()
-  for (const path of ['/admin','/system/requests','/projects/detail?team=a&project=old','/team/environments','/runtime/resources?team=a','/runtime/headlamp']) {
+  for (const path of ['/admin','/system/requests','/projects/detail?team=a&project=old','/team/environments','/runtime/resources?team=a']) {
     await page.goto(path)
     await page.locator('#no-team').waitFor()
     assert.equal(page.url(),'http://rock.test/workbench')
@@ -177,6 +178,9 @@ test('platform workspace isolates routes, team context, overview and return navi
     if (path === '/v1/auth/session') return data({session_id:'session'})
     if (path === '/v1/me') return data({id:'tester',display_name:'Admin',platform_admin:admin})
     if (path === '/v1/me/teams') return data(member ? [{team_id:'a',name:'Alpha',role:'admin',is_default:true}] : [])
+    if (path.endsWith('/environment-types')) return data({types:[]})
+    if (path.endsWith('/delivery')) return data({environments:[],targets:[]})
+    if (path === '/v1/me/sessions') return data({items:[]})
     if (path === '/v1/admin/overview') return unavailable ? route.fulfill({status:503,json:{}}) :
       data({users:13,teams:2,projects:7,applications:3,environments:0,
         builds_succeeded_24h:10,builds_failed_24h:2,deployments_succeeded_24h:6,deployments_failed_24h:0})
@@ -198,7 +202,7 @@ test('platform workspace isolates routes, team context, overview and return navi
   if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:process.env.ROCK_DRILL_SCREENSHOTS+'/overview.png'})
   await page.click('#global-search')
   assert.deepEqual(await page.locator('#search-results a').evaluateAll(nodes => nodes.map(n => n.pathname).sort()),
-    routes.filter(p => p.access === 'platform').map(p => p.path).sort())
+    routes.filter(p => p.access === 'platform' && p.label).map(p => p.path).sort())
   await page.keyboard.press('Escape')
   unavailable = true
   await page.click('#refresh-overview')
@@ -647,7 +651,7 @@ test('Deployment edits separate Spec from Status and clear only the changed tag�
     if (path.endsWith('/preflight')) {
       const {changes}=route.request().postDataJSON()
       posts.push(changes)
-      return data({plan_id:'plan',diffs:changes.map(({section,values})=>({section,before:{image:containers.find(c=>'image:'+c.name===section).image},after:values}))})
+      return data({plan_id:'plan',image_identity_risk:posts.length===1,diffs:changes.map(({section,values})=>({section,before:{image:containers.find(c=>'image:'+c.name===section).image},after:values}))})
     }
     if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
     return assets(route,path)
@@ -703,6 +707,10 @@ test('Deployment edits separate Spec from Status and clear only the changed tag�
   await click('预检')
   await page.getByRole('dialog').getByText(repo+':v2',{exact:true}).waitFor()
   assert.deepEqual(posts[0],[{section:'image:app',values:{image:repo+':v2'}}])
+  const confirmImage=page.getByRole('button',{name:'确认保存',exact:true})
+  assert.ok(await confirmImage.isDisabled())
+  await page.getByLabel('我已核对镜像版本并确认权限风险').check()
+  assert.ok(await confirmImage.isEnabled())
   await click('返回修改')
   await tags.first().fill('v1')
   assert.equal(await bg(),editable)
@@ -1608,71 +1616,21 @@ test('resource navigation, retry, safe restoration and registration', async t =>
 
   signedIn = true
   me.native_resources = true
-  const resources = '/runtime/headlamp'
-  const link = page.locator(`.side-link[href="${resources}"]`)
-  for (const enabled of [false, true]) {
-    if (enabled) me.headlamp = true
-    for (const path of [enabled ? '/workbench' : resources, '/projects']) {
-      await page.goto(path)
-      await page.locator('#account-display-name').filter({hasText:me.display_name}).waitFor()
-      if (!enabled && path === resources) assert.equal(page.url(), base + '/workbench')
-      assert.equal(await link.isVisible(), enabled)
-      await page.click('#global-search')
-      await page.fill('#search-input', 'Headlamp')
-      assert.equal(await page.locator(`#search-results a[href$="${resources}"]`).count(), Number(enabled))
-      await page.click('#search-dialog button')
-      await page.getByRole('link', {name:'资源管理'}).click()
-      await page.locator('[data-page="/runtime/resources"]').waitFor()
-      assert.equal(await link.isVisible(), enabled)
-    }
+  // A stale session flag must not restore the retired entry or its proxy.
+  me.headlamp = true
+  for (const path of ['/workbench','/projects']) {
+    await page.goto(path)
+    await page.locator('#account-display-name').filter({hasText:me.display_name}).waitFor()
+    assert.equal(await page.locator('[href="/runtime/headlamp"]').count(),0)
+    await page.getByRole('link',{name:'资源管理'}).click()
+    await page.locator('[data-page="/runtime/resources"]').waitFor()
   }
   assert.deepEqual(requests, [])
-  await link.click()
-  await page.getByRole('button', {name:'重试'}).waitFor()
-  assert.deepEqual(requests, ['/headlamp/'])
-  assert.equal(await page.locator('iframe').count(), 0)
-  status = 200
-  await page.getByText('重试', {exact:true}).click()
-  const fixture = page.frameLocator('iframe').getByText('Fixture')
-  await fixture.waitFor()
-  await page.getByText('集群：rock').waitFor()
-  await page.getByText(/所有登录用户共享/).waitFor()
-  for (const team of teams) {
-    await page.click('#team-switch-trigger')
-    await page.click(`[data-team-option="${team.team_id}"]`)
-    await fixture.waitFor()
-    assert.equal(await page.locator('#team-select').inputValue(), team.team_id)
-    assert.ok(await page.locator('#sidebar').evaluate(n => n.scrollHeight <= n.clientHeight))
-  }
-  const pod = '/headlamp/c/rock/pods/default/demo'
-  await fixture.evaluate((_, path) => history.pushState({}, '', path + '?token=private#private'), pod)
-  await page.waitForFunction(path => history.state.headlamp === path, pod)
-  await page.reload()
-  await fixture.waitFor()
-  assert.equal(requests.at(-1), pod)
-  assert.equal(page.url(), base + resources)
-  status = 503
-  await page.getByRole('button', {name:'刷新资源管理'}).click()
-  await page.getByRole('button', {name:'重试'}).waitFor()
-  status = 200
-  await page.getByRole('button', {name:'重试'}).click()
-  await fixture.waitFor()
-  assert.equal(requests.at(-1), pod)
-  await page.evaluate(() => history.replaceState({...history.state,headlamp:'https://example.invalid/'}, ''))
-  await page.reload()
-  await fixture.waitFor()
-  assert.equal(requests.at(-1), '/headlamp/')
   await page.setViewportSize({width:390,height:844})
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.click('#account-menu-toggle')
   await page.click('#logout-button')
   await page.waitForURL(base + '/login')
   assert.equal(signedIn, false)
-  signedIn = true
-  status = 401
-  await page.goto('/workbench')
-  await page.click('#sidebar-toggle')
-  await link.click()
-  await page.getByText('登录会话已失效，请重新登录。').waitFor()
   assert.deepEqual(errors, [])
 })

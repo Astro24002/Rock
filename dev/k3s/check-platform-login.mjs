@@ -18,7 +18,7 @@ export async function provisionTeam(base, email, password, platformOnly) {
   const me = await api('me')
   assert.equal(me.platform_admin, true)
   if (!memberships.length) assert.equal((await api('admin/overview')).teams, 0)
-  await api('teams',{slug:'drill-business',name:'Drill business'})
+  await api('teams',{slug:'drill-business',name:'Drill-business'})
   const team = (await api('admin/teams')).find(t => t.slug === 'drill-business')
   assert.deepEqual(await api('me/teams'), memberships)
   headers['X-Active-Team-Id'] = team.id

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -45,7 +46,17 @@ func (r *Repository) SetHistoryPolicy(ctx context.Context, actor uuid.UUID, p re
 		if _, err := NewRepository(tx).FindEffectivePlatformAdmin(ctx, actor, time.Now().UTC()); err != nil {
 			return resources.ErrDenied
 		}
-		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&historySetting{1, p}).Error
+		old, err := NewRepository(tx.Clauses(clause.Locking{Strength: "UPDATE"})).HistoryPolicy(ctx)
+		if err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&historySetting{1, p}).Error; err != nil {
+			return err
+		}
+		fields := func(v resources.HistoryPolicy) map[string]int {
+			return map[string]int{"versions": v.Versions, "days": v.Days, "deleted_days": v.DeletedDays}
+		}
+		return NewRepository(tx).AppendPlatformAudit(ctx, PlatformAuditWrite{ActorID: actor, Action: "settings.resource_history", Before: fields(old), After: fields(p)})
 	})
 }
 
@@ -217,25 +228,43 @@ func (r *Repository) PruneHistory(ctx context.Context, now time.Time) error {
 		return err
 	}
 	db := r.db.WithContext(ctx)
-	// Revoked scopes no longer receive deletion events. Retire their heads as well.
-	if err := db.Exec(`UPDATE resource_heads SET removed_at=? WHERE removed_at IS NULL AND NOT EXISTS
-		(SELECT 1 FROM namespace_grants g WHERE g.uid=resource_heads.namespace_uid AND g.team_id=resource_heads.team_id)`, now).Error; err != nil {
-		return err
-	}
-	if err := db.Where("observed_at<=?", now.AddDate(0, 0, -p.Days)).Delete(&resources.Snapshot{}).Error; err != nil {
-		return err
-	}
-	// A lower policy limit also applies to resources with no further writes.
-	if err := db.Exec(`DELETE FROM resource_snapshots WHERE id IN (SELECT id FROM
-		(SELECT id, ROW_NUMBER() OVER (PARTITION BY scope ORDER BY id DESC) AS pos FROM resource_snapshots) ranked WHERE pos>?)`, p.Versions).Error; err != nil {
-		return err
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		cutoff := now.AddDate(0, 0, -p.DeletedDays)
-		expired := tx.Model(&resourceHead{}).Select("scope").Where("removed_at<=?", cutoff)
-		if err := tx.Where("scope IN (?)", expired).Delete(&resources.Snapshot{}).Error; err != nil {
+	// Page by immutable scope. Each resource has at most 50 versions. Keep the
+	// head locked through deletion so a concurrent relist cannot lose a new head.
+	const batch = 64
+	var last string
+	var snapshots, heads int64
+	for {
+		var scopes []string
+		err := db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Model(&resourceHead{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("scope > ?", last).Order("scope").Limit(batch).Pluck("scope", &scopes).Error; err != nil || len(scopes) == 0 {
+				return err
+			}
+			// Revoked scopes no longer receive deletion events.
+			if err := tx.Exec(`UPDATE resource_heads SET removed_at=? WHERE scope IN ? AND removed_at IS NULL AND NOT EXISTS
+				(SELECT 1 FROM namespace_grants g WHERE g.uid=resource_heads.namespace_uid AND g.team_id=resource_heads.team_id)`, now, scopes).Error; err != nil {
+				return err
+			}
+			cutoff := now.AddDate(0, 0, -p.DeletedDays)
+			deleted := tx.Exec(`DELETE FROM resource_snapshots WHERE scope IN ? AND (
+				observed_at<=? OR scope IN (SELECT scope FROM resource_heads WHERE scope IN ? AND removed_at<=?) OR
+				id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY scope ORDER BY id DESC) AS pos
+				FROM resource_snapshots WHERE scope IN ?) ranked WHERE pos>?))`, scopes, now.AddDate(0, 0, -p.Days), scopes, cutoff, scopes, p.Versions)
+			if deleted.Error != nil {
+				return deleted.Error
+			}
+			snapshots += deleted.RowsAffected
+			removed := tx.Where("scope IN ? AND removed_at<=?", scopes, cutoff).Delete(&resourceHead{})
+			heads += removed.RowsAffected
+			return removed.Error
+		})
+		if err != nil {
 			return err
 		}
-		return tx.Where("removed_at<=?", cutoff).Delete(&resourceHead{}).Error
-	})
+		if len(scopes) < batch {
+			break
+		}
+		last = scopes[len(scopes)-1]
+	}
+	slog.Info("resource history cleanup completed", "snapshots_deleted", snapshots, "heads_deleted", heads)
+	return nil
 }

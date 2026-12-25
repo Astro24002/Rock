@@ -7,16 +7,23 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
 
 type DeliveryEnvironment struct {
-	ID          string `json:"id"`
-	TeamID      string `json:"-"`
-	Name        string `json:"name"`
-	Protection  string `json:"protection" gorm:"default:unknown"`
-	AccessLevel string `json:"access_level" gorm:"default:normal"`
+	ID           string     `json:"id"`
+	TeamID       string     `json:"-" gorm:"uniqueIndex:uk_env_active_type;uniqueIndex:uk_env_active_name"`
+	Name         string     `json:"name" gorm:"uniqueIndex:uk_env_active_name"`
+	TypeID       *uuid.UUID `json:"type_id,omitempty" gorm:"uniqueIndex:uk_env_active_type"`
+	ActiveMarker *int       `json:"-" gorm:"uniqueIndex:uk_env_active_type;uniqueIndex:uk_env_active_name"`
+	Status       string     `json:"status" gorm:"default:legacy"`
+	Note         string     `json:"note"`
+	Version      int        `json:"version" gorm:"default:1"`
+	DeletedAt    *time.Time `json:"deleted_at,omitempty"`
+	Protection   string     `json:"protection" gorm:"default:unknown"`
+	AccessLevel  string     `json:"access_level" gorm:"default:normal"`
 }
 
 func (e DeliveryEnvironment) EffectiveAccess() string {
@@ -27,12 +34,16 @@ func (e DeliveryEnvironment) EffectiveAccess() string {
 }
 
 func (e DeliveryEnvironment) AllowDirect() bool {
-	return (e.AccessLevel == "normal" || e.AccessLevel == "protected") &&
+	return e.available() && (e.AccessLevel == "normal" || e.AccessLevel == "protected") &&
 		(e.Protection == "development" || e.Protection == "test" || e.Protection == "staging")
 }
 
+func (e DeliveryEnvironment) available() bool {
+	return e.DeletedAt == nil && (e.Status == "" || e.Status == "legacy" || e.Status == "active")
+}
+
 func (e DeliveryEnvironment) ApprovalStaging() bool {
-	return e.Protection == "staging" && e.AccessLevel == "approval"
+	return e.available() && e.Protection == "staging" && e.AccessLevel == "approval"
 }
 
 func NamespaceUID(ctx context.Context, c KubeConfig, token []byte, namespace string) (uuid.UUID, error) {

@@ -52,8 +52,8 @@ func TestBindingOwnershipAndConfigVersions(t *testing.T) {
 			}
 			target := credential.DeploymentTarget{Name: name, Kind: "kubernetes", EnvironmentID: env.ID, KubeConfig: credential.KubeConfig{Endpoint: server.URL, Namespace: "sandbox", CAPEM: ca}}
 			require.NoError(t, store.WriteTarget(ctx, f.teamID, uuid.Nil, target, "binding-token"))
-			_, targets, err := store.DeliveryCatalogue(ctx, f.teamID)
-			require.NoError(t, err)
+			var targets []credential.DeploymentTarget
+			require.NoError(t, f.db.Where("team_id=?", f.teamID).Find(&targets).Error)
 			for _, item := range targets {
 				if item.Name == name {
 					return ConfigureBinding{TeamID: f.teamID, Setup: delivery.Setup{ApplicationID: app.ID, AppVersion: 1, EnvironmentID: uuid.MustParse(env.ID), TargetID: uuid.MustParse(item.ID), TargetVersion: item.Version, Resources: delivery.Resources{Replicas: 2, CPUMilli: 250, MemoryMi: 512}}}
@@ -64,10 +64,10 @@ func TestBindingOwnershipAndConfigVersions(t *testing.T) {
 		return ConfigureBinding{}
 	}
 	in := setup("qa", "test")
-	identity, err := store.TargetIdentity(ctx, f.teamID, in.Setup)
-	require.NoError(t, err)
-	require.Equal(t, namespaces["kube-system"], identity.ClusterUID)
-	require.Equal(t, namespaces["sandbox"], identity.NamespaceUID)
+	// Pre-R5 targets remain historical data; a stored team token cannot authorize a read.
+	_, err = store.TargetIdentity(ctx, f.teamID, in.Setup)
+	require.ErrorIs(t, err, delivery.ErrConflict)
+	identity := delivery.Identity{ClusterUID: namespaces["kube-system"], NamespaceUID: namespaces["sandbox"], Namespace: "sandbox"}
 	_, err = store.TargetIdentity(ctx, uuid.New(), in.Setup)
 	require.Error(t, err)
 	_, err = f.service.ConfigureBinding(ctx, f.owner, "developer", in, identity)

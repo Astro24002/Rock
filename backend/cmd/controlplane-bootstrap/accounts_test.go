@@ -43,12 +43,12 @@ func TestBuiltinAdministrator(t *testing.T) {
 	accounts := account.Service{Store: repo, Clock: testkit.FixedClock{Time: time.Now().UTC()}}
 	credential, err := repo.FindLoginCredential(ctx, account.DefaultAdminEmail)
 	require.NoError(t, err)
-	require.Equal(t, account.DefaultAdminHash, credential.PasswordHash)
+	require.Equal(t, account.DefaultInitialHash, credential.PasswordHash)
 	require.Equal(t, "admin", credential.User.ResourceUsername)
 	_, err = repo.FindEffectivePlatformAdmin(ctx, credential.User.ID, time.Now().UTC())
 	require.NoError(t, err)
 	// Use a test-only initial password to exercise login without copying the shipped credential.
-	initial, next := "first-test-password", "second-test-password"
+	initial, next := "first-test-password", "second-test-password1"
 	hash, err := account.HashPassword(initial)
 	require.NoError(t, err)
 	require.NoError(t, db.Table("login_accounts").Where("user_id = ?", credential.User.ID.String()).Update("password_hash", "initial:"+hash).Error)

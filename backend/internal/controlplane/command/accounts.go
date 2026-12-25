@@ -2,13 +2,11 @@ package command
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"errors"
-	"regexp"
 	"strings"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 	"rock/internal/controlplane/account"
 	"rock/internal/controlplane/identity"
 	"rock/internal/controlplane/operation"
@@ -18,59 +16,36 @@ import (
 )
 
 type CreateUser struct {
-	TeamID           uuid.UUID `json:"team_id"`
-	Role             team.Role `json:"role"`
-	Email            string    `json:"email"`
-	DisplayName      string    `json:"display_name"`
-	ResourceUsername string    `json:"resource_username"`
-	Password         string    `json:"-"`
-}
-
-var resourceUsernamePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`)
-
-type userCreationAudit struct {
-	TeamID             uuid.UUID `json:"team_id"`
-	Role               team.Role `json:"role"`
-	Email              string    `json:"email"`
-	DisplayName        string    `json:"display_name"`
-	ResourceUsername   string    `json:"resource_username"`
-	PasswordCommitment string    `json:"password_commitment"`
+	TeamID      uuid.UUID `json:"team_id"`
+	Role        team.Role `json:"role"`
+	Email       string    `json:"email"`
+	DisplayName string    `json:"display_name"`
 }
 
 func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input CreateUser) (operation.Operation, error) {
 	if err := requireKey(key); err != nil {
 		return operation.Operation{}, err
 	}
+	input.DisplayName = strings.TrimSpace(input.DisplayName)
+	if input.DisplayName == "" {
+		input.DisplayName, _, _ = strings.Cut(strings.TrimSpace(input.Email), "@")
+	}
 	var err error
 	input.Email, err = account.NormalizeEmail(input.Email)
-	input.DisplayName = strings.TrimSpace(input.DisplayName)
-	input.ResourceUsername = strings.TrimSpace(input.ResourceUsername)
-	if err != nil || input.Email == account.DefaultAdminEmail || input.DisplayName == "" || len(input.DisplayName) > 200 || (input.ResourceUsername != "" && !resourceUsernamePattern.MatchString(input.ResourceUsername)) || len(input.Password) < account.MinPasswordBytes || len(input.Password) > account.MaxPasswordBytes {
+	if err != nil || input.Email == account.DefaultAdminEmail || input.DisplayName == "" || len(input.DisplayName) > 200 {
 		return operation.Operation{}, ErrInvalidCommand
 	}
 	if err := s.authorizer.RequirePlatformAdmin(ctx, actor); err != nil {
 		return operation.Operation{}, err
 	}
-	if input.TeamID == uuid.Nil || !input.Role.Valid() {
+	if input.TeamID == uuid.Nil && input.Role != "" || input.TeamID != uuid.Nil && !input.Role.Valid() {
 		return operation.Operation{}, ErrInvalidCommand
 	}
-	audit := userCreationAudit{TeamID: input.TeamID, Role: input.Role, Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername}
-	contextData, _ := json.Marshal(struct {
-		Actor uuid.UUID
-		Email string
-	}{actor.UserID, input.Email})
-	audit.PasswordCommitment, err = s.credentialVault.Commitment(contextData, input.Password)
+	payload, err := CanonicalPayload(input)
 	if err != nil {
 		return operation.Operation{}, err
 	}
-	payload, hash, err := payloadAndHash(audit)
-	if err != nil {
-		return operation.Operation{}, err
-	}
-	passwordHash, err := account.HashPassword(input.Password)
-	if err != nil {
-		return operation.Operation{}, ErrInvalidCommand
-	}
+	hash := sha256.Sum256(payload)
 	now := s.clock.Now().UTC()
 	op := newOperation(actor, operation.TypeUserCreate, key, payload, hash, nil, nil, now)
 	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
@@ -84,35 +59,32 @@ func (s *Service) CreateUser(ctx context.Context, actor Actor, key string, input
 		_, err = prepareEnvironmentCommand(ctx, tx, actor, uuid.Nil, op.ID, now)
 		return err
 	}, func(tx persistence.CommandStore) error {
-		target, err := tx.FindTeam(ctx, input.TeamID)
-		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (target.Platform || target.Status != team.TeamStatusActive)) {
-			return ErrInvalidCommand
-		}
-		if err != nil {
-			return err
-		}
-		store, ok := tx.(interface {
-			CreateLoginUser(context.Context, identity.User, string) error
-		})
+		store, ok := tx.(*persistence.Repository)
 		if !ok {
 			return errors.New("account store unavailable")
 		}
-		username := input.ResourceUsername
-		if username == "" {
-			username = identity.ResourceUsernameForID(op.ID)
+		if err := store.CheckAccountCreation(ctx, actor.UserID, input.TeamID, now); err != nil {
+			return err
 		}
-		user := identity.User{ID: op.ID, Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: username, Status: identity.UserStatusActive, ProfileVersion: 1, CreatedAt: now, UpdatedAt: now}
-		if err := store.CreateLoginUser(ctx, user, passwordHash); err != nil {
+		user := identity.User{ID: op.ID, Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: identity.ResourceUsernameForID(op.ID), Status: identity.UserStatusActive, ProfileVersion: 1, CreatedAt: now, UpdatedAt: now}
+		if err := store.CreateLoginUser(ctx, user, account.DefaultInitialHash); err != nil {
 			if errors.Is(err, account.ErrEmailExists) {
 				return expected("ACCOUNT_EXISTS", err)
 			}
 			return err
 		}
-		member := team.Membership{ID: uuid.New(), TeamID: target.ID, UserID: user.ID, Role: input.Role, Status: team.MembershipStatusActive, EffectiveAt: now, Source: "account-create", Version: 1, CreatedAt: now, UpdatedAt: now}
-		if err := tx.CreateMembership(ctx, member); err != nil {
+		var teamID *uuid.UUID
+		if input.TeamID != uuid.Nil {
+			teamID = &input.TeamID
+			member := team.Membership{ID: uuid.New(), TeamID: input.TeamID, UserID: user.ID, Role: input.Role, Status: team.MembershipStatusActive, EffectiveAt: now, Source: "account-create", Version: 1, CreatedAt: now, UpdatedAt: now}
+			if err := tx.CreateMembership(ctx, member); err != nil {
+				return err
+			}
+		}
+		if err := store.AccountCreated(ctx, actor.UserID, user.ID, now); err != nil {
 			return err
 		}
-		if err := tx.UpdateOperationTargets(ctx, op.ID, &target.ID, &user.ID, now); err != nil {
+		if err := tx.UpdateOperationTargets(ctx, op.ID, teamID, &user.ID, now); err != nil {
 			return err
 		}
 		if err := tx.CreateOutbox(ctx, newOutbox(op.ID, outbox.EventUserCreated, outbox.AggregateTypeUser, user.ID, now)); err != nil {

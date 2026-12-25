@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import Identity from './Identity.vue'
+import { loadBranding } from './branding'
 
 const legacy = new Map([
   ['projects-section', '/projects'], ['workspaces-section', '/workspaces'],
@@ -14,5 +15,6 @@ if (destination) {
   location.replace(destination)
 } else {
   if (location.pathname !== '/login') history.replaceState(null, '', '/login')
+  loadBranding()
   createApp(Identity).mount('#identity')
 }

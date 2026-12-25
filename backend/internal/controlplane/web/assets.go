@@ -60,9 +60,9 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	}
 	router.GET("/navigation.js", serve("navigation.js", "text/javascript; charset=utf-8"))
 	router.GET("/accounts.js", serve("accounts.js", "text/javascript; charset=utf-8"))
+	router.GET("/account-devices.js", serve("account-devices.js", "text/javascript; charset=utf-8"))
 	router.GET("/deployment-keys.js", serve("deployment-keys.js", "text/javascript; charset=utf-8"))
 	router.GET("/team-administration.js", serve("team-administration.js", "text/javascript; charset=utf-8"))
-	router.GET("/team-delivery.js", serve("team-delivery.js", "text/javascript; charset=utf-8"))
 	router.GET("/yaml-browser.js", serve("yaml-browser.js", "text/javascript; charset=utf-8"))
 	router.GET("/yaml-LICENSE.txt", serve("yaml-LICENSE.txt", "text/plain; charset=utf-8"))
 	router.GET("/workflow-manifest.js", serve("workflow-manifest.js", "text/javascript; charset=utf-8"))
@@ -79,7 +79,7 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/artifact-catalog.js", serve("artifact-catalog.js", "text/javascript; charset=utf-8"))
 	router.GET("/applications.js", serve("applications.js", "text/javascript; charset=utf-8"))
 	router.GET("/runtime.js", serve("runtime.js", "text/javascript; charset=utf-8"))
-	for _, name := range []string{"discovery", "telemetry"} {
+	for _, name := range []string{"discovery", "telemetry", "team-lifecycle", "platform-environments", "platform-settings", "platform-status", "platform-audit"} {
 		router.GET("/"+name+".js", serve(name+".js", "text/javascript; charset=utf-8"))
 		router.GET("/"+name+".css", serve(name+".css", "text/css; charset=utf-8"))
 	}
@@ -89,7 +89,6 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/system-argo.js", serve("system-argo.js", "text/javascript; charset=utf-8"))
 	router.GET("/project-quotas.js", serve("project-quotas.js", "text/javascript; charset=utf-8"))
 	router.GET("/history-settings.js", serve("history-settings.js", "text/javascript; charset=utf-8"))
-	router.GET("/namespace-grants.js", serve("namespace-grants.js", "text/javascript; charset=utf-8"))
 	router.GET("/environment-registry.js", serve("environment-registry.js", "text/javascript; charset=utf-8"))
 	router.GET("/styles.css", serve("styles.css", "text/css; charset=utf-8"))
 	router.GET("/open-sans-latin.woff2", serve("open-sans-latin.woff2", "font/woff2"))

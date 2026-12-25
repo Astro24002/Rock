@@ -28,7 +28,7 @@ var (
 	ErrPasswordChangeRequired = errors.New("initial password must be changed")
 )
 
-const SessionLifetime = 8 * time.Hour
+const SessionLifetime = 24 * time.Hour
 const MinPasswordBytes = 6
 const MaxPasswordBytes = 72
 
@@ -36,7 +36,7 @@ const DefaultAdminEmail = "admin@rock.invalid"
 
 // The initial credential is not a usable bcrypt hash on older servers either.
 const initialPrefix = "initial:"
-const DefaultAdminHash = initialPrefix + "$2y$10$PpS6GWhZGEQZ9ZvpdGALPuGJzZ5XI1fLfSKQi8Rl34xPoYLBz63V."
+const DefaultInitialHash = initialPrefix + "$2y$10$PpS6GWhZGEQZ9ZvpdGALPuGJzZ5XI1fLfSKQi8Rl34xPoYLBz63V."
 
 func ValidateOrigin(origin string) error {
 	if origin == "" {
@@ -71,7 +71,7 @@ type Credential struct {
 type Session struct {
 	ID                uuid.UUID
 	UserID            uuid.UUID
-	Hash              [32]byte
+	Hash              [32]byte `json:"-"`
 	CredentialVersion int
 	CreatedAt         time.Time
 	ExpiresAt         time.Time
@@ -100,6 +100,8 @@ func NormalizeEmail(email string) (string, error) {
 	return email, nil
 }
 
+// HashPassword also serves existing provisioning tools. User-facing writes
+// must apply the current SecurityPolicy before hashing.
 func HashPassword(password string) (string, error) {
 	if !utf8.ValidString(password) || len(password) < MinPasswordBytes || len(password) > MaxPasswordBytes {
 		return "", ErrInvalidInput
@@ -126,8 +128,12 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, s
 		email = DefaultAdminEmail
 	}
 	normalized, err := NormalizeEmail(email)
-	if err != nil || len(password) > MaxPasswordBytes {
+	if err != nil {
 		return Session{}, "", ErrInvalidCredentials
+	}
+	policy, err := Security(ctx, s.Store)
+	if err != nil {
+		return Session{}, "", err
 	}
 	credential, err := s.Store.FindLoginCredential(ctx, normalized)
 	if err != nil && !errors.Is(err, ErrInvalidCredentials) {
@@ -138,14 +144,20 @@ func (s *Service) Login(ctx context.Context, email, password string) (Session, s
 	if hash == "" {
 		hash = "$2a$10$7EqJtq98hPqEX7fNZaFWoO5NYe8qoL3HnJvWM7uMFpM.KpJm/3c1y"
 	}
-	valid := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-	if err != nil || !valid || !credential.User.IsActive() || (alias && (credential.User.Email != DefaultAdminEmail || credential.User.ResourceUsername != "admin")) {
+	valid := len(password) <= MaxPasswordBytes && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	valid = valid && err == nil && credential.User.IsActive() && (!alias || credential.User.Email == DefaultAdminEmail && credential.User.ResourceUsername == "admin")
+	if store, ok := s.Store.(LoginStore); ok {
+		if err := store.RecordLoginAttempt(ctx, credential.User.ID, credential.Version, valid, policy, s.Clock.Now().UTC()); err != nil {
+			return Session{}, "", err
+		}
+	}
+	if !valid {
 		return Session{}, "", ErrInvalidCredentials
 	}
 	if initial {
 		return Session{}, "", &InitialLogin{credential.User.ID, normalized, credential.Version}
 	}
-	return s.startSession(ctx, credential)
+	return s.startSession(ctx, credential, policy, "", nil)
 }
 
 func (s *Service) CompleteInitialLogin(ctx context.Context, proof *InitialLogin, next string) (Session, string, error) {
@@ -163,26 +175,47 @@ func (s *Service) CompleteInitialLogin(ctx context.Context, proof *InitialLogin,
 	if !errors.Is(bcrypt.CompareHashAndPassword([]byte(hash), []byte(next)), bcrypt.ErrMismatchedHashAndPassword) {
 		return Session{}, "", ErrInvalidInput
 	}
+	return s.replacePassword(ctx, credential, next, nil)
+}
+
+func (s *Service) replacePassword(ctx context.Context, credential Credential, next string, current *[32]byte) (Session, string, error) {
+	policy, err := Security(ctx, s.Store)
+	if err != nil {
+		return Session{}, "", err
+	}
+	if err := policy.ValidatePassword(next); err != nil {
+		return Session{}, "", err
+	}
 	replacement, err := HashPassword(next)
 	if err != nil {
 		return Session{}, "", err
 	}
-	// Competing first logins may verify the password, but only one can advance its version.
-	if err := s.Store.ChangeLoginPassword(ctx, proof.id, proof.version, replacement, s.Clock.Now().UTC()); err != nil {
-		return Session{}, "", err
-	}
-	credential.Version++
-	return s.startSession(ctx, credential)
+	return s.startSession(ctx, credential, policy, replacement, current)
 }
 
-func (s *Service) startSession(ctx context.Context, credential Credential) (Session, string, error) {
+func (s *Service) startSession(ctx context.Context, credential Credential, policy SecurityPolicy, replacement string, current *[32]byte) (Session, string, error) {
 	var secret [32]byte
 	if _, err := rand.Read(secret[:]); err != nil {
 		return Session{}, "", err
 	}
 	raw := base64.RawURLEncoding.EncodeToString(secret[:])
 	now := s.Clock.Now().UTC()
-	value := Session{ID: uuid.New(), UserID: credential.User.ID, Hash: HashSession(raw), CredentialVersion: credential.Version, CreatedAt: now, ExpiresAt: now.Add(SessionLifetime)}
+	value := Session{ID: uuid.New(), UserID: credential.User.ID, Hash: HashSession(raw), CredentialVersion: credential.Version, CreatedAt: now, ExpiresAt: now.Add(time.Duration(policy.SessionHours) * time.Hour)}
+	if replacement != "" {
+		value.CredentialVersion++
+		if store, ok := s.Store.(LoginStore); ok {
+			if err := store.RotatePassword(ctx, value, replacement, current); err != nil {
+				return Session{}, "", err
+			}
+			return value, raw, nil
+		}
+		if current != nil {
+			return Session{}, "", ErrInvalidSession
+		}
+		if err := s.Store.ChangeLoginPassword(ctx, value.UserID, credential.Version, replacement, now); err != nil {
+			return Session{}, "", err
+		}
+	}
 	if err := s.Store.SaveBrowserSession(ctx, value); err != nil {
 		return Session{}, "", err
 	}
@@ -216,14 +249,14 @@ func (s *Service) VerifyPassword(ctx context.Context, user identity.User, curren
 	return credential.Version, nil
 }
 
-func (s *Service) ChangePassword(ctx context.Context, user identity.User, current, next string) error {
+func (s *Service) ChangePassword(ctx context.Context, user identity.User, current, next, raw string) (Session, string, error) {
 	version, err := s.VerifyPassword(ctx, user, current)
 	if err != nil {
-		return err
+		return Session{}, "", err
 	}
-	hash, err := HashPassword(next)
-	if err != nil {
-		return err
+	if current == next {
+		return Session{}, "", ErrInvalidInput
 	}
-	return s.Store.ChangeLoginPassword(ctx, user.ID, version, hash, s.Clock.Now().UTC())
+	old := HashSession(raw)
+	return s.replacePassword(ctx, Credential{User: user, Version: version}, next, &old)
 }

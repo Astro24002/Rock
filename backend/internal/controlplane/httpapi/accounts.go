@@ -45,17 +45,18 @@ func requireBrowserMutation(c *gin.Context, origin string) bool {
 	return true
 }
 
-func (h handlers) browserCookie(c *gin.Context, raw string, clear bool) {
+func (h handlers) browserCookie(c *gin.Context, raw string, lifetime time.Duration) {
 	// Behind TLS termination the browser's HTTPS origin can only tighten cookie policy.
 	secure := c.Request.TLS != nil || strings.HasPrefix(h.publicOrigin, "https://") || strings.HasPrefix(c.GetHeader("Origin"), "https://")
-	cookie := &http.Cookie{Name: browserCookie, Value: raw, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: int(account.SessionLifetime.Seconds())}
-	if clear {
+	cookie := &http.Cookie{Name: browserCookie, Value: raw, Path: "/", HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode, MaxAge: int(lifetime.Seconds())}
+	if raw == "" {
 		cookie.MaxAge = -1
 		cookie.Expires = time.Unix(1, 0)
 	}
 	http.SetCookie(c.Writer, cookie)
 }
 func (h *loginHandlers) loginInput(c *gin.Context, input any) bool {
+	c.Request = c.Request.WithContext(accountContext(c))
 	c.Header("Cache-Control", "no-store")
 	if h.accounts == nil {
 		writeError(c, 503, "LOGIN_UNAVAILABLE", "login is unavailable")
@@ -84,6 +85,7 @@ func (h *loginHandlers) login(c *gin.Context) {
 	input.Password = ""
 	var proof *account.InitialLogin
 	if errors.As(err, &proof) {
+		c.Set(contextErrorCode, "PASSWORD_CHANGE_REQUIRED")
 		h.challenge(c, initialChange{proof: proof, expires: h.accounts.Clock.Now().Add(5 * time.Minute), attempts: 5}, "PASSWORD_CHANGE_REQUIRED")
 		return
 	}
@@ -91,6 +93,10 @@ func (h *loginHandlers) login(c *gin.Context) {
 }
 
 func (h handlers) finishLogin(c *gin.Context, value account.Session, raw string, err error) {
+	if errors.Is(err, account.ErrPolicyUnavailable) {
+		accountError(c, err)
+		return
+	}
 	if errors.Is(err, account.ErrInvalidCredentials) {
 		writeError(c, 401, "INVALID_CREDENTIALS", "email or password is incorrect")
 		return
@@ -105,7 +111,7 @@ func (h handlers) finishLogin(c *gin.Context, value account.Session, raw string,
 			return
 		}
 	}
-	h.browserCookie(c, raw, false)
+	h.browserCookie(c, raw, value.ExpiresAt.Sub(value.CreatedAt))
 	writeSuccess(c, 200, gin.H{"session_id": value.ID, "expires_at": value.ExpiresAt})
 }
 
@@ -159,13 +165,13 @@ func (h handlers) logout(c *gin.Context) {
 	}
 	if h.accounts != nil {
 		if raw, err := c.Cookie(browserCookie); err == nil {
-			if err := h.accounts.Store.DeleteBrowserSession(c.Request.Context(), account.HashSession(raw)); err != nil {
+			if err := h.accounts.Store.DeleteBrowserSession(accountContext(c), account.HashSession(raw)); err != nil {
 				writeError(c, 500, "INTERNAL_ERROR", "internal server error")
 				return
 			}
 		}
 	}
-	h.browserCookie(c, "", true)
+	h.browserCookie(c, "", 0)
 	writeSuccess(c, 200, gin.H{"logged_out": true})
 }
 func (h handlers) changePassword(c *gin.Context) {
@@ -183,22 +189,19 @@ func (h handlers) changePassword(c *gin.Context) {
 		writeError(c, 400, "INVALID_COMMAND", "invalid password input")
 		return
 	}
-	err := h.accounts.ChangePassword(c.Request.Context(), sessionFrom(c).User, input.Current, input.Next)
+	old, _ := c.Cookie(browserCookie)
+	value, raw, err := h.accounts.ChangePassword(accountContext(c), sessionFrom(c).User, input.Current, input.Next, old)
 	input.Current, input.Next = "", ""
 	if errors.Is(err, account.ErrInvalidCredentials) {
 		writeError(c, 401, "INVALID_CREDENTIALS", "current password is incorrect")
 		return
 	}
-	if errors.Is(err, account.ErrInvalidInput) {
-		writeError(c, 400, "INVALID_COMMAND", "password must contain 6 to 72 bytes")
-		return
-	}
 	if err != nil {
-		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
+		accountError(c, err)
 		return
 	}
-	h.browserCookie(c, "", true)
-	writeSuccess(c, 200, gin.H{"login_required": true})
+	h.browserCookie(c, raw, value.ExpiresAt.Sub(value.CreatedAt))
+	writeSuccess(c, 200, gin.H{"login_required": false, "session_id": value.ID, "expires_at": value.ExpiresAt})
 }
 func (h handlers) requirePlatformAdmin(c *gin.Context) {
 	allowed, err := hasActivePlatformAdmin(c.Request.Context(), sessionFrom(c).User.ID, h.platformRoles, h.clock)
@@ -246,7 +249,21 @@ func (h handlers) listAccountUsers(c *gin.Context) {
 		writeError(c, 400, "INVALID_COMMAND", "query is too long")
 		return
 	}
-	values, err := h.accountDirectory.ListAccountUsers(c.Request.Context(), query, offset, h.clock.Now().UTC())
+	role, status := c.Query("role"), c.Query("status")
+	if role != "" && role != "platform_admin" && role != "user" || status != "" && status != "active" && status != "disabled" && status != "suspended" {
+		accountError(c, account.ErrInvalidInput)
+		return
+	}
+	var values []persistence.AccountUser
+	var err error
+	if repo, ok := h.accountDirectory.(*persistence.Repository); ok {
+		values, err = repo.FilterAccountUsers(c.Request.Context(), query, role, status, offset, h.clock.Now().UTC())
+	} else if role == "" && status == "" {
+		values, err = h.accountDirectory.ListAccountUsers(c.Request.Context(), query, offset, h.clock.Now().UTC())
+	} else {
+		accountError(c, account.ErrPolicyUnavailable)
+		return
+	}
 	if err != nil {
 		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
 		return
@@ -258,7 +275,12 @@ func (h handlers) listAccountUsers(c *gin.Context) {
 	if values == nil {
 		values = []persistence.AccountUser{}
 	}
-	writeSuccess(c, 200, gin.H{"items": values, "has_more": more, "offset": offset})
+	policy, err := account.Security(c.Request.Context(), h.accountDirectory)
+	if err != nil {
+		accountError(c, err)
+		return
+	}
+	writeSuccess(c, 200, gin.H{"items": values, "has_more": more, "offset": offset, "min_password_length": policy.MinPasswordLength})
 }
 func (h handlers) listAccountTeams(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
@@ -269,7 +291,7 @@ func (h handlers) listAccountTeams(c *gin.Context) {
 	}
 	result := make([]gin.H, 0, len(values))
 	for _, value := range values {
-		result = append(result, gin.H{"id": value.ID, "name": value.Name, "slug": value.Slug})
+		result = append(result, gin.H{"id": value.ID, "name": value.Name, "slug": value.Slug, "status": value.Status, "version": value.ConfigVersion, "note": value.Note})
 	}
 	writeSuccess(c, 200, result)
 }
@@ -297,13 +319,11 @@ func (h handlers) createAccountUser(c *gin.Context) {
 		return
 	}
 	var input struct {
-		TeamID           uuid.UUID   `json:"team_id"`
-		Roles            []team.Role `json:"roles"`
-		Role             team.Role   `json:"role"`
-		Email            string      `json:"email"`
-		DisplayName      string      `json:"display_name"`
-		ResourceUsername string      `json:"resource_username"`
-		Password         string      `json:"password"`
+		TeamID      uuid.UUID   `json:"team_id"`
+		Roles       []team.Role `json:"roles"`
+		Role        team.Role   `json:"role"`
+		Email       string      `json:"email"`
+		DisplayName string      `json:"display_name"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 	if decodeCommand(c, &input) != nil {
@@ -314,13 +334,20 @@ func (h handlers) createAccountUser(c *gin.Context) {
 		writeError(c, 400, "INVALID_COMMAND", "specify roles only")
 		return
 	}
-	if input.Roles == nil {
+	if input.Roles == nil && input.Role != "" {
 		input.Roles = []team.Role{input.Role}
 	}
-	op, err := h.accountCommands.CreateUser(c.Request.Context(), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.CreateUser{TeamID: input.TeamID, Role: team.Roles(input.Roles...), Email: input.Email, DisplayName: input.DisplayName, ResourceUsername: input.ResourceUsername, Password: input.Password})
-	input.Password = ""
-	if errors.Is(err, account.ErrEmailExists) {
-		writeError(c, 409, "ACCOUNT_EXISTS", "email or resource username already exists")
+	if input.TeamID == uuid.Nil && len(input.Roles) > 0 || input.TeamID != uuid.Nil && !team.Roles(input.Roles...).Valid() {
+		accountError(c, account.ErrInvalidInput)
+		return
+	}
+	op, err := h.accountCommands.CreateUser(accountContext(c), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.CreateUser{TeamID: input.TeamID, Role: team.Roles(input.Roles...), Email: input.Email, DisplayName: input.DisplayName})
+	if errors.Is(err, account.ErrEmailExists) || op.ErrorCode == "ACCOUNT_EXISTS" {
+		writeError(c, 409, "ACCOUNT_EXISTS", "email already exists")
+		return
+	}
+	if errors.Is(err, account.ErrPolicyUnavailable) || errors.Is(err, account.ErrInvalidInput) || errors.Is(err, command.ErrInvalidCommand) || errors.Is(err, team.ErrPlatformRoleRequired) {
+		accountError(c, err)
 		return
 	}
 	if credentialCommandError(c, err) {

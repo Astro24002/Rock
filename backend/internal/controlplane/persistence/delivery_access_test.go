@@ -51,7 +51,9 @@ func TestEnvironmentProtection(t *testing.T) {
 	require.NoError(t, s.WriteTarget(ctx, tid, uuid.Nil, credential.DeploymentTarget{Kind: "compose", Name: "prod", EnvironmentID: prod.ID}, ""))
 	_, targets, err := s.DeliveryCatalogue(ctx, tid)
 	require.NoError(t, err)
-	target := targets[0]
+	require.Empty(t, targets, "legacy Compose targets must not be offered for deployment")
+	var target credential.DeploymentTarget
+	require.NoError(t, r.db.Where("team_id=? AND kind='compose'", tid).Take(&target).Error)
 	target.EnvironmentID = list()[2].ID
 	require.ErrorIs(t, s.WriteTarget(ctx, tid, uuid.MustParse(target.ID), target, ""), credential.ErrDeploymentConflict)
 }

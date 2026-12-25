@@ -74,7 +74,7 @@ func TestDeliveryTargetRedaction(t *testing.T) {
 	h := handlers{projectCIAccess: &deliveryAccessStub{}}
 	for _, role := range []team.Role{team.RoleRelease, team.Roles(team.RoleDeveloper, team.RoleRelease), team.RoleAdmin, team.Roles(team.RoleAdmin, team.RoleRelease)} {
 		c, w := deliveryContext(role, "GET", "")
-		h.teamDelivery("list")(c)
+		h.teamDelivery(c)
 		require.Equal(t, 200, w.Code)
 		var response struct {
 			Data struct {

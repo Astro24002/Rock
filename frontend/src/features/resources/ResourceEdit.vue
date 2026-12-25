@@ -41,6 +41,11 @@ onBeforeUnmount(()=>dialog.value?.close())
         </div>
       </div>
     </div>
+    <div v-if="edit.preview?.image_identity_risk" class="edit-warning edit-overwrite">
+      <strong>新镜像可能继承默认服务账号的权限</strong>
+      <span>Pod 未显式禁用令牌挂载。更换标签会让新版本在原有权限下运行。</span>
+      <label><input v-model="edit.preview.imageConfirmed" type="checkbox" :disabled="edit.busy" />我已核对镜像版本并确认权限风险</label>
+    </div>
     <div v-if="edit.preview?.managers?.length" class="edit-warning edit-overwrite">
       <strong>本次修改可能被覆盖</strong>
       <span>管理标记：{{ edit.preview.managers.map(m=>m==='ownerReferences'?'上级资源（ownerReferences）':m).join('、') }}</span>
@@ -50,7 +55,7 @@ onBeforeUnmount(()=>dialog.value?.close())
     <footer>
       <span class="edit-ok"><CheckCircle2 :size="16" />预检通过 · {{ rows.length }} 项变更 · 5 min 内有效</span>
       <button class="button" :disabled="edit.busy" @click="back">返回修改</button>
-      <button class="button primary" :disabled="edit.busy || !rows.length || !!edit.preview?.managers?.length && !edit.preview.acknowledged" @click="$emit('save')">{{ edit.busy?'保存中…':'确认保存' }}</button>
+      <button class="button primary" :disabled="edit.busy || !rows.length || !!edit.preview?.managers?.length && !edit.preview.acknowledged || edit.preview?.image_identity_risk && !edit.preview.imageConfirmed" @click="$emit('save')">{{ edit.busy?'保存中…':'确认保存' }}</button>
     </footer>
   </dialog>
 </template>

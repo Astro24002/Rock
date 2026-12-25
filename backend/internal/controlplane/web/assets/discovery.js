@@ -126,8 +126,8 @@
       return;
     }
     if (!targets.length) {
-      const link = text('a', '部署连接');
-      link.href = '/team/deployments';
+      const link = text('a', '环境管理');
+      link.href = '/team/environments';
       const empty = notice('暂无 Kubernetes 目标。');
       empty.append(link);
       view.targets.replaceChildren(empty);
@@ -137,7 +137,7 @@
     select.add(new Option('请选择目标', ''));
     for (const t of targets) {
       const env = Array.isArray(data.environments) && data.environments.find(e => e?.id === t.environment_id);
-      select.add(new Option([env?.name, t.name, t.namespace].filter(Boolean).join(' / '), t.id));
+      select.add(new Option([...new Set([env?.name, t.name, t.namespace].filter(Boolean))].join(' / '), t.id));
     }
     const preview = action('只读预览', () => {
       const target = targets.find(t => t.id === select.value);

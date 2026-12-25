@@ -15,24 +15,29 @@ import (
 )
 
 type loginAccountRow struct {
-	UserID       string    `gorm:"type:char(36);primaryKey"`
-	PasswordHash string    `gorm:"type:varchar(100);not null"`
-	Version      int       `gorm:"not null"`
-	CreatedAt    time.Time `gorm:"not null"`
-	UpdatedAt    time.Time `gorm:"not null"`
-	User         userRow   `gorm:"foreignKey:UserID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
+	FailedAttempts int `gorm:"not null;default:0"`
+	LockedUntil    *time.Time
+	UserID         string    `gorm:"type:char(36);primaryKey"`
+	PasswordHash   string    `gorm:"type:varchar(100);not null"`
+	Version        int       `gorm:"not null"`
+	CreatedAt      time.Time `gorm:"not null"`
+	UpdatedAt      time.Time `gorm:"not null"`
+	User           userRow   `gorm:"foreignKey:UserID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
 }
 
 func (loginAccountRow) TableName() string { return "login_accounts" }
 
 type browserSessionRow struct {
-	ID                string    `gorm:"type:char(36);primaryKey"`
-	UserID            string    `gorm:"type:char(36);not null;index"`
-	TokenHash         []byte    `gorm:"type:binary(32);not null;uniqueIndex"`
-	CredentialVersion int       `gorm:"not null"`
-	CreatedAt         time.Time `gorm:"not null"`
-	ExpiresAt         time.Time `gorm:"not null;index"`
-	User              userRow   `gorm:"foreignKey:UserID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
+	Device            string     `gorm:"type:varchar(100);not null;default:''"`
+	IP                string     `gorm:"type:varchar(45);not null;default:''"`
+	LastActiveAt      *time.Time `gorm:"index:idx_session_activity,priority:2"`
+	ID                string     `gorm:"type:char(36);primaryKey"`
+	UserID            string     `gorm:"type:char(36);not null;index;index:idx_session_activity,priority:1"`
+	TokenHash         []byte     `gorm:"type:binary(32);not null;uniqueIndex"`
+	CredentialVersion int        `gorm:"not null"`
+	CreatedAt         time.Time  `gorm:"not null"`
+	ExpiresAt         time.Time  `gorm:"not null;index"`
+	User              userRow    `gorm:"foreignKey:UserID;references:ID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
 }
 
 func (browserSessionRow) TableName() string { return "browser_sessions" }
@@ -83,18 +88,13 @@ func (r *Repository) EnsureLoginAccount(ctx context.Context, id uuid.UUID, hash 
 
 func (r *Repository) SaveBrowserSession(ctx context.Context, value account.Session) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var credential loginAccountRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Joins("JOIN users u ON u.id = login_accounts.user_id AND u.status = ?", identity.UserStatusActive).
-			Where("login_accounts.user_id = ? AND login_accounts.version = ?", value.UserID.String(), value.CredentialVersion).Take(&credential).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return account.ErrInvalidCredentials
-			}
+		if err := lockLogin(tx, value.UserID, value.CredentialVersion, value.CreatedAt); err != nil {
 			return err
 		}
-		if err := tx.Where("expires_at <= ?", value.CreatedAt).Delete(&browserSessionRow{}).Error; err != nil {
+		if err := tx.Where("user_id = ? AND expires_at <= ?", value.UserID.String(), value.CreatedAt).Delete(&browserSessionRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Create(&browserSessionRow{ID: value.ID.String(), UserID: value.UserID.String(), TokenHash: value.Hash[:], CredentialVersion: value.CredentialVersion, CreatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt}).Error
+		return insertSession(ctx, tx, value, "login")
 	})
 }
 
@@ -110,11 +110,30 @@ func (r *Repository) FindBrowserSession(ctx context.Context, hash [32]byte, now 
 	if err != nil {
 		return account.Session{}, err
 	}
+	cutoff := now.Add(-time.Minute)
+	if row.LastActiveAt == nil || !row.LastActiveAt.After(cutoff) {
+		if err := db.Model(&browserSessionRow{}).Where("id = ? AND (last_active_at IS NULL OR last_active_at <= ?)", row.ID, cutoff).UpdateColumn("last_active_at", now).Error; err != nil {
+			return account.Session{}, err
+		}
+	}
 	return account.Session{ID: uuid.MustParse(row.ID), UserID: uuid.MustParse(row.UserID), Hash: hash, CredentialVersion: row.CredentialVersion, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt}, nil
 }
 
 func (r *Repository) DeleteBrowserSession(ctx context.Context, hash [32]byte) error {
-	return r.db.WithContext(ctx).Where("token_hash = ?", hash[:]).Delete(&browserSessionRow{}).Error
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var row browserSessionRow
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("token_hash = ?", hash[:]).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.Delete(&row).Error; err != nil {
+			return err
+		}
+		return tx.Create(newAccountEvent(ctx, row.UserID, row.UserID, "logout", "succeeded", time.Now().UTC())).Error
+	})
 }
 func (r *Repository) ChangeLoginPassword(ctx context.Context, id uuid.UUID, version int, hash string, now time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -148,10 +167,11 @@ func (r *Repository) PlatformOverview(ctx context.Context, now time.Time) (Platf
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT
 			(SELECT COUNT(*) FROM users) AS users,
-			(SELECT COUNT(*) FROM teams WHERE platform_marker IS NULL) AS teams,
+			(SELECT COUNT(*) FROM teams WHERE platform_marker IS NULL AND deleted_at IS NULL) AS teams,
 			(SELECT COUNT(*) FROM projects) AS projects,
 			(SELECT COUNT(*) FROM applications) AS applications,
-			(SELECT COUNT(*) FROM team_delivery_environments) AS environments,
+			(SELECT COUNT(*) FROM team_delivery_environments
+			 WHERE deleted_at IS NULL AND status IN ('active','legacy')) AS environments,
 			ci.succeeded AS builds_succeeded, ci.failed AS builds_failed,
 			deploy.succeeded AS deployments_succeeded, deploy.failed AS deployments_failed
 		FROM (
@@ -167,37 +187,46 @@ func (r *Repository) PlatformOverview(ctx context.Context, now time.Time) (Platf
 }
 
 type AccountUser struct {
-	HasTeam          bool   `json:"has_team"`
-	ID               string `json:"id"`
-	Email            string `json:"email"`
-	DisplayName      string `json:"display_name"`
-	ResourceUsername string `json:"resource_username"`
-	Status           string `json:"status"`
-	CanLogin         bool   `json:"can_login"`
+	Version          int        `json:"version"`
+	PlatformAdmin    bool       `json:"platform_admin"`
+	LockedUntil      *time.Time `json:"locked_until,omitempty"`
+	HasTeam          bool       `json:"has_team"`
+	ID               string     `json:"id"`
+	Email            string     `json:"email"`
+	DisplayName      string     `json:"display_name"`
+	ResourceUsername string     `json:"resource_username"`
+	Status           string     `json:"status"`
+	CanLogin         bool       `json:"can_login"`
 }
 
 func (r *Repository) ListAccountUsers(ctx context.Context, query string, offset int, now time.Time) ([]AccountUser, error) {
+	return r.FilterAccountUsers(ctx, query, "", "", offset, now)
+}
+
+func (r *Repository) FilterAccountUsers(ctx context.Context, query, role, status string, offset int, now time.Time) ([]AccountUser, error) {
 	var result []AccountUser
-	active := activeMemberships(r.db.WithContext(ctx), now).Where("team_memberships.user_id = u.id")
-	db := r.db.WithContext(ctx).Table("users u").Select("u.id, u.email, u.display_name, u.resource_username, u.status, login_accounts.user_id IS NOT NULL AS can_login, EXISTS (?) AS has_team", active).Joins("LEFT JOIN login_accounts ON login_accounts.user_id = u.id")
+	db := r.accountUsers(ctx, now)
+	if status != "" {
+		db = db.Where("u.status = ?", status)
+	}
+	if role != "" {
+		db = db.Where("EXISTS (?) = ?", adminBinding(r.db.WithContext(ctx), now).Where("user_id = u.id"), role == "platform_admin")
+	}
 	if query != "" {
 		pattern := "%" + strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(query, "!", "!!"), "%", "!%"), "_", "!_") + "%"
 		db = db.Where("u.email LIKE ? ESCAPE '!' OR u.display_name LIKE ? ESCAPE '!'", pattern, pattern)
 	}
 	err := db.Order("u.created_at, u.id").Offset(offset).Limit(51).Scan(&result).Error
-	for i := range result {
-		result[i].CanLogin = result[i].CanLogin && result[i].Status == string(identity.UserStatusActive)
-	}
 	return result, err
 }
 func (r *Repository) ListAccountTeams(ctx context.Context) ([]team.Team, error) {
 	var rows []teamRow
-	if err := r.db.WithContext(ctx).Where("status = ? AND platform_marker IS NULL", "active").Order("created_at, id").Find(&rows).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("platform_marker IS NULL AND deleted_at IS NULL").Order("created_at, id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	result := make([]team.Team, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, team.Team{ID: uuid.MustParse(row.ID), Slug: row.Slug, Name: row.Name, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt})
+		result = append(result, team.Team{ID: uuid.MustParse(row.ID), Slug: row.Slug, Name: row.Name, Note: row.Note, Status: team.TeamStatus(row.Status), ConfigVersion: row.ConfigVersion, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt})
 	}
 	return result, nil
 }
@@ -217,7 +246,7 @@ type AccountMembership struct {
 
 func (r *Repository) ListAccountMemberships(ctx context.Context, teamID uuid.UUID) ([]AccountMembership, error) {
 	var result []AccountMembership
-	err := r.db.WithContext(ctx).Table("team_memberships m").Select("m.id, m.user_id, u.display_name, u.email, m.role, m.status, m.version, m.effective_at, m.expires_at").Joins("JOIN users u ON u.id = m.user_id").Where("m.team_id = ?", teamID.String()).Order("m.created_at DESC, m.id").Scan(&result).Error
+	err := r.db.WithContext(ctx).Table("team_memberships m").Select("m.id, m.user_id, u.display_name, u.email, m.role, m.status, m.version, m.effective_at, m.expires_at").Joins("JOIN users u ON u.id = m.user_id").Joins("JOIN teams t ON t.id = m.team_id AND t.platform_marker IS NULL AND t.deleted_at IS NULL").Where("m.team_id = ?", teamID.String()).Order("m.created_at DESC, m.id").Scan(&result).Error
 	for i := range result {
 		roles := team.Role(result[i].Role)
 		if !roles.Valid() {

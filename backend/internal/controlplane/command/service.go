@@ -108,7 +108,7 @@ func (s *Service) CreateTeam(ctx context.Context, actor Actor, idempotencyKey st
 	now := s.clock.Now().UTC()
 	op := newOperation(actor, operation.TypeTeamCreate, idempotencyKey, payload, hash, nil, nil, now)
 	return s.store.RunCommand(ctx, op, noPreparation, func(tx persistence.CommandStore) error {
-		created := team.Team{ID: uuid.New(), Slug: command.Slug, Name: command.Name, Status: team.TeamStatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now}
+		created := team.Team{ID: uuid.New(), Slug: command.Slug, Name: command.Name, Note: command.Note, Status: team.TeamStatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now}
 		if err := tx.CreateTeam(ctx, created); err != nil {
 			if errors.Is(err, persistence.ErrTeamSlugAlreadyExists) {
 				return expected(CodeTeamSlugAlreadyExists, ErrTeamSlugAlreadyExists)

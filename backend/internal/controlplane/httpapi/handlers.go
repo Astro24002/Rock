@@ -25,8 +25,6 @@ import (
 
 type handlers struct {
 	nativeResources                bool
-	headlampVisible                bool
-	headlampEnabled                bool
 	discoveryStore                 DiscoveryStore
 	telemetry                      TelemetryQueries
 	runtimeLogsEnabled             bool
@@ -75,15 +73,13 @@ type handlers struct {
 }
 
 type userDTO struct {
-	NativeResources      bool   `json:"native_resources,omitempty"`
-	Headlamp             bool   `json:"headlamp,omitempty"`
-	HeadlampUnconfigured bool   `json:"headlamp_unconfigured,omitempty"`
-	PlatformAdmin        bool   `json:"platform_admin"`
-	ID                   string `json:"id"`
-	Email                string `json:"email"`
-	DisplayName          string `json:"display_name"`
-	ResourceUsername     string `json:"resource_username"`
-	Status               string `json:"status"`
+	NativeResources  bool   `json:"native_resources,omitempty"`
+	PlatformAdmin    bool   `json:"platform_admin"`
+	ID               string `json:"id"`
+	Email            string `json:"email"`
+	DisplayName      string `json:"display_name"`
+	ResourceUsername string `json:"resource_username"`
+	Status           string `json:"status"`
 }
 
 type teamMembershipDTO struct {
@@ -127,11 +123,9 @@ func (h handlers) me(c *gin.Context) {
 		return
 	}
 	writeSuccess(c, http.StatusOK, userDTO{
-		NativeResources:      h.nativeResources,
-		Headlamp:             h.headlampVisible,
-		HeadlampUnconfigured: h.headlampVisible && !h.headlampEnabled,
-		PlatformAdmin:        admin,
-		ID:                   user.ID.String(), Email: user.Email, DisplayName: user.DisplayName, ResourceUsername: user.ResourceUsername, Status: string(user.Status),
+		NativeResources: h.nativeResources,
+		PlatformAdmin:   admin,
+		ID:              user.ID.String(), Email: user.Email, DisplayName: user.DisplayName, ResourceUsername: user.ResourceUsername, Status: string(user.Status),
 	})
 }
 
@@ -459,6 +453,7 @@ type revokeMembershipRequest struct {
 }
 
 func (h handlers) createTeam(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	var input command.CreateTeam
 	if decodeCommand(c, &input) != nil {
 		writeError(c, http.StatusBadRequest, "INVALID_COMMAND", "command is invalid")

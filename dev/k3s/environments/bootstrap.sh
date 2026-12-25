@@ -8,7 +8,12 @@ dir=dev/k3s/environments
 [[ $(kubectl get crd workflows.argoproj.io -o 'jsonpath={.metadata.labels.rock\.dev/purpose}') == local-k3s-development ]]
 manifest=.local/k3s/argo/namespace-install.yaml
 printf '%s  %s\n' e8bec874f49963a5e22ab6d0613eab0493f06f0e76bac63d52938d4a7102fcb8 "$manifest" | sha256sum -c -
-for ns in rock-local-cd rock-test rock-staging; do
+targets=(rock-test rock-staging)
+if [[ $# != 0 ]]; then
+  [[ $# == 1 && $1 == staging-r5 ]]
+  targets=(rock-staging-r5)
+fi
+for ns in rock-local-cd "${targets[@]}"; do
   if [[ -z $(kubectl get ns "$ns" --ignore-not-found -o name) ]]; then
     kubectl create ns "$ns" --dry-run=client -o json |
       jq '.metadata.labels={"rock.dev/purpose":"local-release-checks","pod-security.kubernetes.io/enforce":"baseline"}' | kubectl create -f -
@@ -18,11 +23,13 @@ done
 
 # Reuse the pinned namespaced Argo manifest without granting ordinary CI submitters
 # the ability to select a Helm identity. Do not touch cluster resources or argo-server.
-kubectl create --dry-run=client -n rock-local-cd --validate=false -f "$manifest" -o json |
+if [[ $# == 0 ]]; then
+  kubectl create --dry-run=client -n rock-local-cd --validate=false -f "$manifest" -o json |
   jq -s '{apiVersion:"v1",kind:"List",items:map(select((.kind+"/"+.metadata.name) as $k |
     ["ServiceAccount/argo","Role/argo-role","RoleBinding/argo-binding","ConfigMap/workflow-controller-configmap","Deployment/workflow-controller"] | index($k)))} | select(.items|length==5)' |
   kubectl -n rock-local-cd apply -f -
-for ns in rock-test rock-staging; do
+fi
+for ns in "${targets[@]}"; do
   k() { kubectl -n "$ns" "$@"; }
   if [[ -z $(k get secret rock-mariadb-auth rock-secret --ignore-not-found -o name) ]]; then
     [[ -z $(k get pvc,deploy,sts -o name) ]]
@@ -34,7 +41,7 @@ for ns in rock-test rock-staging; do
           secret("rock-secret";{"credential-keyring.json":({active_key_id:"v1",keys:{v1:$key},idempotency_key:$idem}|tojson)})]}' | k create -f -
   fi
   k get secret rock-mariadb-auth rock-secret -o name
-  if [[ -z $(k get cm rock-resources --ignore-not-found -o name) ]]; then
+  if [[ $ns != rock-staging-r5 && -z $(k get cm rock-resources --ignore-not-found -o name) ]]; then
     k create configmap rock-resources --from-literal='namespaces.json=[]'
   fi
   k apply -f "$dir/target.yaml"
@@ -43,5 +50,7 @@ for ns in rock-test rock-staging; do
   cdctl create sa "$ns" --dry-run=client -o yaml | cdctl apply -f -
   cdctl create rolebinding "$ns" --role=workflow-executor --serviceaccount="rock-local-cd:$ns" --dry-run=client -o yaml | cdctl apply -f -
 done
-cdctl create role workflow-executor --resource=workflowtaskresults.argoproj.io --verb=create,patch --dry-run=client -o yaml | cdctl apply -f -
+if [[ $# == 0 ]]; then
+  cdctl create role workflow-executor --resource=workflowtaskresults.argoproj.io --verb=create,patch --dry-run=client -o yaml | cdctl apply -f -
+fi
 cdctl rollout status deploy/workflow-controller --timeout=100s

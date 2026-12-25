@@ -14,8 +14,14 @@ COPY backend/cmd/controlplane/ ./cmd/controlplane/
 COPY backend/cmd/controlplane-bootstrap/ ./cmd/controlplane-bootstrap/
 COPY backend/internal/ ./internal/
 COPY --from=web /web/dist/ ./internal/controlplane/web/dist/
+ARG ROCK_VERSION
+ARG ROCK_COMMIT
+ARG ROCK_BUILT_AT
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -trimpath -o /out/ ./cmd/controlplane ./cmd/controlplane-bootstrap
+    case "$ROCK_VERSION$ROCK_COMMIT$ROCK_BUILT_AT" in *[!a-zA-Z0-9.:+-]*) exit 1 ;; esac && \
+    CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-X rock/internal/controlplane/httpapi.platformVersion=$ROCK_VERSION -X rock/internal/controlplane/httpapi.platformCommit=$ROCK_COMMIT -X rock/internal/controlplane/httpapi.platformBuiltAt=$ROCK_BUILT_AT" \
+      -o /out/ ./cmd/controlplane ./cmd/controlplane-bootstrap
 
 FROM migrate/migrate:v4.18.3 AS migration
 FROM scratch
