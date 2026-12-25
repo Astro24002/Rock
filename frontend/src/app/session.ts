@@ -28,6 +28,7 @@ export const useSession = defineStore('session', () => {
   const error = ref('')
   const denied = ref(false)
   const projects = ref<Project[]>([])
+  const resourceView = shallowRef<() => object>()
   const admin = computed(() => !team.value?.platform && roles(team.value).includes('admin'))
   const canDevelop = computed(() => !team.value?.platform && roles(team.value).some(r => r === 'admin' || r === 'developer'))
   const canReadConfiguration = computed(() => canDevelop.value || !team.value?.platform && roles(team.value).includes('release_manager'))
@@ -42,6 +43,7 @@ export const useSession = defineStore('session', () => {
     scope.value = new AbortController()
     generation.value++
     projects.value = []
+    resourceView.value = undefined
     team.value = undefined
     error.value = ''
   }
@@ -82,6 +84,7 @@ export const useSession = defineStore('session', () => {
   function login(expired = false) {
     try {
       sessionStorage.removeItem(key())
+      sessionStorage.removeItem('rock.business-return.' + user.value?.id)
       if (expired) sessionStorage.setItem('rock.login.notice','session-expired')
     } catch { /* optional */ }
     reset()
@@ -98,6 +101,6 @@ export const useSession = defineStore('session', () => {
     const result = await api<Project[]>('/projects')
     if (!active.aborted) projects.value = result || []
   }
-  return {user, teams, team, error, denied, admin, publisher, canCreateResources:canDevelop, canReadSecrets:canDevelop, canReadConfiguration, projects, generation, signal,
+  return {user, teams, team, error, denied, admin, publisher, canCreateResources:canDevelop, canReadSecrets:canDevelop, canReadConfiguration, projects, generation, signal, resourceView,
     initialize, select, login, api, loadProjects, reset}
 })

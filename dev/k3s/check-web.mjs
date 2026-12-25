@@ -25,6 +25,7 @@ const routes = `/ /login /register /workbench /releases /applications /runtime /
   /environments /settings/models /settings/credentials /settings/ssh-keys /settings/identity
   /system/status /system/commands /system/requests /observability /team/discovery`.split(/\s+/)
 const resources = new Set()
+let platformWorkspace = false
 async function request(path, status, opts = {}) {
   const r = await fetch(base + path, {redirect:'error', signal:AbortSignal.timeout(10000), ...opts})
   assert.equal(r.status, status, `${mode}: ${path} returned ${r.status}, expected ${status}`)
@@ -38,6 +39,11 @@ for (const path of routes) {
   assert.equal(r.headers.get('referrer-policy'), 'no-referrer')
   assert.match(r.headers.get('content-security-policy'), /script-src 'self';.*frame-ancestors 'none'/)
   const html = await r.text()
+  // Older chart revisions in upgrade and rollback drills still use the tabbed admin page.
+  if (path === '/admin' && html.includes('id="platform-overview"')) {
+    platformWorkspace = true
+    routes.push('/admin/status')
+  }
   if (compareWeb) {
     const entry = entries.find(e => e.path === path.split('?')[0])?.entry
     compare({identity:'dist/index.html', console:'dist/console.html', legacy:'assets/index.html'}[entry], html)
@@ -127,7 +133,8 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
   }
   const browser = await chromium.launch({args})
   try {
-    const page = await browser.newPage({ viewport: {width: 1366, height: 768} })
+    const context = await browser.newContext({ viewport: {width: 1366, height: 768} })
+    const page = await context.newPage()
     page.setDefaultTimeout(20000)
     const failures = []
     const proxyAttempt = url => {
@@ -194,6 +201,25 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
     }
     const auth = (await page.context().cookies(origin)).find(c => c.name === 'rock_session')
     assert.ok(auth && auth.httpOnly && auth.sameSite === 'Strict' && auth.secure === tls)
+    if (platformWorkspace && me.platform_admin) {
+      await request('/v1/admin/overview', 401)
+      const overview = (await (await request('/v1/admin/overview', 200, {headers:{cookie}})).json()).data
+      assert.ok(overview.users >= 1 && overview.teams >= 1)
+      const platform = await context.newPage()
+      try {
+        await platform.goto(origin + '/admin')
+        await platform.locator('#overview-update').filter({hasText:'更新于'}).waitFor()
+        assert.equal(await platform.locator('#team-switch-trigger').isVisible(), false)
+        const counters = ['users','teams','projects','applications','environments']
+        if (await platform.locator('#delivery-activity').count()) counters.push('builds_succeeded_24h','builds_failed_24h','deployments_succeeded_24h','deployments_failed_24h')
+        for (const name of counters) {
+          assert.equal(Number((await platform.locator('[data-count="'+name+'"]').textContent()).replaceAll(',','')), overview[name])
+        }
+        await platform.locator('#platform-navigation a[href="/admin/status"]').click()
+        await platform.locator('#admin-ready-status').filter({hasText:'就绪'}).waitFor()
+        console.log('Platform: authenticated overview, counts and health OK')
+      } finally { await platform.close() }
+    }
     if (nativeNS) {
       if (process.env.ROCK_DRILL_ASSIGN === '1') {
         assert.match(nativeNS, /^rock-helm-drill-[a-z0-9]{5}$/)

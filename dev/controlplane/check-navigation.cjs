@@ -6,7 +6,7 @@ const local = process.env.ROCK_NAV_FIXTURE || path.resolve(__dirname, '../../.lo
 const offline = process.argv.includes('--preferences');
 const base = offline ? 'http://nav.test' : process.env.ROCK_CONSOLE_URL || 'http://127.0.0.1:8090';
 let password;
-const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environments', '/team/members', '/team/environments', '/team/discovery', '/runtime', '/observability', '/settings/models', '/settings/credentials', '/settings/ssh-keys', '/settings/identity', '/admin', '/admin/users', '/admin/teams', '/admin/settings', '/system/status', '/system/commands', '/system/requests'];
+const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environments', '/team/members', '/team/environments', '/team/discovery', '/runtime', '/observability', '/settings/models', '/settings/credentials', '/settings/ssh-keys', '/settings/identity', '/admin', '/admin/status', '/admin/users', '/admin/teams', '/admin/settings', '/system/status', '/system/commands', '/system/requests'];
 
 async function assertVisiblePage(page, route) {
   await page.waitForURL(base + route);
@@ -68,7 +68,7 @@ async function checkDesktop(page) {
   assert.ok((await tip.boundingBox()).x > 56);
   await page.setViewportSize({width:390,height:844});
   await page.click('#sidebar-toggle');
-  await page.locator('.nav-group-title').first().waitFor();
+  await page.locator('.nav-group-title:visible').first().waitFor();
   assert.equal(await button.isVisible(), false);
   await page.keyboard.press('Escape');
   await page.locator('#sidebar').waitFor({state:'hidden'});
@@ -222,17 +222,16 @@ async function checkPreferences(browser) {
     page.on('pageerror', error => errors.push(error.message));
     async function assertPage(route) {
       await assertVisiblePage(page, route);
-      if(route==='/admin')await page.locator('#admin-content').waitFor();
-      if(route.startsWith('/admin/'))await page.locator(route==='/admin/users'?'#accounts-content':route==='/admin/teams'?'#teams-content':'#system-config-content').waitFor();
+      if(route==='/admin/status')await page.locator('#admin-content').waitFor();
+      else if(route.startsWith('/admin/'))await page.locator(route==='/admin/users'?'#accounts-content':route==='/admin/teams'?'#teams-content':'#system-config-content').waitFor();
       assert.equal(await page.locator('h1:visible').count(), 1);
       if(route==='/settings/identity'){assert.equal(await page.locator('.side-link[aria-current="page"]').count(),0);assert.equal(await page.locator('#identity-link').getAttribute('aria-current'),'page');}
-      else if(route==='/admin'||route.startsWith('/admin/')){assert.equal(await page.locator('.side-link[aria-current="page"]').count(),0);assert.equal(await page.locator('.admin-tabs a[aria-current="page"]').getAttribute('href'),route);}
       else if(route==='/system/status')assert.equal(await page.locator('.side-link[href="/system/status"]').getAttribute('href'),route);
       else if(route.startsWith('/settings/')||route.startsWith('/system/'))assert.equal(await page.locator('.workspace-tabs:visible a[aria-current="page"]').getAttribute('href'),route);
       else assert.equal(await page.locator('.side-link[aria-current="page"]').getAttribute('href'), route);
       assert.equal(await page.title(), (await page.locator('h1:visible').innerText()) + ' · Rock');
       const inAdmin=route==='/admin'||route.startsWith('/admin/');
-      assert.equal(await page.locator('#team-switch-trigger').isVisible(), true);
+      assert.equal(await page.locator('#team-switch-trigger').isVisible(), !inAdmin);
       assert.equal(await page.locator('#sidebar-toggle').isVisible(),false);
       assert.equal(await page.locator('.topbar #account-menu-toggle').isVisible(),true);
       await page.locator('#account-display-name').filter({hasText:user.display_name}).waitFor();
@@ -245,7 +244,7 @@ async function checkPreferences(browser) {
         return document.querySelector('#team-switch-trigger').getBoundingClientRect().bottom <= sidebar.top &&
           (!active || (active.top >= sidebar.top && active.bottom <= sidebar.bottom + 1));
       }, null, {timeout: 3000});
-      assert.equal(await page.locator('#admin-top').isVisible(),inAdmin);
+      assert.equal(await page.locator('#platform-navigation').isVisible(),inAdmin);
       // The admin shell becomes visible before the asynchronous rows arrive.
       if (route === '/admin/users') {
         await page.locator('#open-create-account').waitFor();
@@ -317,14 +316,18 @@ async function checkPreferences(browser) {
         await page.locator('#identity-link').click();
         await page.locator(`.workspace-tabs a[href="${route}"]`).click();
       }
-      else if(route==='/system/status')await page.locator('.side-link[href="/system/status"]').click();
+      else if(route==='/system/status'){
+        await page.locator('#account-menu-toggle').click();
+        await page.locator('#return-workbench').click();
+        await page.locator('.side-link[href="/system/status"]:visible').click();
+      }
       else if(route.startsWith('/system/')){
         await page.locator('#account-menu-toggle').click();
         await page.locator('#debug-link').click();
         await page.locator(`.workspace-tabs a[href="${route}"]`).click();
       }
       else if(route==='/admin'){await page.locator('#account-menu-toggle').click();await page.locator('#admin-entry').click();}
-      else if(route.startsWith('/admin/'))await page.locator(`.admin-tabs a[href="${route}"]`).click();
+      else if(route.startsWith('/admin/'))await page.locator(`#platform-navigation a[href="${route}"]`).click();
       else await page.locator(`.side-link[href="${route}"]:visible`).click();
       await assertPage(route);
       if(route==='/workbench'){
@@ -339,13 +342,13 @@ async function checkPreferences(browser) {
         }
       }
       if(route==='/releases')await page.locator('#wb-releases .wb-row').waitFor();
-      if(route==='/admin'){assert.equal(await page.locator('.side-nav').isVisible(),true);const tabs=await page.locator('#admin-top .admin-tabs').boundingBox(),status=await page.locator('.admin-tabs a[href="/admin"]').boundingBox(),teams=await page.locator('.admin-tabs a[href="/admin/teams"]').boundingBox(),users=await page.locator('.admin-tabs a[href="/admin/users"]').boundingBox(),settings=await page.locator('.admin-tabs a[href="/admin/settings"]').boundingBox();assert.ok(status.x<teams.x&&teams.x<users.x&&users.x<settings.x);assert.ok(Math.abs((status.x+settings.x+settings.width)/2-(tabs.x+tabs.width/2))<2);await page.locator('#admin-health-status').filter({hasText:'在线'}).waitFor();await page.locator('#admin-ready-status').filter({hasText:'就绪'}).waitFor();await page.screenshot({path:local+'/admin-home-desktop.png'});await page.route('**/readyz',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":{"code":"TEST_UNAVAILABLE"}}'}));await page.locator('#refresh-admin-health').click();await page.locator('#admin-ready-status').filter({hasText:'未就绪'}).waitFor();await page.unroute('**/readyz');await page.locator('#refresh-admin-health').click();await page.locator('#admin-ready-status').filter({hasText:'就绪'}).waitFor();}
-      if(route==='/admin'){
+      if(route==='/admin')await page.locator('#overview-update').filter({hasText:'更新于'}).waitFor();
+      if(route==='/admin/status'){
         let release,started;const blocked=new Promise(resolve=>release=resolve),first=new Promise(resolve=>started=resolve);let count=0;
         await page.route('**/readyz',async request=>{if(++count===1){started();await blocked;await request.fulfill({status:503,contentType:'application/json',body:'{"error":{"code":"TEST_OLD"}}'});}else await request.continue();});
         await page.locator('#refresh-admin-health').click();await first;await page.locator('#refresh-admin-health').click();await page.locator('#admin-ready-status').filter({hasText:'就绪'}).waitFor();const oldResponse=page.waitForResponse(response=>response.url().endsWith('/readyz')&&response.status()===503);release();await oldResponse;await page.waitForTimeout(200);assert.equal(await page.locator('#admin-ready-status').innerText(),'就绪');await page.unroute('**/readyz');
       }
-      assert.equal(await page.locator('#team-select').inputValue(), team.id);
+      assert.equal(await page.locator('#team-select').inputValue(), route.startsWith('/admin')?'':team.id);
     }
     await page.locator('.side-link[href="/projects"]:visible').click();
     await page.locator('#open-project-create').click();

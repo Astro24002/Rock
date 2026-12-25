@@ -29,9 +29,10 @@
   {"path":"/settings/ssh-keys","entry":"legacy","group":"个人设置","label":"SSH 公钥"},
   {"path":"/system/requests","entry":"legacy","group":"API 调试","label":"请求记录"},
   {"path":"/system/commands","entry":"legacy","group":"API 调试","label":"团队命令"},
-  {"path":"/admin","entry":"legacy","group":"平台管理后台","access":"platform","label":"系统运行状态"},
-  {"path":"/admin/teams","entry":"legacy","group":"平台管理后台","access":"platform","label":"团队管理"},
-  {"path":"/admin/users","entry":"legacy","group":"平台管理后台","access":"platform","label":"用户管理"},
-  {"path":"/admin/namespaces","entry":"legacy","group":"平台管理后台","access":"platform","label":"命名空间"},
-  {"path":"/admin/settings","entry":"legacy","group":"平台管理后台","access":"platform","label":"系统配置"}
+  {"path":"/admin","entry":"legacy","group":"平台管理","access":"platform","label":"平台概览"},
+  {"path":"/admin/teams","entry":"legacy","group":"组织管理","access":"platform","label":"团队管理"},
+  {"path":"/admin/users","entry":"legacy","group":"组织管理","access":"platform","label":"用户管理"},
+  {"path":"/admin/namespaces","entry":"legacy","group":"平台服务","access":"platform","label":"命名空间授权"},
+  {"path":"/admin/settings","entry":"legacy","group":"系统管理","access":"platform","label":"系统配置"},
+  {"path":"/admin/status","entry":"legacy","group":"系统管理","access":"platform","label":"系统运行状态"}
 ]

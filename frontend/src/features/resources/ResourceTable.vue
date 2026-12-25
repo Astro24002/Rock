@@ -39,6 +39,7 @@ onBeforeUnmount(() => {
   if (!selected.value) lists.set(key, {...state, scroll:window.scrollY})
 })
 onMounted(() => {
+  if (!selected.value) lists.set(key, state)
   window.scrollTo({top:selected.value ? 0 : state.scroll, behavior:'instant'})
 })
 </script>

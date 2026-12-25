@@ -5,7 +5,7 @@ import { ChevronRight, LayoutDashboard, Plus, RefreshCw, Users, Workflow } from 
 import { message } from '../api/client'
 import { roleText, useSession } from '../app/session'
 import { groups, kinds, menuLabel } from './resources/catalog'
-import { workspaceKey } from './resources/workspace'
+import { restoreResourceView, workspaceKey, type ListState } from './resources/workspace'
 import ResourceBreadcrumb from './resources/ResourceBreadcrumb.vue'
 import { children, parents, readScope, topologyPath, type Controller, type ResourceRef } from './resources/resourceTrail'
 import type { Topology } from './resources/ResourceTopology.vue'
@@ -53,7 +53,24 @@ function navigate(path: string, ns: string, uid?: string, logs = false) {
   router.push({path:'/runtime/resources', query, state:{openLogs:logs}})
 }
 
-provide(workspaceKey, {lists:new Map(), navigate, refresh:() => load(true)})
+const lists = new Map<string,ListState>()
+const detail = restoreResourceView(session.user!.id, session.team?.team_id || '', lists)
+provide(workspaceKey, {lists, detail, navigate, refresh:() => load(true)})
+
+// Persist navigation only. Never copy resource bodies, logs, editor drafts or preflight plans.
+session.resourceView = () => {
+  if (!namespace.value || error.value || loading.value) return {}
+  const query:Record<string,string> = {namespace:namespace.value,kind:kind.value.path}
+  if (!creating.value) {
+    for (const name of ['resource_uid','pod_uid','owner_kind','owner_name','owner_uid']) {
+      const value = route.query[name]
+      if (typeof value === 'string') query[name] = value
+    }
+  }
+  const state = lists.get(`${query.namespace}/${query.kind}/${query.owner_uid || ''}`)
+  const list = state && {...state, scroll:focus.value ? state.scroll : window.scrollY}
+  return {query, list, tab:focus.value === detail.uid ? detail.tab : undefined}
+}
 
 async function load(refreshGrants = false) {
   if (!session.team || route.path !== '/runtime/resources') return
@@ -129,7 +146,7 @@ async function load(refreshGrants = false) {
 }
 
 watch(() => route.fullPath, () => load(), {immediate:true})
-onBeforeUnmount(() => { revision++ })
+onBeforeUnmount(() => { revision++; session.resourceView = undefined })
 </script>
 
 <template>

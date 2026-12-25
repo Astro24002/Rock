@@ -268,7 +268,41 @@ const membershipUI=(()=>{
   $('#close-team-detail').addEventListener('click',()=>{const previous=selectedTeam;selectedTeam='';renderTeams();document.querySelector('[data-manage-team="'+previous+'"]')?.focus();loadMembers();});
   $('#account-selected-user').addEventListener('change',controls);
   $('#team-user-search-form').addEventListener('submit',event=>{event.preventDefault();loadMemberUsers();});
-  const load=()=>{controls();if(!allowed())return;if(location.pathname==='/admin')return checkHealth();if(location.pathname==='/admin/users')return loadUsers();if(location.pathname==='/admin/teams')return Promise.all([loadTeams(),loadMemberUsers()]);};
+  const counts = [...document.querySelectorAll('#platform-overview [data-count]')];
+  const refreshOverview = $('#refresh-overview');
+  const overviewUpdate = $('#overview-update');
+  let overviewGeneration = 0;
+  async function loadOverview() {
+    if (!allowed() || location.pathname !== '/admin') return;
+    const serial = ++overviewGeneration;
+    refreshOverview.disabled = true;
+    overviewUpdate.textContent = '正在更新…';
+    const result = await request('平台概览', 'GET', '/v1/admin/overview', {auth:true, background:true});
+    if (serial !== overviewGeneration || !allowed() || location.pathname !== '/admin') return;
+    refreshOverview.disabled = false;
+    const data = result.payload?.data;
+    let valid = result.ok;
+    for (const node of counts) {
+      const value = data?.[node.dataset.count];
+      const known = result.ok && Number.isSafeInteger(value) && value >= 0;
+      node.textContent = known ? value.toLocaleString() : '-';
+      valid = valid && known;
+    }
+    overviewUpdate.textContent = valid ? '更新于 ' + new Date().toLocaleTimeString('zh-CN') : '统计加载失败，请刷新重试';
+    if (result.status === 403) RockNavigation.navigate('/workbench', {replace:true});
+  }
+  refreshOverview.addEventListener('click', () => { loadOverview(); checkHealth(); });
+  function load() {
+    controls();
+    overviewGeneration++;
+    for (const node of counts) node.textContent = '-';
+    overviewUpdate.textContent = '';
+    if (!allowed()) return;
+    if (location.pathname === '/admin') return loadOverview();
+    if (location.pathname === '/admin/status') return checkHealth();
+    if (location.pathname === '/admin/users') return loadUsers();
+    if (location.pathname === '/admin/teams') return Promise.all([loadTeams(),loadMemberUsers()]);
+  }
   $('#refresh-admin-health').addEventListener('click',checkHealth);
   $('#refresh-accounts').addEventListener('click',loadUsers);
   $('#refresh-teams').addEventListener('click',load);

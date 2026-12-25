@@ -45,6 +45,7 @@
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="/workbench" data-icon="Layers"><strong>Rock</strong></a>
+      <span id="platform-label" data-icon="ShieldCheck" hidden>平台管理</span>
       <div class="team-switcher">
         <span id="team-selector-label" class="visually-hidden">当前团队</span>
         <button id="team-switch-trigger" class="team-switcher-visual" type="button" aria-labelledby="team-selector-label team-switch-name team-switch-role" aria-haspopup="listbox" aria-expanded="false" aria-controls="team-switch-list" disabled>
@@ -63,7 +64,8 @@
           <div class="account-dropdown-profile"><strong id="account-menu-name"></strong><span id="account-email-label"></span></div>
           <a id="identity-link" href="/settings/identity" data-icon="UserRound">个人设置</a>
           <a id="debug-link" href="/system/requests" data-icon="Code2">API 调试</a>
-          <a id="admin-entry" href="/admin" data-icon="ShieldCheck" data-platform-admin hidden>平台管理后台</a>
+          <a id="admin-entry" href="/admin" data-icon="ShieldCheck" data-platform-admin hidden>平台管理</a>
+          <a id="return-workbench" href="/workbench" data-icon="LayoutDashboard" hidden>返回工作台</a>
           <button id="logout-button" type="button" data-icon="ArrowLeft" hidden>退出登录</button>
         </div>
       </details>
@@ -78,6 +80,24 @@
     </dialog>
     <aside class="sidebar" id="sidebar" aria-label="页面导航">
       <nav class="side-nav" id="main-nav" aria-label="主导航">
+        <div id="platform-navigation" hidden>
+          <a class="side-link" href="/admin" data-icon="LayoutDashboard"><span class="side-label">平台概览</span></a>
+          <div class="nav-group">
+            <h2 class="nav-group-title">组织管理</h2>
+            <a class="side-link" href="/admin/users" data-icon="Users"><span class="side-label">用户管理</span></a>
+            <a class="side-link" href="/admin/teams" data-icon="Building2"><span class="side-label">团队管理</span></a>
+          </div>
+          <div class="nav-group">
+            <h2 class="nav-group-title">平台服务</h2>
+            <a class="side-link" href="/admin/namespaces" data-icon="Cloud"><span class="side-label">命名空间授权</span></a>
+          </div>
+          <div class="nav-group">
+            <h2 class="nav-group-title">系统管理</h2>
+            <a class="side-link" href="/admin/settings" data-icon="Settings2"><span class="side-label">系统配置</span></a>
+            <a class="side-link" href="/admin/status" data-icon="HeartPulse"><span class="side-label">系统运行状态</span></a>
+          </div>
+        </div>
+        <div id="business-navigation">
         <a class="side-link" href="/workbench" data-icon="LayoutDashboard"><span class="side-label">工作台</span></a>
         <div class="nav-group">
           <h2 class="nav-group-title">研发中心</h2>
@@ -123,6 +143,7 @@
             <a class="side-link" href="/team/deployments" data-icon="Server"><span class="side-label">部署连接</span></a>
             <a class="side-link" href="/team/discovery" data-icon="Link2"><span class="side-label">已有应用接入</span></a>
           </div>
+        </div>
         </div>
       </nav>
       <button id="nav-collapse" type="button" aria-controls="main-nav" aria-expanded="true" aria-label="收起主导航" data-icon="PanelLeftClose" disabled></button>
@@ -288,17 +309,39 @@
           </form></dialog>
         </section>
 
-        <div id="admin-top" data-platform-admin hidden>
-          <nav class="admin-tabs" aria-label="平台管理">
-            <a href="/admin">系统运行状态</a>
-            <a href="/admin/teams">团队管理</a>
-            <a href="/admin/users">用户管理</a>
-            <a href="/admin/namespaces">命名空间</a>
-            <a href="/admin/settings">系统配置</a>
-          </nav>
-        </div>
+        <section id="platform-overview" class="content-section" data-page="/admin" hidden>
+          <div class="section-heading">
+            <h1>平台概览</h1>
+            <div class="overview-actions">
+              <span id="overview-update" role="status"></span>
+              <button id="refresh-overview" class="button" type="button" data-icon="RefreshCw" aria-label="刷新平台概览" title="刷新平台概览" disabled></button>
+            </div>
+          </div>
+          <dl id="platform-counts">
+            <div><dt data-icon="Users">用户</dt><dd data-count="users">-</dd></div>
+            <div><dt data-icon="Building2">业务团队</dt><dd data-count="teams">-</dd></div>
+            <div><dt data-icon="FolderGit2">工程项目</dt><dd data-count="projects">-</dd></div>
+            <div><dt data-icon="LayoutGrid">应用</dt><dd data-count="applications">-</dd></div>
+            <div><dt data-icon="Layers">环境</dt><dd data-count="environments">-</dd></div>
+          </dl>
+          <div class="platform-services" id="delivery-activity">
+            <div class="section-heading"><h2>交付统计</h2><span>最近 24 小时</span></div>
+            <table aria-label="最近 24 小时交付统计">
+              <thead><tr><th scope="col">类型</th><th scope="col">成功</th><th scope="col">失败</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">CI 构建</th><td data-count="builds_succeeded_24h">-</td><td data-count="builds_failed_24h">-</td></tr>
+                <tr><th scope="row">应用部署</th><td data-count="deployments_succeeded_24h">-</td><td data-count="deployments_failed_24h">-</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="platform-services">
+            <div class="section-heading"><h2>服务健康</h2><a href="/admin/status">系统运行状态<span data-icon="ChevronRight"></span></a></div>
+            <div>API 服务 <code>GET /healthz</code><strong id="overview-health"></strong></div>
+            <div>服务就绪 <code>GET /readyz</code><strong id="overview-ready"></strong></div>
+          </div>
+        </section>
 
-        <section id="admin-section" class="content-section" data-page="/admin" hidden>
+        <section id="admin-section" class="content-section" data-page="/admin/status" hidden>
           <div class="section-heading"><h1>系统运行状态</h1><button id="refresh-admin-health" class="button" type="button" disabled>刷新状态</button></div>
           <div id="admin-access" class="empty-content">需要平台管理员权限。</div>
           <div id="admin-content" hidden>

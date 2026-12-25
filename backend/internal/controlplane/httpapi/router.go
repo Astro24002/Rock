@@ -212,6 +212,7 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	authenticated.POST("/me/password", h.changePassword)
 	authenticated.PUT("/me/default-team", h.setDefaultTeam)
 	admin := authenticated.Group("/admin", h.requirePlatformAdmin)
+	admin.GET("/overview", h.adminOverview)
 	admin.GET("/users", h.listAccountUsers)
 	admin.GET("/settings/argo", h.getSystemArgo)
 	if dependencies.ResourceHistory != nil {

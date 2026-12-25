@@ -8,6 +8,11 @@ function setHealth(kind,status,label,detail){
   dot.className='state-dot '+status;value.textContent=label;description.textContent=detail;
   if(kind==='health'||kind==='ready'){$('#admin-'+kind+'-dot').className='state-dot '+status;$('#admin-'+kind+'-status').textContent=label;$('#admin-'+kind+'-detail').textContent=detail;}
   const summaryStatus=kind==='health'||kind==='ready';
+  if (summaryStatus) {
+    const indicator = $('#overview-' + kind);
+    indicator.className = 'badge ' + status;
+    indicator.textContent = label;
+  }
   if(summaryStatus){
     const health=$('#health-status').textContent,ready=$('#ready-status').textContent;
     const ok=health==='在线'&&ready==='就绪',bad=health==='离线'||ready==='未就绪';
@@ -238,7 +243,7 @@ async function loadIdentity(){
   if(identityKey!==state.authKey)return;
   state.user=me.ok?me.payload?.data:null;state.teams=teams.ok&&Array.isArray(teams.payload?.data)?teams.payload.data:[];
   renderIdentity();
-  if (state.user?.id && teams.ok) {
+  if (state.user?.id && teams.ok && !RockNavigation.platform) {
     const select = $('#team-select');
     if (!select.value) {
       const linkedTeam = ['/projects/detail','/artifacts','/applications','/runtime','/workbench','/releases','/observability'].includes(location.pathname) && new URLSearchParams(location.search).get('team');
@@ -884,6 +889,7 @@ function selectCommand(name){
 function toast(message){const element=$('#toast');window.clearTimeout(state.toastTimer);element.textContent=message;element.hidden=false;state.toastTimer=window.setTimeout(()=>{element.hidden=true;},2800);}
 
 function clearIdentity(){
+  if(state.user?.id)try{sessionStorage.removeItem('rock.business-return.'+state.user.id);}catch{}
   if(state.user?.id)try{sessionStorage.removeItem('rock.current-team.'+state.user.id);}catch{}
   state.sessionID='';state.user=null;state.teams=[];state.projects=[];state.workspaceOwners=[];state.workspaces=[];
   resetEnvironmentCatalogue();

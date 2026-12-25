@@ -27,7 +27,7 @@ type Detail = HistoryData | {yaml:string} |
 
 const props = defineProps<{kind: ResourceKind; namespace: string; item: ResourceMetadata | Workload}>()
 const session = useSession()
-const { refresh } = useWorkspace()
+const { refresh, detail: view } = useWorkspace()
 const workload = computed(() => 'containers' in props.item ? props.item : undefined)
 const containers = computed(() => workload.value?.containers || [])
 const pod = computed(() => props.kind.path === 'pods')
@@ -85,6 +85,7 @@ function select(action: Action, name?:string) {
   if (active.value === action) return
   diagnostic.value = undefined
   active.value = action
+  view.tab = action
   container.value = ''
   if (action === 'logs') container.value = name || containers.value.find(c => !c.init)?.name || containers.value[0]?.name || ''
   if (action !== 'topology' || !graph.value) load()
@@ -99,14 +100,19 @@ function load() {
 }
 
 onMounted(() => {
+  const restored = view.uid === props.item.uid ? tabs.value.find(tab => tab === view.tab) : undefined
+  view.uid = props.item.uid
+  view.tab = 'overview'
   if (workload.value && (!pod.value || workload.value.owner_uid)) loadTopology()
   if (pod.value && history.state?.openLogs) {
     history.replaceState({...history.state, openLogs:false}, '')
     select('logs')
-  }
+  } else if (restored) select(restored)
 })
 
 onBeforeUnmount(() => {
+  view.uid = ''
+  view.tab = ''
   diagnostic.value = undefined
   graph.value = undefined
 })

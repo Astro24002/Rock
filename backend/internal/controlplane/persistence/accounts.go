@@ -134,6 +134,43 @@ func (r *Repository) ChangeLoginPassword(ctx context.Context, id uuid.UUID, vers
 	})
 }
 
+type PlatformOverview struct {
+	Users                int64 `json:"users"`
+	Teams                int64 `json:"teams"`
+	Projects             int64 `json:"projects"`
+	Applications         int64 `json:"applications"`
+	Environments         int64 `json:"environments"`
+	BuildsSucceeded      int64 `json:"builds_succeeded_24h"`
+	BuildsFailed         int64 `json:"builds_failed_24h"`
+	DeploymentsSucceeded int64 `json:"deployments_succeeded_24h"`
+	DeploymentsFailed    int64 `json:"deployments_failed_24h"`
+}
+
+func (r *Repository) PlatformOverview(ctx context.Context, now time.Time) (PlatformOverview, error) {
+	var totals PlatformOverview
+	start := now.Add(-24 * time.Hour)
+	// Count terminal states by their last update, including runs started before the window.
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT
+			(SELECT COUNT(*) FROM users) AS users,
+			(SELECT COUNT(*) FROM teams WHERE platform_marker IS NULL) AS teams,
+			(SELECT COUNT(*) FROM projects) AS projects,
+			(SELECT COUNT(*) FROM applications) AS applications,
+			(SELECT COUNT(*) FROM team_delivery_environments) AS environments,
+			ci.succeeded AS builds_succeeded, ci.failed AS builds_failed,
+			deploy.succeeded AS deployments_succeeded, deploy.failed AS deployments_failed
+		FROM (
+			SELECT COUNT(CASE WHEN status = 'succeeded' THEN 1 END) AS succeeded,
+			       COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed
+			FROM project_ci_runs WHERE updated_at > ? AND updated_at <= ?
+		) ci CROSS JOIN (
+			SELECT COUNT(CASE WHEN status = 'succeeded' THEN 1 END) AS succeeded,
+			       COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed
+			FROM deployments WHERE updated_at > ? AND updated_at <= ?
+		) deploy`, start, now, start, now).Scan(&totals).Error
+	return totals, err
+}
+
 type AccountUser struct {
 	HasTeam          bool   `json:"has_team"`
 	ID               string `json:"id"`

@@ -13,6 +13,107 @@ function assets(route, path) {
   return route.fulfill({path:__dirname + dir + file, headers:{'Content-Security-Policy':"default-src 'self'; img-src 'self' data:"}})
 }
 
+test('platform workspace isolates routes, team context, overview and return navigation', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({baseURL:'http://rock.test',viewport:{width:1366,height:800}})
+  page.setDefaultTimeout(5000)
+  let admin = true, member = true, unavailable = false
+  const errors = [], reads = []
+  page.on('pageerror', err => errors.push(err.message))
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname
+    const data = data => route.fulfill({json:{data}})
+    if (path.startsWith('/v1/') && new URL(page.url()).pathname.startsWith('/admin')) reads.push(path)
+    if (path === '/v1/auth/session') return data({session_id:'session'})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Admin',platform_admin:admin})
+    if (path === '/v1/me/teams') return data(member ? [{team_id:'a',name:'Alpha',role:'admin',is_default:true}] : [])
+    if (path === '/v1/admin/overview') return unavailable ? route.fulfill({status:503,json:{}}) :
+      data({users:13,teams:2,projects:7,applications:3,environments:0,
+        builds_succeeded_24h:10,builds_failed_24h:2,deployments_succeeded_24h:6,deployments_failed_24h:0})
+    if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
+    return assets(route, path)
+  })
+  async function enter() {
+    await page.locator('#account-menu-toggle').click()
+    assert.equal(await page.locator('#return-workbench').isVisible(),false)
+    await page.locator('#admin-entry').click()
+    await page.locator('[data-count="users"]').filter({hasText:'13'}).waitFor()
+  }
+  await page.goto('/team/environments?team=a')
+  await enter()
+  assert.equal(await page.locator('#team-switch-trigger').isVisible(),false)
+  assert.equal(await page.locator('#business-navigation').isVisible(),false)
+  assert.deepEqual(await page.locator('#platform-counts dd').allTextContents(), ['13','2','7','3','0'])
+  assert.deepEqual(await page.locator('#delivery-activity td').allTextContents(), ['10','2','6','0'])
+  if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:process.env.ROCK_DRILL_SCREENSHOTS+'/overview.png'})
+  await page.click('#global-search')
+  assert.deepEqual(await page.locator('#search-results a').evaluateAll(nodes => nodes.map(n => n.pathname).sort()),
+    routes.filter(p => p.access === 'platform').map(p => p.path).sort())
+  await page.keyboard.press('Escape')
+  unavailable = true
+  await page.click('#refresh-overview')
+  await page.locator('#overview-update').filter({hasText:'失败'}).waitFor()
+  assert.equal(await page.locator('[data-count="users"]').textContent(),'-')
+  assert.deepEqual(await page.locator('#delivery-activity td').allTextContents(), ['-','-','-','-'])
+  unavailable = false
+  await page.click('#refresh-overview')
+  await page.locator('[data-count="users"]').filter({hasText:'13'}).waitFor()
+  await page.click('#platform-navigation a[href="/admin/status"]')
+  await page.click('#nav-collapse')
+  await page.reload()
+  await page.locator('#admin-content').waitFor()
+  assert.equal(await page.locator('#nav-collapse').getAttribute('aria-expanded'),'false')
+  await page.click('#nav-collapse')
+  assert.equal(await page.locator('#team-select').inputValue(),'')
+  assert.deepEqual(reads.filter(path => path.startsWith('/v1/teams/')),[])
+  assert.equal(await page.locator('#return-workbench').isVisible(),false)
+  await page.click('#account-menu-toggle')
+  await page.locator('#account-menu #return-workbench').waitFor()
+  assert.equal(await page.locator('#admin-entry').isVisible(),false)
+  if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:process.env.ROCK_DRILL_SCREENSHOTS+'/return-menu.png'})
+  await page.click('#return-workbench')
+  await page.waitForURL('**/team/environments?team=a')
+  await page.goto('/projects')
+  await page.waitForFunction(() => document.querySelector('#team-select').value === 'a')
+  await enter()
+  assert.equal(await page.locator('#return-workbench').getAttribute('href'),'/projects')
+  await page.evaluate(() => sessionStorage.setItem('rock.business-return.tester',JSON.stringify({team:'a',path:'//outside.test'})))
+  await page.reload()
+  await page.click('#account-menu-toggle')
+  await page.locator('#return-workbench').waitFor()
+  assert.equal(await page.locator('#return-workbench').getAttribute('href'),'/workbench')
+  member = false
+  await page.reload()
+  await page.locator('[data-count="users"]').filter({hasText:'13'}).waitFor()
+  await page.click('#account-menu-toggle')
+  assert.equal(await page.locator('#return-workbench').isVisible(),false)
+  member = true
+  await page.evaluate(() => sessionStorage.setItem('rock.business-return.tester',JSON.stringify({team:'revoked',path:'/projects'})))
+  await page.reload()
+  await page.click('#account-menu-toggle')
+  await page.locator('#return-workbench').waitFor()
+  assert.equal(await page.locator('#return-workbench').getAttribute('href'),'/workbench')
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('rock.business-return.tester')),null)
+  await page.addInitScript(() => {
+    for (const key of ['sessionStorage','localStorage']) {
+      Object.defineProperty(window,key,{get(){throw new Error('storage blocked')}})
+    }
+  })
+  await page.goto('/projects')
+  await enter()
+  assert.equal(await page.locator('#return-workbench').getAttribute('href'),'/workbench')
+  await page.click('#account-menu-toggle')
+  await page.click('#return-workbench')
+  await page.waitForURL('**/workbench')
+  admin = false
+  reads.length = 0
+  await page.goto('/admin')
+  await page.waitForURL('**/workbench')
+  assert.ok(!reads.includes('/v1/admin/overview'))
+  assert.deepEqual(errors,[])
+})
+
 test('manifest editor checks target, invalidates a changed plan and hides writes from viewers', async t => {
   const browser = await chromium.launch()
   t.after(() => browser.close())
@@ -798,7 +899,9 @@ test('standalone resource details preserve scoped lists and link controllers to 
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname
     const data = data => route.fulfill({json:{data}})
-    if (path === '/v1/me') return data({id:'tester',display_name:'Alex Chen',native_resources:true})
+    if (path === '/v1/auth/session') return data({session_id:'session'})
+    if (path === '/v1/me') return data({id:'tester',display_name:'Alex Chen',native_resources:true,platform_admin:true})
+    if (path.endsWith('/yaml')) return data({yaml:'kind: Deployment\n# private-body'})
     if (path === '/v1/me/teams') return data([{team_id:'a',name:'星图研发',role:'admin'}])
     if (path.endsWith('/resources/namespaces')) return data(['dev','qa'])
     if (path.endsWith('/deployments')) return data({items,observed_at:new Date().toISOString()})
@@ -846,6 +949,18 @@ test('standalone resource details preserve scoped lists and link controllers to 
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   }
   await shot('deployment')
+  await click('YAML')
+  await page.getByText(/private-body/).waitFor()
+  await page.click('#account-menu-toggle')
+  await page.click('#admin-entry')
+  await page.waitForURL('**/admin')
+  await page.click('#account-menu-toggle')
+  await page.locator('#account-menu #return-workbench').waitFor()
+  assert.doesNotMatch(await page.evaluate(() => sessionStorage.getItem('rock.business-return.tester')), /private-body/)
+  await page.click('#return-workbench')
+  await page.waitForURL('**/runtime/resources?team=a&namespace=dev&kind=deployments&resource_uid=deploy-38')
+  await page.getByText(/private-body/).waitFor()
+  assert.equal(await page.getByRole('button',{name:'YAML',exact:true}).getAttribute('aria-pressed'),'true')
   await page.locator('.breadcrumb').getByRole('link',{name:'Deployments',exact:true}).click()
   await row.waitFor()
   assert.equal(await search.inputValue(),'sky')

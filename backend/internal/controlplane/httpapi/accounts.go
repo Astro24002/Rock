@@ -23,6 +23,7 @@ const browserCookie = "rock_session"
 
 type AccountQueries interface {
 	SetDefaultTeam(context.Context, uuid.UUID, uuid.UUID, time.Time) error
+	PlatformOverview(context.Context, time.Time) (persistence.PlatformOverview, error)
 	ListAccountUsers(context.Context, string, int, time.Time) ([]persistence.AccountUser, error)
 	ListAccountTeams(context.Context) ([]team.Team, error)
 	ListAccountMemberships(context.Context, uuid.UUID) ([]persistence.AccountMembership, error)
@@ -222,6 +223,17 @@ func (h handlers) requirePlatformAdmin(c *gin.Context) {
 	}
 	c.Next()
 }
+
+func (h handlers) adminOverview(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	overview, err := h.accountDirectory.PlatformOverview(c.Request.Context(), h.clock.Now().UTC())
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
+		return
+	}
+	writeSuccess(c, http.StatusOK, overview)
+}
+
 func (h handlers) listAccountUsers(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	offset := 0

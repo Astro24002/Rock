@@ -87,6 +87,7 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 		return cookie
 	}
 	require.Equal(t, 401, request("GET", "/v1/admin/users", nil, nil, "").Code)
+	require.Equal(t, 401, request("GET", "/v1/admin/overview", nil, nil, "").Code)
 	require.Equal(t, 403, request("POST", "/v1/auth/login", map[string]string{"email": manifest.User.Email, "password": password}, nil, "https://attacker.invalid").Code)
 	wrong := request("POST", "/v1/auth/login", map[string]string{"email": manifest.User.Email, "password": "wrong-password"}, nil, "http://example.com")
 	require.Equal(t, 401, wrong.Code)
@@ -123,6 +124,17 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	require.Equal(t, 409, request("POST", "/v1/admin/users", modified, admin, "http://example.com", "new-account-key").Code)
 	require.Equal(t, 409, request("POST", "/v1/admin/users", create, admin, "http://example.com").Code)
 	user := login(create["email"], create["password"])
+	require.Equal(t, 403, request("GET", "/v1/admin/overview", nil, user, "").Code)
+	overview := request("GET", "/v1/admin/overview", nil, admin, "")
+	require.Equal(t, http.StatusOK, overview.Code, overview.Body.String())
+	require.Equal(t, "no-store", overview.Header().Get("Cache-Control"))
+	require.Equal(t, map[string]any{
+		"request_id": overview.Header().Get("X-Request-ID"),
+		"data": map[string]any{
+			"users": 2.0, "teams": 1.0, "projects": 0.0, "applications": 0.0, "environments": 0.0,
+			"builds_succeeded_24h": 0.0, "builds_failed_24h": 0.0, "deployments_succeeded_24h": 0.0, "deployments_failed_24h": 0.0,
+		},
+	}, decode(overview))
 	require.Equal(t, 403, request("GET", "/v1/admin/users", nil, user, "").Code)
 	require.Equal(t, 403, request("POST", "/v1/admin/users", create, user, "http://example.com").Code)
 	registration := map[string]string{"email": " Registered@Example.COM ", "display_name": "Registered user", "password": "123456"}

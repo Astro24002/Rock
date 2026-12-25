@@ -4,7 +4,9 @@
   const pages = [...document.querySelectorAll('[data-page]')];
   const paths = new Set(pages.map(page => page.dataset.page));
   const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability']);
-  const links = [...document.querySelectorAll('.side-link')];
+  const isPlatform = path => path === '/admin' || path.startsWith('/admin/');
+  const platform = isPlatform(location.pathname);
+  const links = [...document.querySelectorAll(platform ? '#platform-navigation .side-link' : '#business-navigation .side-link')];
   const byID = id => document.getElementById(id);
   const sidebar = byID('sidebar');
   const nav = byID('main-nav');
@@ -15,6 +17,15 @@
   const input = byID('search-input');
   const results = byID('search-results');
   const teamSelect = byID('team-select');
+  byID('business-navigation').hidden = platform;
+  byID('platform-label').hidden = !platform;
+  document.querySelector('.team-switcher').hidden = platform;
+  if (platform) {
+    document.querySelector('.brand').href = '/admin';
+    byID('global-search').disabled = true;
+    input.placeholder = '搜索平台功能';
+    input.setAttribute('aria-label', input.placeholder);
+  }
   let currentPath = '';
   let identityReady = false;
   let navKey = '';
@@ -67,7 +78,7 @@
   narrow.addEventListener('change', () => setSidebar(!narrow.matches));
   toggle.addEventListener('click', () => {
     setSidebar(sidebar.hidden);
-    if (narrow.matches && !sidebar.hidden) sidebar.querySelector('.side-link').focus();
+    if (narrow.matches && !sidebar.hidden) links[0].focus();
   });
   sidebar.addEventListener('focusout', event => {
     if (narrow.matches && event.relatedTarget && !sidebar.contains(event.relatedTarget) && event.relatedTarget !== toggle) setSidebar(false);
@@ -91,8 +102,65 @@
     return true;
   }
 
+  const returnParams = new Map([
+    ['/runtime/resources', ['namespace','kind','resource_uid','pod_uid','owner_kind','owner_name','owner_uid']],
+    ['/projects/detail', ['project','view','run']],
+    ['/artifacts', ['view','id','run_id','registry_key','digest','cursor']],
+    ['/applications', ['project','releases']],
+    ['/runtime', ['binding','review']],
+    ['/releases', ['deployment']],
+    ['/observability', ['binding']],
+  ]);
+  const businessPaths = new Set([...document.querySelectorAll('#business-navigation a, .workspace-tabs a')].map(link => link.pathname));
+  businessPaths.add('/projects/detail');
+  function rememberBusiness() {
+    if (!state.user?.id) return;
+    const key = 'rock.business-return.' + state.user.id;
+    try {
+      const member = selectedMembership();
+      const params = new URLSearchParams(location.search);
+      if (!member || member.platform || !businessPaths.has(currentPath) ||
+          (params.has('team') && params.get('team') !== member.team_id)) {
+        sessionStorage.removeItem(key);
+        return;
+      }
+      const query = {};
+      for (const name of returnParams.get(currentPath) || []) {
+        if (params.has(name)) query[name] = params.get(name);
+      }
+      sessionStorage.setItem(key, JSON.stringify({path:currentPath, team:member.team_id, query}));
+    } catch { /* Storage is optional. */ }
+  }
+  function businessDestination() {
+    const key = 'rock.business-return.' + state.user.id;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      const member = state.teams.find(t => !t.platform && t.team_id === saved?.team);
+      if (!member || !businessPaths.has(saved.path) || sessionStorage.getItem('rock.current-team.' + state.user.id) !== saved.team ||
+          (saved.path.startsWith('/team/') && !RockRoles.has(member, 'admin')) ||
+          (saved.path === '/runtime/headlamp' && !permitted(saved.path))) {
+        sessionStorage.removeItem(key);
+        return '/workbench';
+      }
+      const url = new URL(saved.path, location.origin);
+      if (queryPaths.has(saved.path) || saved.path === '/team/environments' || saved.path === '/runtime/resources') url.searchParams.set('team', saved.team);
+      for (const name of returnParams.get(saved.path) || []) {
+        if (typeof saved.query?.[name] === 'string') url.searchParams.set(name, saved.query[name]);
+      }
+      return url.pathname + url.search;
+    } catch { return '/workbench'; }
+  }
   function syncAccess() {
     identityReady = true;
+    if (platform) {
+      const allowed = state.user?.platform_admin === true;
+      byID('platform-navigation').hidden = !allowed;
+      byID('global-search').disabled = !allowed;
+      byID('admin-entry').hidden = true;
+      byID('return-workbench').hidden = !allowed || !state.teams.some(t => !t.platform);
+      byID('return-workbench').href = allowed ? businessDestination() : '/workbench';
+      for (const page of pages) page.hidden = !allowed || page.dataset.page !== currentPath;
+    }
     sidebar.querySelector('[href="/runtime/headlamp"]').hidden = !permitted('/runtime/headlamp');
     search.close();
     if (state.user && !permitted(currentPath)) navigate('/workbench', {replace: true});
@@ -103,7 +171,7 @@
 
   function groupName(link) {
     return link.closest('.nav-group')?.querySelector('.nav-group-title').textContent ||
-      link.closest('.admin-tabs')?.getAttribute('aria-label') || 'Rock';
+      link.closest('.admin-tabs')?.getAttribute('aria-label') || (platform ? '平台管理' : 'Rock');
   }
 
   function updateResults() {
@@ -119,12 +187,12 @@
       entry.append(name, category);
       results.append(entry);
     }
-    for (const link of [...links, ...document.querySelectorAll('.workspace-tabs a')]) {
+    for (const link of platform ? links : [...links, ...document.querySelectorAll('.workspace-tabs a')]) {
       if (!permitted(link.pathname)) continue;
       const title = link.getAttribute('aria-label') || link.textContent;
       add(title, groupName(link), link.href, link.dataset.icon || 'Settings2', link.pathname);
     }
-    if (query && teamSelect.value) {
+    if (!platform && query && teamSelect.value) {
       for (const project of state.projects) {
         const params = new URLSearchParams({team: teamSelect.value, project: project.id});
         add(project.name, '工程项目', '/projects/detail?' + params, 'FolderGit2', [project.slug, project.project_number].join(' '));
@@ -163,7 +231,7 @@
     currentPath = path;
     const inAdmin = path === '/admin' || path.startsWith('/admin/');
     document.body.classList.toggle('in-admin', inAdmin);
-    for (const page of pages) page.hidden = page.dataset.page !== path;
+    for (const page of pages) page.hidden = page.dataset.page !== path || (platform && !identityReady);
     const activePath = path === '/projects/detail' ? '/projects' : path;
     const activeLink = links.find(link => link.pathname === activePath);
     const tab = document.querySelector('.admin-tabs a[href="' + path + '"]');
@@ -190,6 +258,13 @@
   }
 
   function navigate(path, {replace = false, focus = true, search = ''} = {}) {
+    if (paths.has(path) && platform !== isPlatform(path)) {
+      if (!platform && identityReady) rememberBusiness();
+      const destination = path + (queryPaths.has(path) && search.startsWith('?') ? search : '');
+      if (replace) location.replace(destination);
+      else location.assign(destination);
+      return;
+    }
     if (path === '/login' || path === '/workbench' || path === '/team/environments' || path === '/runtime/resources' || path === '/runtime/headlamp') {
       if (search.startsWith('?')) path += search;
       if (replace) location.replace(path);
@@ -225,6 +300,6 @@
   });
   window.addEventListener('popstate', () => restore(true));
   window.addEventListener('hashchange', () => restore(true));
-  window.RockNavigation = {navigate};
+  window.RockNavigation = {navigate, platform};
   restore(false);
 })();

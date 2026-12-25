@@ -36,7 +36,7 @@ const search = ref<HTMLDialogElement>()
 const query = ref('')
 const busy = ref(false)
 const allowed = computed(() => pages.filter(p => p.feature !== 'headlamp' || session.user?.headlamp)
-  .filter(p => p.label && (!p.access || (p.access === 'platform' ? session.user?.platform_admin : session.admin))))
+  .filter(p => p.label && (!p.access || (p.access === 'admin' && session.admin))))
 const groups = computed(() => {
   const links = allowed.value.filter(p => p.icon && p.group)
   return Array.from(new Set(links.map(p => p.group)), name => ({name, links: links.filter(p => p.group === name)}))
@@ -75,6 +75,16 @@ function closeAccount() {
   if (!account.value?.open) return
   account.value.open = false
   account.value.querySelector('summary')?.focus()
+}
+function rememberBusiness() {
+  if (!session.user) return
+  const key = 'rock.business-return.' + session.user.id
+  try {
+    sessionStorage.removeItem(key)
+    if (!session.team || session.team.platform || session.denied) return
+    const view = route.path === '/runtime/resources' ? session.resourceView?.() : undefined
+    sessionStorage.setItem(key, JSON.stringify({path:route.path, team:session.team.team_id, ...view}))
+  } catch { /* Storage is optional. */ }
 }
 async function logout() {
   if (busy.value) return
@@ -123,7 +133,7 @@ watch([() => route.path, collapsed, sidebar], () => {
           <div class="account-dropdown-profile"><strong id="account-menu-name">{{ session.user?.display_name }}</strong><span id="account-email-label">{{ session.user?.email }}</span></div>
           <a id="identity-link" href="/settings/identity"><UserRound />个人设置</a>
           <a id="debug-link" href="/system/requests"><CodeXml />API 调试</a>
-          <a v-if="session.user?.platform_admin" id="admin-entry" href="/admin"><ShieldCheck />平台管理后台</a>
+          <a v-if="session.user?.platform_admin" id="admin-entry" href="/admin" @click="rememberBusiness"><ShieldCheck />平台管理</a>
           <button id="logout-button" :disabled="busy" @click="logout"><ArrowLeft />退出登录</button>
         </div>
       </details>

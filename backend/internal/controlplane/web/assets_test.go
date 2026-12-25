@@ -40,7 +40,7 @@ func TestConsoleDirectLinks(t *testing.T) {
 	for _, path := range []string{
 		"/workbench", "/releases", "/runtime", "/observability", "/team/discovery", "/team/environments",
 		"/artifacts", "/applications", "/team/artifacts", "/team/workflows", "/team/deployments", "/team/overview", "/team/members", "/team/credentials",
-		"/admin", "/admin/users", "/admin/teams", "/admin/settings", "/projects", "/projects/detail", "/workspaces", "/environments",
+		"/admin", "/admin/status", "/admin/users", "/admin/teams", "/admin/settings", "/projects", "/projects/detail", "/workspaces", "/environments",
 		"/settings/models", "/settings/credentials", "/settings/ssh-keys", "/settings/identity",
 		"/system/status", "/system/commands", "/system/requests",
 	} {

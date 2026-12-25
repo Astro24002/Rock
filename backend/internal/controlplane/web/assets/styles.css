@@ -832,8 +832,31 @@ input::placeholder{color:#929ca5}
 .content-section{margin-top:27px}
 [data-page].content-section{margin-top:0}
 [data-page].response-section{margin-top:27px}
-#admin-top{display:none;margin-bottom:26px}
-body.in-admin #admin-top:not([hidden]){display:block}
+#platform-label,.overview-actions,#platform-counts dt,.platform-services a{
+  display:flex;align-items:center;gap:8px;
+}
+#platform-label{color:#cef4e9;padding-left:18px;border-left:1px solid #557174;font-weight:600}
+.overview-actions{color:var(--muted);font-size:13px;gap:14px}
+#refresh-overview{width:34px;min-width:34px;padding:0}
+#platform-overview svg{width:17px;height:17px;vertical-align:middle}
+#platform-counts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;padding:22px 0;background:white;border-block:1px solid var(--line)}
+#platform-counts>div{padding:0 22px}
+#platform-counts>div+div{border-left:1px solid var(--line)}
+#platform-counts dt{color:#53606c}
+#platform-counts svg{color:#117367}
+#platform-counts dd{margin:8px 0 0;font-size:26px;line-height:1.3;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.platform-services{margin-top:32px}
+.platform-services a{color:var(--blue);font-size:13px;gap:4px}
+.platform-services .section-heading{margin-bottom:12px}
+.platform-services>div:not(.section-heading){display:grid;grid-template-columns:150px 1fr auto;align-items:center;padding:15px 20px;background:white;border-bottom:1px solid var(--line)}
+.platform-services code{font-size:13px;color:var(--muted)}
+#delivery-activity .section-heading span{color:var(--muted);font-size:13px}
+#delivery-activity table{width:100%;table-layout:fixed;border-collapse:collapse;background:white;font-variant-numeric:tabular-nums}
+#delivery-activity th,#delivery-activity td{padding:12px 20px;border-bottom:1px solid var(--line);text-align:right}
+#delivery-activity th:first-child{text-align:left}
+#delivery-activity thead{background:#f4f7f8;color:var(--muted);font-size:13px}
+#delivery-activity tbody th{font-weight:500}
+@media(max-width:900px){#platform-counts>div{padding-inline:9px}#platform-counts dt{font-size:12px}}
 .admin-tabs{display:flex;justify-content:safe center;gap:24px;border-bottom:1px solid var(--line);overflow-x:auto}
 .admin-tabs a{padding:9px 2px;border-bottom:2px solid transparent;color:var(--muted);font-size:12px;white-space:nowrap}
 .admin-tabs a:hover{color:var(--ink)}
