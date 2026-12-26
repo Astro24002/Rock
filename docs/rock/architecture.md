@@ -1,6 +1,6 @@
 # 目标架构与关键决策
 
-适用范围：[REQ-01 至 REQ-22](product.md)。v0.5.0 以 [R5 决策](r5-platform.md)、[HTTP 与迁移模型](r5-contracts.md) 和 [部署验收](r5-acceptance.md) 为准。原有业务读写见[交付契约](contracts.md)，故障处理见[运行与治理](operations.md)。
+适用范围：[REQ-01 至 REQ-23](product.md)。v0.5.0 以 [R5 决策](r5-platform.md)、[HTTP 与迁移模型](r5-contracts.md) 和 [部署验收](r5-acceptance.md) 为准。原有业务读写见[交付契约](contracts.md)，故障处理见[运行与治理](operations.md)。
 
 ## 当前实现与演进起点
 
@@ -81,6 +81,7 @@ API 负责校验与提交事务；异步执行器领取有租约的动作；观�
 | ADR-10 预发审批一次使用 | 仅 `staging + approval` 接受基于同一 Release 的晋级。双人审批冻结测试证据、预发绑定和配置；发布人另行预演集群差异并确认。消费、部署代次、事件与执行消息同事务，失败不重复使用已受理审批。观测核对消费关联，不沿用写入时限。生产仍关闭。 |
 | ADR-11 单程序交付 | [v0.2.0 设计](server-web.md)细化 ADR-07：独立前端工程的产物嵌入 `rock-server`，Web、API 和控制器同进程同版本，Service 直连 Go，移除 Chart 内 NGINX。代价是页面变更也需发布主镜像；按路由迁移，不要求重写全部页面。升级沿用旧资源身份，避免双写。 |
 | ADR-12 资源管理过渡 | [R3 / R4](headlamp.md) 保留 ADR-11 的默认部署。Headlamp 仅供受信任隔离试用，共享身份不提供团队隔离。v0.4.0 原生模式使用 Rock API、团队授权和本集群只读服务账号，不依赖 Headlamp API、凭证或运行时。RC.2 起两入口并列，身份独立，禁止自动回退。 |
+| ADR-13 外部观测接入独立运行（规划） | [可视化观测](pulse-design.md) 沿用 ADR-06 单集群和 ADR-11 内嵌 Web。Server 负责原生采样、集群关系、唯一数据库访问及业务鉴权。Pulse 默认随同部署，独立进程、无状态、无 Kubernetes 资源权限，异步从 Server 同步配置，专管外部观测系统。额外成本是服务认证和版本同步。基础观测及交付不依赖 Pulse。 |
 
 ## 技术路线与选择门槛
 
