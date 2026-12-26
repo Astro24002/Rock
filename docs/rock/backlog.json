@@ -14,6 +14,7 @@
     "R4": {"name":"v0.4.0 Rock 原生资源管理核心", "design":"resource-workspace.md"},
     "R5": {"name":"v0.5.0 平台管理与组织治理", "design":"r5-platform.md"},
     "R6": {"name":"Rock Pulse 可视化观测", "design":"pulse-plan.md"},
+    "R7": {"name":"团队治理与环境保护", "design":"team-governance.md"},
     "D6": {"name":"可观测性和已有应用接入", "design":"operations.md"},
     "D7": {"name":"云端开发与预览", "design":"workspace-plan.md"},
     "D8": {"name":"高级交付与治理", "design":"operations.md"}
@@ -97,6 +98,9 @@
     {"id":"R6-08","priority":"P1","status":"todo","needs":["R6-02","R6-05"],"req":["REQ-23","REQ-07","REQ-20"],"title":"多 Prometheus 接入与来源展示","accept":"多个来源同时登记并逐图表标注实际来源。配置同步、独立缓存、同名重建、撤销、超时和故障降级通过。"},
     {"id":"R6-09","priority":"P1","status":"todo","needs":["R6-08"],"req":["REQ-23","REQ-14","REQ-20"],"title":"可选 Prometheus 子 Chart","accept":"默认关闭，启用后独立登记、核验采集范围和实际指标。关闭后不影响其他来源和原生历史。"},
     {"id":"R6-10","priority":"P1","status":"todo","needs":["R6-06","R6-07","R6-09"],"req":["REQ-23","REQ-14","REQ-22"],"title":"集成验收、升级与恢复","accept":"验证无源空闲、三视图和自定义看板、异常列表、多源、故障隔离、采集预算、升级与回退。"},
+    {"id":"R7-01","priority":"P1","status":"todo","needs":["R5-04","R5-06","R5-11"],"req":["REQ-24","REQ-18","REQ-19"],"title":"团队角色继承与环境实例保护","accept":"仅赋予 admin 即具备发布负责人能力，无需附加角色。默认保护、实例修改、团队隔离及生产禁令通过，切换前保持现行门禁。"},
+    {"id":"R7-02","priority":"P1","status":"todo","needs":["R7-01","D5-02"],"req":["REQ-24","REQ-05","REQ-12","REQ-22"],"title":"本人二次确认与业务审批迁移","accept":"验证受保护操作、预检、一次性确认、直接 API、重放和撤权。旧审批失效、在途对账、历史只读与升级回退通过，不开放生产。"},
+    {"id":"R7-03","priority":"P1","status":"todo","needs":["R7-02"],"req":["REQ-24","REQ-17"],"title":"团队导航收敛与治理回归","accept":"保留团队概览、团队成员、服务凭证、操作审计。撤下审批待办，验证迁移入口、旧链接授权、操作确认及审计追溯。"},
     {"id":"D6-01","priority":"P1","status":"todo","needs":["D5-04"],"req":["REQ-06","REQ-10"],"title":"Observe 发现与 Import 关联已有应用","accept":"限定范围发现并预览资源；关联和解绑不写集群，不伪造历史版本或健康。","local":"tested","local_evidence":"evidence/observe-local.md"},
     {"id":"D6-02","priority":"P1","status":"todo","needs":["D6-01"],"req":["REQ-02","REQ-10","REQ-12"],"title":"核验外部镜像和 Manage 移交","accept":"外部制品保留来源和审批；冲突、未授权、UID 变化均拒绝；显式移交后只有一个写入方。","local":"tested","local_evidence":"evidence/handover-local.md"},
     {"id":"D6-03","priority":"P1","status":"todo","needs":["D5-04"],"req":["REQ-07"],"title":"指标、历史日志、告警与发布关联","accept":"同一时间窗关联发布、指标和告警，跨团队隔离；遥测中断不显示正常或零错误。","local":"tested","local_evidence":"evidence/observe-local.md"},

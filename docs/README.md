@@ -11,6 +11,7 @@
 | 对接执行后端、推进团队试用 | [执行接口](rock/execution-provider.md) · [试用工程化](rock/productization.md) | 执行后端演进与生产放行独立验收 |
 | 设计数据库、HTTP、事件、状态机 | [交付契约](rock/contracts.md) | 目标契约，不能当作可调用接口 |
 | 查看部署、观测、权限与异常处理 | [运行与治理](rock/operations.md) | 含上线门槛、故障演练 |
+| 了解团队权限、受保护环境与审批迁移 | [团队治理设计](rock/team-governance.md) | REQ-24，目标设计，生产执行保持关闭 |
 | 规划集群和应用的可视化观测 | [Rock Pulse 设计](rock/pulse-design.md) · [实施与验收](rock/pulse-plan.md) | REQ-23，R6 预留，未进入当前版本实施范围 |
 | 排期、验收、交接 AI | [实施计划](rock/implementation.md) | 阶段完成以验收证据为准 |
 | 获取当前可执行任务 | [机器可读任务表](rock/backlog.json) · [校验工具](rock/plan.py) | 唯一任务依赖、排序和状态来源 |
