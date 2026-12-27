@@ -3,7 +3,8 @@
 (() => {
   const pages = [...document.querySelectorAll('[data-page]')];
   const paths = new Set(pages.map(page => page.dataset.page));
-  const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability','/admin/users/detail','/admin/audit','/admin/teams']);
+  const imageList = '/admin/registries/images', imageDetail = imageList+'/detail';
+  const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability','/admin/users/detail','/admin/audit','/admin/teams',imageList,imageDetail]);
   const isPlatform = path => path === '/admin' || path.startsWith('/admin/');
   const platform = isPlatform(location.pathname);
   const links = [...document.querySelectorAll(platform ? '#platform-navigation .side-link' : '#business-navigation .side-link')];
@@ -116,7 +117,7 @@
   const returnParams = new Map([
     ['/runtime/resources', ['namespace','kind','resource_uid','pod_uid','owner_kind','owner_name','owner_uid']],
     ['/projects/detail', ['project','view','run']],
-    ['/artifacts', ['view','id','run_id','registry_key','digest','cursor']],
+    ['/artifacts', ['view','id','run_id','registry_key','source','digest','cursor']],
     ['/applications', ['project','releases']],
     ['/runtime', ['binding','review']],
     ['/releases', ['deployment']],
@@ -245,7 +246,8 @@
     const inAdmin = path === '/admin' || path.startsWith('/admin/');
     document.body.classList.toggle('in-admin', inAdmin);
     for (const page of pages) page.hidden = page.dataset.page !== path || (platform && !identityReady);
-    const activePath = path === '/projects/detail' ? '/projects' : path === '/admin/users/detail' ? '/admin/users' : path;
+    const parents = {'/projects/detail':'/projects','/admin/users/detail':'/admin/users',[imageList]:'/admin/registries',[imageDetail]:'/admin/registries'};
+    const activePath = parents[path] || path;
     const activeLink = links.find(link => link.pathname === activePath);
     const tab = document.querySelector('.admin-tabs a[href="' + path + '"]');
     for (const nav of document.querySelectorAll('.workspace-tabs')) nav.hidden = !tab || !nav.contains(tab);
@@ -262,6 +264,19 @@
     const title = pages.find(page => page.dataset.page === path)?.querySelector('h1')?.textContent || 'Rock';
     byID('page-group').textContent = groupName(activeLink || tab);
     byID('page-title').textContent = title;
+    const registryTrail = path === imageList || path === imageDetail;
+    if (registryTrail) {
+      const helm = new URLSearchParams(location.search).get('category')==='helm';
+      const title = helm?'Helm Chart Registry':'Container Registry（镜像仓库）';
+      byID('registry-list-title').textContent = byID('registry-list-link').textContent = title;
+      byID('registry-list-link').href = imageList+(helm?'?category=helm':'');
+      byID('image-registries').previousElementSibling.querySelector('h1').textContent = title;
+    }
+    byID('page-title').hidden = registryTrail;
+    byID('registry-trail').hidden = !registryTrail;
+    byID('registry-list-title').hidden = path !== imageList;
+    byID('registry-list-link').hidden = path !== imageDetail;
+    byID('registry-current').hidden = path !== imageDetail;
     document.title = title + ' · Rock';
     document.dispatchEvent(new CustomEvent('rock-navigation', {detail: {path}}));
     if (focus) {
@@ -293,6 +308,9 @@
   }
 
   function restore(focus) {
+    if (location.pathname===imageList && new URLSearchParams(location.search).has('registry_key')) {
+      return navigate(imageDetail,{replace:true,focus,search:location.search});
+    }
     const legacy = legacyPath(location.hash);
     if (legacy || location.pathname === '/') {
       navigate(legacy || '/login', {replace: true, focus});

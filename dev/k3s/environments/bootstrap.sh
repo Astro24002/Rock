@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Provision only the named, local test installations. Never rotate existing keys.
 set -euo pipefail
+[[ ${ROCK_ENABLE_LOCAL_ARGO:-0} == 1 ]] || { echo 'Local Argo acceptance is retired; use run.sh rc' >&2; exit 1; }
 umask 077
 cd "$(dirname "$0")/../../.."
 dir=dev/k3s/environments

@@ -99,12 +99,20 @@ def smoke(ns, version, base=None):
         if version != '0.5.0-rc.1':
             pages.append('/admin/namespaces')
             private.append('/v1/admin/namespaces')
+        schema = r5_schema(version)
+        if schema in (66, 67, 68, 69):
+            pages.append('/admin/registries')
+            private.append('/v1/admin/platform-registries')
+        if schema == 66:
+            pages.append('/admin/artifacts')
     for path in ['/healthz', '/readyz', *pages]:
         body = get(base + path, timeout=8)
         if path in pages:
             check(b'<html' in body.lower(), 'Expected HTML: ' + path)
             if path == '/admin/namespaces':
                 check(b'id="platform-namespaces"' in body, 'Missing namespace management')
+            if path == '/admin/artifacts':
+                check(b'id="platform-artifacts"' in body, 'Missing platform inventory')
             assets.update(re.findall(r'(?:src|href)="(/[^"?]+\.(?:js|css))', body.decode()))
     check(assets, 'No embedded web assets')
     for path in assets:
@@ -121,6 +129,21 @@ def smoke(ns, version, base=None):
     print(f'{ns} {version}: health, readiness, {len(pages)} pages, {len(assets)} assets, {len(private)} anonymous 401 OK')
 
 
+def r5_schema(version):
+    if not re.fullmatch(r'0\.5\.\d+(-(dev|rc)\.[1-9]\d*)?', version):
+        return None
+    # Keep published candidates pinned to their actual migration level.
+    if version == '0.5.0-dev.4':
+        return 66
+    if version == '0.5.0-dev.5':
+        return 67
+    if version == '0.5.0-dev.6':
+        return 68
+    if version in ('0.5.0-dev.7', '0.5.0-rc.3'):
+        return 69
+    return 64 if version in ('0.5.0-dev.1', '0.5.0-dev.2', '0.5.0-rc.1', '0.5.0-rc.2') else 65
+
+
 def chart_settings(ns, row, chart, expected_version=None):
     # The runner has no YAML dependency. Read Helm's normalized top-level fields.
     metadata = output('helm', 'show', 'chart', chart)
@@ -130,7 +153,7 @@ def chart_settings(ns, row, chart, expected_version=None):
     version = version[1]
     match = re.search(r'^  rock\.dev/database-schema: "?(\d+)"?$', metadata, re.M)
     schema = int(match[1]) if match else 0
-    check((schema == 64 and version.startswith('0.5.')) or
+    check(schema == r5_schema(version) or
           (schema <= 58 and re.fullmatch(r'0\.[1-4]\..+', version)),
           'Unknown Chart/schema combination; review migration before deployment')
     values = {}
@@ -138,7 +161,7 @@ def chart_settings(ns, row, chart, expected_version=None):
         values = json.loads(output('helm', '-n', ns, 'get', 'values', 'rock', '--revision',
                                    str(row['revision']), '-o', 'json')) or {}
     approval = os.environ.get('ROCK_R5_PREFLIGHT', '')
-    if schema == 64:
+    if schema in (64, 65, 66, 67, 68, 69):
         if approval:
             check(0 <= time.time() - int(os.environ.get('ROCK_R5_CHECKED_AT', '0')) < 1800,
                   'Expired R5 preflight; review and resubmit')
@@ -154,17 +177,20 @@ def chart_settings(ns, row, chart, expected_version=None):
             policy = values.get('resourcePolicyConfigMap')
             check(not policy or (policy == 'rock-resources' and values.get('namespacePolicyImported') is True),
                   'Legacy namespace policy not imported; complete and verify import on schema 58')
-            if values.get('localAcceptanceSchema') == 64:
-                check(row['app_version'].startswith('0.5.') and not approval, 'Unexpected R5 release or approval')
+            if 'localAcceptanceSchema' in values:
+                installed = values['localAcceptanceSchema']
+                check(type(installed) is int and installed == r5_schema(row['app_version']) and not approval,
+                      'Unexpected R5 release, schema marker or approval')
+                check(installed <= schema, 'Refusing R5 schema downgrade')
             else:
                 check(row['app_version'].startswith('0.4.'), 'Expected a reviewed schema 58 release')
                 prefix = f"{ns}:{row['revision']}:{version}:"
                 check(approval.startswith(prefix) and re.fullmatch(r'[0-9a-f]{64}', approval[len(prefix):]),
                       f'R5 blocked: run.sh requires grant review and approved backup for {prefix}<sha256>')
         # Never forward retired values or persist the one-run approval.
-        return ['--set', 'localAcceptanceSchema=64']
+        return ['--set', f'localAcceptanceSchema={schema}']
 
-    check((not approval or (not row and approval == f'{ns}:fresh')) and not values.get('localAcceptanceSchema') and
+    check((not approval or (not row and approval == f'{ns}:fresh')) and 'localAcceptanceSchema' not in values and
           not (row and row['app_version'].startswith('0.5.')), 'Refusing stale R5 approval or downgrade')
     if schema < 55:
         return ['--set', 'resourcePolicyConfigMap=rock-resources']

@@ -8,6 +8,12 @@ defineProps<{kind:string;namespace:string;name:string}>()
 defineEmits<{save:[]}>()
 const edit=useResourceEdit()
 const dialog=ref<HTMLDialogElement>()
+const riskLabels:Record<string,string>={
+  secret:'Secret 引用', pvc:'持久卷（PVC）', other_volume:'其他卷挂载',
+  service_account_token:'可能挂载服务账号令牌', custom_service_account:'自定义服务账号',
+  host_namespace:'共享宿主机命名空间', extra_privileges:'额外容器权限'
+}
+const podRisks=computed(()=>(edit.preview?.image_risks || []).filter(key=>key!=='image_source').map(key=>riskLabels[key] || key))
 const rows=computed(()=>(edit.preview?.diffs||[]).flatMap(({section,before,after})=>{
   const target=edit.live?.sections?.find(s=>s.key===section)?.target
   return Object.keys(before).filter(key=>before[key]!==after[key]).map(key=>({section,target,key,before:before[key],after:after[key]}))
@@ -42,8 +48,9 @@ onBeforeUnmount(()=>dialog.value?.close())
       </div>
     </div>
     <div v-if="edit.preview?.image_identity_risk" class="edit-warning edit-overwrite">
-      <strong>新镜像可能继承默认服务账号的权限</strong>
-      <span>Pod 未显式禁用令牌挂载。更换标签会让新版本在原有权限下运行。</span>
+      <strong>新镜像将沿用 Pod 配置，可能访问已有凭证和数据</strong>
+      <span v-if="edit.preview.image_risks?.includes('image_source')">IMAGE_NAME 已变更，请确认新的镜像来源可信。</span>
+      <span v-if="podRisks.length">Pod 预检：{{ podRisks.join('、') }}</span>
       <label><input v-model="edit.preview.imageConfirmed" type="checkbox" :disabled="edit.busy" />我已核对镜像版本并确认权限风险</label>
     </div>
     <div v-if="edit.preview?.managers?.length" class="edit-warning edit-overwrite">

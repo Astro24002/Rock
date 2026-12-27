@@ -12,7 +12,7 @@ import (
 	"rock/internal/controlplane/task"
 )
 
-var platformTasks = []string{"repository_sync", "history_watch", "history_cleanup", "project_ci", "artifact_check", "verification", "runtime_observer", "deployment", "environment_lifecycle", "retention_cleanup"}
+var platformTasks = []string{"repository_sync", "history_watch", "history_cleanup", "project_ci", "artifact_check", "oci_copy", "oci_health", "oci_snapshot", "verification", "runtime_observer", "deployment", "environment_lifecycle", "retention_cleanup"}
 
 type PlatformTask struct {
 	Name        string     `json:"name"`

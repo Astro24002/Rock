@@ -215,6 +215,7 @@ func teamReferences(tx *gorm.DB, id string) (map[string]int64, error) {
 		"team_delivery_environments": "", "team_deployment_targets": "", "namespace_grants": "",
 		"workspaces": "status <> 'recycled'", "development_environments": "", "credentials": "status='active'",
 		"team_registries": "", "model_providers": "", "model_bindings": "", "artifacts": "",
+		"platform_registry_grants": "", "platform_image_copies": "status IN ('queued','running','cancelling')",
 		"project_ci_runs": "status IN ('pending','running')", "verifications": "status IN ('pending','running')",
 		"resource_submissions": "status IN ('creating','uncertain')", "operations": "status='pending'",
 	}

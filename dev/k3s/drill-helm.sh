@@ -22,10 +22,62 @@ bundled=${ROCK_DRILL_MARIADB_DIGEST:-}
 oldDb=${ROCK_DRILL_MARIADB_13_DIGEST:-}
 oldServer=${ROCK_DRILL_030_DIGEST:-}
 r5Base=${ROCK_DRILL_040_DIGEST:-}
+schemaBase=
+chart_schema() {
+  local metadata version number
+  metadata=$("$helm" show chart "$1") || return 1
+  grep -Fxq 'name: rock' <<<"$metadata" || return 1
+  version=$(awk '/^version:/ {print $2}' <<<"$metadata")
+  number=$(awk '$1=="rock.dev/database-schema:" {gsub(/"/, "", $2); print $2}' <<<"$metadata")
+  if [[ $version == 0.5.* ]]; then
+    [[ $version =~ ^0\.5\.[0-9]+(-(dev|rc)\.[1-9][0-9]*)?$ ]] || return 1
+    grep -Fxq "appVersion: $version" <<<"$metadata" || return 1
+    if [[ $version =~ ^0\.5\.0-(dev|rc)\.[12]$ ]]; then
+      [[ $number == 64 ]] || return 1
+    elif [[ $version == 0.5.0-dev.4 ]]; then
+      [[ $number == 66 ]] || return 1
+    elif [[ $version == 0.5.0-dev.5 ]]; then
+      [[ $number == 67 ]] || return 1
+    elif [[ $version == 0.5.0-dev.6 ]]; then
+      [[ $number == 68 ]] || return 1
+    elif [[ $version == 0.5.0-dev.7 || $version == 0.5.0-rc.3 ]]; then
+      [[ $number == 69 ]] || return 1
+    else
+      [[ $number == 65 ]] || return 1
+    fi
+  else
+    [[ $version =~ ^0\.[1-4]\. && ${number:-52} =~ ^5[2-8]$ ]] || return 1
+  fi
+  printf '%s\n' "${number:-52}"
+}
+# Validate both packages before touching the cluster. Never enter the generic
+# upgrade/rollback path with a different R5 image on the same database.
+schema=$(chart_schema "$chart")
+for baseline in 64 65 66 67; do
+  digestVar=ROCK_DRILL_${baseline}_DIGEST
+  if [[ -n ${!digestVar:-} ]]; then
+    [[ $schema == "$baseline" ]] || { echo "$digestVar does not match baseline schema $schema" >&2; exit 1; }
+    schemaBase=${!digestVar}
+  fi
+done
+targetSchema=$schema
+if [[ -n $upgrade ]]; then
+  targetSchema=$(chart_schema "$upgrade")
+  ((targetSchema >= schema)) || { echo 'Refusing schema downgrade' >&2; exit 1; }
+  if ((targetSchema >= 64)); then
+    [[ -n $r5Base || -n $schemaBase ]] || { echo 'R5 upgrade requires a dedicated baseline digest' >&2; exit 1; }
+  fi
+fi
+if [[ -n $schemaBase ]]; then
+  [[ $schemaBase =~ ^sha256:[0-9a-f]{64}$ && $schemaBase != "${ROCK_SERVER_DIGEST:-}" ]]
+  ((targetSchema > schema))
+  [[ -z $r5Base && -z $oldServer && -z $oldDb ]]
+  [[ $manual == 0 && $headlamp == 0 && $resources == 0 && $fault == 0 ]]
+fi
 if [[ -n $r5Base ]]; then
   [[ $r5Base =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade && -z $oldServer && -z $oldDb && $manual == 0 && $headlamp == 0 && $resources == 0 ]]
   "$helm" show chart "$chart" | grep -Fxq 'version: 0.4.0'
-  "$helm" show chart "$upgrade" | grep -Eq '^  rock\.dev/database-schema: "?64"?$'
+  [[ $schema == 58 && $targetSchema =~ ^6[4-9]$ && $r5Base != "${ROCK_SERVER_DIGEST:-}" ]]
 fi
 if [[ -n $oldDb ]]; then
   [[ -z $oldServer && ${ROCK_DRILL_031_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
@@ -40,7 +92,7 @@ if [[ -n $bundled || -n $oldDb ]]; then
   if [[ -n $oldDb ]]; then
     [[ $oldDb =~ ^sha256:[0-9a-f]{64}$ && -n $upgrade ]]
   else
-    [[ -z $upgrade || -n $r5Base ]]
+    [[ -z $upgrade || -n $r5Base || -n $schemaBase ]]
   fi
 fi
 # Resources: candidate alone, v0.3.0 with a real trial reader, or v0.3.2-rc.2.
@@ -85,12 +137,12 @@ fi
 if ! $legacy || [[ -n $upgrade ]]; then
   [[ ${ROCK_SERVER_DIGEST:-} =~ ^sha256:[0-9a-f]{64}$ ]]
 fi
+initialDigest=${schemaBase:-${r5Base:-${oldServer:-${ROCK_SERVER_DIGEST:-}}}}
 if [[ $tls == 1 ]]; then [[ $legacy == false && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]]; fi
 if [[ $fault == 1 ]]; then [[ $legacy == false || -n $upgrade ]]; fi
 kube() { kubectl --kubeconfig="$config" --request-timeout=30s "$@"; }
 [[ $(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}') == https://127.0.0.1:6443 ]]
 [[ $(kube get ns rock-dev-ci -o jsonpath='{.metadata.labels.rock\.dev/purpose}') == local-k3s-development ]]
-"$helm" show chart "$chart" | grep -q '^name: rock$'
 created=$(kube create -f - -o json <<'YAML'
 apiVersion: v1
 kind: Namespace
@@ -102,12 +154,13 @@ YAML
 ns=$(jq -r .metadata.name <<<"$created")
 uid=$(jq -r .metadata.uid <<<"$created")
 k() { kube -n "$ns" "$@"; }
+h() { "$helm" --kubeconfig="$config" -n "$ns" "$@"; }
 cleanup() {
   if [[ -n ${pf:-} ]]; then kill "$pf" || true; fi
   if [[ -n ${backup:-} ]]; then rm -f -- "$backup"; fi
   if [[ -n ${certDir:-} ]]; then rm -f "$certDir/tls.key" "$certDir/tls.crt"; rmdir "$certDir"; fi
   if [[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && $(kube get ns "$ns" -o jsonpath='{.metadata.uid}') == "$uid" ]]; then
-    if [[ ${schema:-0} == 64 || -n $r5Base ]]; then h uninstall rock --ignore-not-found --wait || true; fi
+    if ((targetSchema >= 64)); then h uninstall rock --ignore-not-found --wait || true; fi
     kube delete namespace "$ns" --wait=true --timeout=60s
   fi
 }
@@ -179,7 +232,6 @@ else
   dbPod=rock-mariadb-0
   sql() { k exec "$dbPod" -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -N -h 127.0.0.1 -u rock rock -e "$1"' sh "$1"; }
 fi
-h() { "$helm" --kubeconfig="$config" -n "$ns" "$@"; }
 secretVersion=$(k get secret "$secret" -o jsonpath='{.metadata.uid}:{.metadata.resourceVersion}')
 values=(--set-string "publicOrigin=$ROCK_DRILL_ORIGIN" --wait --timeout 3m)
 if [[ $resources == 1 ]]; then
@@ -234,7 +286,9 @@ if [[ -n $bundled ]]; then
 else
   candidate+=(--set mariadb.enabled=false)
 fi
-if [[ -n $oldDb ]]; then
+if [[ -n $schemaBase ]]; then
+  install=("${candidate[@]}" --set-string "image.digest=$schemaBase")
+elif [[ -n $oldDb ]]; then
   install=("${candidate[@]}" --set-string "mariadb.image.digest=$oldDb,image.digest=$oldServer")
 elif [[ -n $oldServer ]]; then
   install=(--set-string "image.repository=$registry/rock-server,image.digest=$oldServer")
@@ -257,7 +311,7 @@ seed_fixture() {
   [[ $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ && -n $uid && $bootstrap == false ]]
   kube get ns "$ns" -o json | jq -e --arg uid "$uid" '.metadata | .uid==$uid and .labels["rock.dev/purpose"]=="local-helm-drill"' >/dev/null
   [[ $(sql 'SELECT COUNT(*) FROM login_accounts') == 0 ]]
-  k get deployment rock-server -o json | jq -e --arg image "$registry/rock-server@${r5Base:-$ROCK_SERVER_DIGEST}" '
+  k get deployment rock-server -o json | jq -e --arg image "$registry/rock-server@$initialDigest" '
     .spec.template.spec as $pod | $pod.containers[] | select(.name=="server" and .image==$image) |
     [.env[] | select(.name=="ROCK_DB_PASSWORD" or .name=="ROCK_CONTROL_PLANE_DATABASE_DSN")] as $env |
     select($env[-1].valueFrom.secretKeyRef.name=="rock-secret" or
@@ -306,15 +360,22 @@ first_login() {
     any(.volumes[]; .name=="kubernetes-api" and .projected.sources[0].serviceAccountToken.path=="token") and
     any(.containers[0].volumeMounts[]; .mountPath=="/var/run/secrets/kubernetes.io/serviceaccount" and .readOnly)' >/dev/null
 }
-schema=52
 use_chart_schema() {
-  # Helm rollback restores the old image, not the migrated database.
-  local version
-  version=$("$helm" show chart "$1" | awk '/rock.dev\/database-schema:/ {gsub(/"/, "", $2); print $2}')
-  if [[ $version =~ ^(5[345678]|64)$ ]] && ((version > schema)); then schema=$version; fi
+  if [[ -n $upgrade && $1 == "$upgrade" ]]; then schema=$targetSchema; fi
 }
 check_replay() {
   [[ $(sql 'SELECT version FROM schema_migrations WHERE dirty=0') == "$schema" ]]
+  if ((schema >= 65)); then
+    # Match column order, not generated index names. A residual unique UID or
+    # namespace alone would still prevent independent grants to two teams.
+    [[ $(sql "SELECT IF(index_name='PRIMARY','PK','UNIQUE'), GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='namespace_grants'
+      AND non_unique=0 GROUP BY index_name ORDER BY 1,2") == $'PK\tnamespace,team_id\nUNIQUE\tenvironment_id\nUNIQUE\trevision\nUNIQUE\tuid,team_id' ]]
+  fi
+  if ((schema >= 66)); then
+    [[ $(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+      AND table_type='BASE TABLE' AND table_name IN ('platform_registries','platform_registry_grants','platform_image_copies')") == 3 ]]
+  fi
   local operation app
   operation=$(sql "SELECT id FROM operations WHERE type='team.create' AND status='succeeded' AND idempotency_key='helm-drill-replay'")
   [[ $operation =~ ^[0-9a-f-]{36}$ && $operation == "${ROCK_DRILL_OPERATION:-$operation}" ]]
@@ -362,7 +423,9 @@ check() {
       echo 'TLS: hostname and certificate verified, loopback 200, direct ingress 403'
     fi
   fi
-  if [[ $schema == 64 && ${ROCK_DRILL_LIFECYCLE:-0} == 1 && -z ${lifecycleDone:-} ]]; then
+  local -x ROCK_DRILL_SCHEMA=$schema
+  if [[ $schema != "$targetSchema" ]]; then local -x ROCK_DRILL_COMPARE_WEB=0; fi
+  if [[ $schema =~ ^6[4-9]$ && $schema == "$targetSchema" && ${ROCK_DRILL_LIFECYCLE:-0} == 1 && -z ${lifecycleDone:-} ]]; then
     [[ $ROCK_DRILL_FIXTURE == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ ]]
     printf '%s' "$password" | KUBECONFIG="$config" node dev/k3s/check-lifecycle.mjs "$ns" "$uid"
     lifecycleDone=1
@@ -375,7 +438,6 @@ if [[ $headlamp == 1 || $resources == 1 ]]; then
   source dev/k3s/drill-fixture.sh
 fi
 if [[ $headlamp == 1 ]]; then
-  use_chart_schema "$chart"
   source dev/k3s/drill-headlamp.sh
   exit 0
 fi
@@ -383,18 +445,31 @@ if [[ $resources == 1 ]]; then
   source dev/k3s/drill-resources.sh
   exit 0
 fi
-use_chart_schema "$chart"
 h install rock "$chart" "${values[@]}" "${install[@]}" --set bootstrap.enabled="$bootstrap"
 first_login
 if $legacy; then
   original=(rock-nginx 80 legacy-proxy)
   check rock-api 8090 legacy-direct
 else
-  original=(rock-server 80 server "${r5Base:-${oldServer:-$ROCK_SERVER_DIGEST}}")
+  original=(rock-server 80 server "$initialDigest")
 fi
 check "${original[@]}"
 if [[ -n $r5Base ]]; then
   source dev/k3s/drill-r5-upgrade.sh
+  exit 0
+fi
+if [[ -n $schemaBase ]]; then
+  # External migrations run in a pre-upgrade hook, before Recreate stops the old Pod.
+  k scale deployment/rock-server --replicas=0
+  k wait --for=delete pod -l app.kubernetes.io/component=server --timeout=90s
+  check_replay
+  baselineSchema=$schema
+  use_chart_schema "$upgrade"
+  h upgrade rock "$upgrade" --reset-values "${values[@]}" "${candidate[@]}" --set bootstrap.enabled=false
+  [[ $(k get deployment rock-server -o jsonpath='{.spec.template.spec.containers[0].image}') == "$registry/rock-server@$ROCK_SERVER_DIGEST" ]]
+  k scale deployment/rock-server --replicas=1
+  check rock-server 80 server
+  echo "PASS: schema $baselineSchema -> $schema, grant indexes and replay; no rollback to the old binary"
   exit 0
 fi
 if [[ -n $bundled ]]; then

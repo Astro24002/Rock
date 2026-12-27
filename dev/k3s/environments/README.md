@@ -1,57 +1,49 @@
-# Local Argo environments
+# Local K3s environments
 
-These commands target only the dedicated local K3s installations described in
-[Persistent test and staging](../README.md#persistent-test-and-staging). They are
-not production upgrade instructions. Use a private kubeconfig, the loopback API
-and trusted operators. The workflow submitter and anyone who can edit the
-template are trusted to authorize deployments.
+Both namespaces use Helm release `rock`. Use a private local kubeconfig and
+the loopback API. See [Persistent test and staging](../README.md#persistent-test-and-staging).
+No CronWorkflow runs locally. These checks do not install, upgrade or fetch
+a release.
 
-## Runner rollout
+- `bash dev/k3s/environments/run.sh test` probes `rock-dev`, then runs Chart
+  checks, frontend build, Go tests and Chromium tests against the working tree.
+  Install Playwright and Chromium and set `ROCK_PLAYWRIGHT_MODULE` if needed.
+- `bash dev/k3s/environments/run.sh rc` (alias: `staging`) checks the running
+  `rock-rc` deployment, GHCR digest reference, RC version, readiness, pages,
+  assets and anonymous API denials. Check the exact image and Chart digests
+  against the release separately. Never install a development build here.
 
-An existing CronWorkflow runs the **installed** runner, not this checkout.
-Before an R5 RC is visible, arrange a maintenance window, pause old scheduling
-and drain old workflows. Review and run `bash dev/k3s/environments/run.sh setup`
-to rebuild the runner and apply the template and schedule. Verify the pinned
-image and schedule before resuming. Setup changes the cluster; it does not back
-up either environment. Manual submissions check the template's
-`rock.dev/runner-sha256` against the local `deploy.py` to catch stale runners.
+## Manual release acceptance
 
-- `bash dev/k3s/environments/run.sh test` checks the **running** local image and
-  service in `rock-r5` (readiness, pages, assets and protected API responses).
-  It then runs Chart checks, frontend build, Go tests and Chromium tests against
-  the **working tree**, not the database in that installation. Install Playwright
-  and Chromium first; set `ROCK_PLAYWRIGHT_MODULE` if not installed locally.
-  This does not upgrade the development release. Do that separately before
-  testing changes on the cluster. No publication credentials are needed.
-- `bash dev/k3s/environments/run.sh staging` uses only verified published RCs
-  in `rock-staging-r5`. It selects the newest RC on first install and then the next
-  numerical RC. No newer RC means smoke checks only. An approval cannot select
-  or skip an RC.
-- Acceptance uses a bundled database, Helm release `rock`,
-  and `rbac.create=false`. The installer cannot grant cluster permissions.
-  Do not grant it additional RBAC, database access or a shared admin token.
-  Review the [Chart's permission limits](../../../charts/rock/README.md#服务账号和权限).
-
-## First schema 64 run
-
-If the legacy staging database cannot be migrated, preserve it. An existing
-local Argo installation can instead use an isolated R5 staging namespace:
+The RC installation stays stopped between checks. Use its own PVC,
+`rock-secret`, `rock-mariadb-auth`, `rbac.create=false` and
+`publicOrigin=http://localhost:18098`. To start an existing installation:
 
 ```bash
-bash dev/k3s/environments/bootstrap.sh staging-r5
-bash dev/k3s/environments/run.sh setup staging-r5
-# After the release appears in the GitHub feed, submit the first run manually:
-bash dev/k3s/environments/run.sh staging-r5
-kubectl -n rock-staging-r5 port-forward --address 127.0.0.1 svc/rock-server 18098:80
+kubectl -n rock-rc scale statefulset/rock-mariadb --replicas=1
+kubectl -n rock-rc rollout status statefulset/rock-mariadb --timeout=180s
+kubectl -n rock-rc scale deployment/rock-server --replicas=1
+bash dev/k3s/environments/run.sh rc
+kubectl -n rock-rc port-forward --address 127.0.0.1 svc/rock-server 18098:80
 ```
 
-This directs the local schedule to `rock-staging-r5` (http://localhost:18098),
-with its own namespaced installer, keys and storage. Pause scheduling until the
-first run succeeds. No data, RBAC or secrets are copied from `rock-staging`.
-Both `setup` and `setup staging-r5` retain this target. The legacy `--approve-r5` commands below are for separately authorized historical migrations only, not routine deployment. Never start parked databases as part of an acceptance run.
+After checking the release, stop the port forward, then stop the application
+before MariaDB. Keep the data unless an explicit reset is requested.
+
+```bash
+kubectl -n rock-rc scale deployment/rock-server --replicas=0
+kubectl -n rock-rc wait --for=delete pod -l app.kubernetes.io/name=rock --timeout=120s
+kubectl -n rock-rc scale statefulset/rock-mariadb --replicas=0
+```
+
+## Historical Argo migration notes
+
+The following describes the retired installer only. The old targets are
+not the current development and RC releases. Local Argo setup is disabled
+by default. Do not start parked databases for a routine acceptance check.
 
 Use a manual submission for each environment. Cron has no approval and cannot
-perform the first R5 install or cross from an earlier schema. With no Helm
+perform the first R5 install or cross from a pre-R5 schema. With no Helm
 release, the launcher requires an empty PVC list and checks legacy bindings.
 A retained volume is **not** a fresh install. Do not remove it to pass the check.
 
@@ -103,12 +95,36 @@ an old Workflow. If anything changes, stop and review again.
 
 ## Subsequent runs
 
-Schema 64 uses reviewed reset values without `headlamp`, `serviceAccountName`
-or `resourcePolicyConfigMap`. Only a deployed R5 release with the runner's
-`localAcceptanceSchema=64` Helm value can proceed unattended to another
-schema 64 build. This marker is not a database inspection. An unmarked R5
-installation, failed revision, downgrade or unknown schema requires manual
-review. Do not rely on Helm rollback to recover data or deleted namespaces.
+Schemas 64 through 69 use reviewed reset values without `headlamp`,
+`serviceAccountName` or `resourcePolicyConfigMap`. The runner requires a
+deployed R5 revision whose numeric `localAcceptanceSchema` Helm value matches
+the installed app version. It accepts the same schema or a forward upgrade
+and writes the target schema marker. Development versions `0.5.0-dev.3`,
+`0.5.0-dev.4`, `0.5.0-dev.5`, `0.5.0-dev.6` and `0.5.0-dev.7` use 65, 66, 67, 68 and 69 respectively.
+RC.1 and RC.2 use schema 64. RC.3 uses schema 69. Back up before crossing that boundary.
+A missing or inconsistent R5 marker, failed revision,
+unknown schema or downgrade blocks deployment. This marker is not a database
+inspection. Do not edit it to bypass a check.
+
+Before the first schema 65 upgrade, pause scheduling, drain writers, verify a
+clean schema 64 and rehearse restoring the backup with the original keys.
+In `namespace_grants`, the primary key becomes `(namespace, team_id)`;
+`(uid, team_id)` and `revision` are unique. Check for duplicate revisions
+before migration and reconcile grants by team afterwards. Multiple teams can
+hold independent grants on one namespace; environment bindings stay exclusive.
+Never run a schema 64 binary against a migrated or partially migrated database.
+Do not use `--atomic`, rollback or automatic downgrade across this boundary.
+Recovery requires an isolated restore of the pre-upgrade database and matching
+keys, configuration, chart and image. Helm cannot restore deleted namespaces.
+
+For the disposable [Helm drill](../README.md#packaged-helm-release-drill) only, pass the verified
+baseline chart first and a higher-schema chart second. Set exactly one of
+`ROCK_DRILL_64_DIGEST`, `ROCK_DRILL_65_DIGEST`, `ROCK_DRILL_66_DIGEST` or `ROCK_DRILL_67_DIGEST`
+to the matching baseline registry manifest digest and `ROCK_SERVER_DIGEST` to the distinct
+candidate digest. This path stops the old server before migration, checks the
+schema, grant indexes and operation replay, then cleans up without rollback.
+The separate `ROCK_DRILL_040_DIGEST` drill restores its schema 58 backup before
+starting the original server.
 
 Historical charts below schema 55 retain the old ConfigMap path. Schemas
 55–58 preserve the first import and retry behavior. Unverified legacy imports

@@ -269,6 +269,9 @@ func (s *EnvironmentLifecycle) activate(ctx context.Context, api namespaceAPI, c
 			return ErrEnvironmentConflict
 		}
 		g := resources.Grant{Team: l.TeamID, Environment: &l.EnvironmentID, Namespace: l.Name, UID: *l.UID}
+		if err := rejectEnvironmentReferences(tx.Model(&namespaceGrant{}).Where("namespace=? OR uid=?", l.Name, *l.UID)); err != nil {
+			return err
+		}
 		if err := storeGrant(tx, &cmd.ActorID, nil, &g); err != nil {
 			return err
 		}

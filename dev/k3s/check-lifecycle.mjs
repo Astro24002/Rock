@@ -77,7 +77,7 @@ async function checkExternalNamespace() {
   assert.ok(fixture.uid)
   try {
     const marker = JSON.parse(kubectl('create','configmap','grant-check','-n',name,'--from-literal=drill=1','-o','json')).metadata
-    async function checkGrant(status) {
+    async function checkGrant(status,expected=[]) {
       const result = await api('/admin/namespaces?name='+name)
       assert.equal(result.discovery,'ok')
       assert.equal(result.items.length,1)
@@ -86,11 +86,16 @@ async function checkExternalNamespace() {
       assert.equal(row.uid,fixture.uid)
       assert.equal(row.source,'external')
       assert.equal(row.status,status)
-      assert.equal(row.team_id,status==='assigned' ? team : undefined)
+      if (row.grants) {
+        assert.equal(row.team_id,undefined)
+        assert.deepEqual(row.grants.map(g=>g.team_id).sort(),[...expected].sort())
+      } else {
+        assert.equal(row.team_id,expected[0])
+      }
       assert.equal(row.environment_id,undefined)
       assert.deepEqual(await api(root+'/delivery'),before)
-      assert.equal((await api(namespaces)).includes(name),status==='assigned')
-      if (status==='available') await api(configmaps,'GET',undefined,403,'RESOURCE_ACCESS_DENIED')
+      assert.equal((await api(namespaces)).includes(name),expected.includes(team))
+      if (!expected.includes(team)) await api(configmaps,'GET',undefined,403,'RESOURCE_ACCESS_DENIED')
       return row
     }
     const list = await api('/admin/namespaces')
@@ -99,12 +104,28 @@ async function checkExternalNamespace() {
     await checkGrant('available')
     await api(grant,'PUT',{uid:randomUUID(),team_id:team},409)
     await api(grant,'PUT',{uid:fixture.uid,team_id:team})
-    const {revision} = await checkGrant('assigned')
+    const row = await checkGrant('assigned',[team])
+    const revision = row.grants ? row.grants[0].revision : row.revision
     assert.ok(revision)
     await api(grant,'DELETE',{revision:randomUUID()},409)
     const {items} = await api(configmaps)
     assert.ok(items.some(item=>item.name===marker.name && item.uid===marker.uid))
-    await api(grant,'DELETE',{revision})
+    if (row.grants) {
+      const secondSlug = slug+'-b'
+      await api('/teams','POST',{name:secondSlug})
+      const other = (await api('/admin/teams')).find(t=>t.slug===secondSlug).id
+      await api(grant,'PUT',{uid:fixture.uid,team_id:other})
+      const both = await checkGrant('assigned',[team,other])
+      const second = both.grants.find(g=>g.team_id===other)
+      assert.notEqual(second.revision,revision)
+      await api(grant,'DELETE',{revision})
+      const remaining = await checkGrant('assigned',[other])
+      assert.equal(remaining.grants[0].revision,second.revision)
+      await api(grant,'DELETE',{revision},409)
+      await api(grant,'DELETE',{revision:second.revision})
+    } else {
+      await api(grant,'DELETE',{revision})
+    }
     await checkGrant('available')
     const live = get('namespace',name)
     assert.equal(live.metadata.uid,fixture.uid)

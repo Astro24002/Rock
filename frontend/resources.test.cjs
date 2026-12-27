@@ -651,7 +651,7 @@ test('Deployment edits separate Spec from Status and clear only the changed tag�
     if (path.endsWith('/preflight')) {
       const {changes}=route.request().postDataJSON()
       posts.push(changes)
-      return data({plan_id:'plan',image_identity_risk:posts.length===1,diffs:changes.map(({section,values})=>({section,before:{image:containers.find(c=>'image:'+c.name===section).image},after:values}))})
+      return data({plan_id:'plan',image_identity_risk:true,image_risks:posts.length===1?['pvc','secret']:['image_source','custom_service_account'],diffs:changes.map(({section,values})=>({section,before:{image:containers.find(c=>'image:'+c.name===section).image},after:values}))})
     }
     if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
     return assets(route,path)
@@ -708,6 +708,8 @@ test('Deployment edits separate Spec from Status and clear only the changed tag�
   await page.getByRole('dialog').getByText(repo+':v2',{exact:true}).waitFor()
   assert.deepEqual(posts[0],[{section:'image:app',values:{image:repo+':v2'}}])
   const confirmImage=page.getByRole('button',{name:'确认保存',exact:true})
+  await page.getByText(/持久卷（PVC）.*Secret 引用/).waitFor()
+  assert.equal(await page.getByText(/新的镜像来源/).count(),0)
   assert.ok(await confirmImage.isDisabled())
   await page.getByLabel('我已核对镜像版本并确认权限风险').check()
   assert.ok(await confirmImage.isEnabled())
@@ -721,6 +723,9 @@ test('Deployment edits separate Spec from Status and clear only the changed tag�
   assert.equal(await pin('worker'),digest.slice(1))
   await click('预检')
   await page.getByText(/proxy：已解除摘要锁定，将按标签 stable/).waitFor()
+  await page.getByText(/IMAGE_NAME 已变更/).waitFor()
+  await page.getByText(/自定义服务账号/).waitFor()
+  assert.ok(await confirmImage.isDisabled())
   assert.deepEqual(posts[1],[{section:'image:proxy',values:{image:'mirror:5000/proxy:stable'}}])
   if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/tag-unlock.png`})
   await click('返回修改')

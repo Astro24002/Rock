@@ -2,14 +2,13 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"regexp"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
+	oci "rock/internal/controlplane/platformartifact"
 	"rock/internal/controlplane/projectci"
 )
 
@@ -20,7 +19,7 @@ type registryPackage struct {
 
 var registryTag = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
 
-func registryPackages(ctx context.Context, cfg projectci.TeamRegistry, password []byte, repo string, tags []string) []registryPackage {
+func registryPackages(ctx context.Context, cfg projectci.TeamRegistry, password []byte, repo string, tags []string) ([]registryPackage, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -44,7 +43,17 @@ func registryPackages(ctx context.Context, cfg projectci.TeamRegistry, password 
 	}
 	close(jobs)
 	workers.Wait()
-	return packages
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	for _, pkg := range packages {
+		if pkg.Kind == "" {
+			return nil, errRegistryDenied
+		}
+	}
+	return slices.DeleteFunc(packages, func(p registryPackage) bool {
+		return p.Kind != cfg.Category
+	}), nil
 }
 
 func manifestKind(ctx context.Context, client *http.Client, cfg projectci.TeamRegistry, password []byte, repo, tag string) string {
@@ -52,46 +61,20 @@ func manifestKind(ctx context.Context, client *http.Client, cfg projectci.TeamRe
 	if err != nil {
 		return "unknown"
 	}
-	req.Header.Set("Accept", "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json")
+	req.Header.Set("Accept", oci.ManifestAccept)
 	if cfg.Username != "" {
 		req.SetBasicAuth(cfg.Username, string(password))
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "unknown"
+		return ""
 	}
 	defer resp.Body.Close()
-	var manifest struct {
-		SchemaVersion           int
-		ArtifactType, MediaType string
-		Config                  struct{ MediaType string }
-		Manifests               []struct {
-			Platform struct{ OS, Architecture string }
-		}
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&manifest) != nil || manifest.SchemaVersion != 2 {
+	if resp.StatusCode == http.StatusNotFound {
 		return "unknown"
 	}
-	kind := manifest.ArtifactType
-	if kind == "" {
-		kind = manifest.Config.MediaType
+	if resp.StatusCode != http.StatusOK {
+		return ""
 	}
-	switch {
-	case strings.HasPrefix(kind, "application/vnd.cncf.helm."):
-		return "helm"
-	case kind == "application/vnd.oci.image.config.v1+json", kind == "application/vnd.docker.container.image.v1+json":
-		return "image"
-	case kind != "":
-		return "other"
-	case manifest.MediaType == "application/vnd.docker.distribution.manifest.list.v2+json":
-		return "image"
-	case manifest.MediaType == "application/vnd.oci.image.index.v1+json":
-		for _, child := range manifest.Manifests {
-			p := child.Platform
-			if p.OS != "" && p.OS != "unknown" && p.Architecture != "" && p.Architecture != "unknown" {
-				return "image"
-			}
-		}
-	}
-	return "unknown"
+	return oci.ManifestKind(resp.Body)
 }

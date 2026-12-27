@@ -55,11 +55,11 @@ func NewManaged(source GrantSource) *Reader {
 }
 
 type Grant struct {
-	Team        uuid.UUID  `json:"team_id" gorm:"column:team_id"`
+	Team        uuid.UUID  `json:"team_id" gorm:"column:team_id;primaryKey;uniqueIndex:uk_grant_uid_team,priority:2"`
 	Namespace   string     `json:"namespace" gorm:"primaryKey"`
-	UID         uuid.UUID  `json:"uid" gorm:"uniqueIndex"`
+	UID         uuid.UUID  `json:"uid" gorm:"uniqueIndex:uk_grant_uid_team,priority:1"`
 	Environment *uuid.UUID `json:"environment_id,omitempty" gorm:"column:environment_id"`
-	Revision    uuid.UUID  `json:"revision"`
+	Revision    uuid.UUID  `json:"revision" gorm:"uniqueIndex:uk_grant_revision"`
 }
 
 func (r *Reader) LegacyGrants() ([]Grant, error) {

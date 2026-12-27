@@ -4,8 +4,11 @@ import os
 import re
 import subprocess
 import sys
+from functools import lru_cache
 
 import yaml
+
+from environments.deploy import r5_schema
 
 HELM = os.getenv('HELM', 'helm')
 HEADLAMP_IMAGE = ('ghcr.io/headlamp-k8s/headlamp@sha256:'
@@ -13,10 +16,15 @@ HEADLAMP_IMAGE = ('ghcr.io/headlamp-k8s/headlamp@sha256:'
 ENABLE = 'headlamp.enabled=true,headlamp.trustedUsersOnly=true,headlamp.existingSecret=trial-credential'
 
 
-def version(chart):
+@lru_cache(maxsize=None)
+def metadata(chart):
     info = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
     assert info['version'] == info['appVersion']
-    return info['version']
+    version = info['version']
+    if version.startswith('0.5.'):
+        schema = r5_schema(version)
+        assert schema is not None and info['annotations']['rock.dev/database-schema'] == str(schema), (version, schema)
+    return info
 
 
 def render(path, *values, name='rock', namespace='trial', reject=False):
@@ -30,7 +38,7 @@ def render(path, *values, name='rock', namespace='trial', reject=False):
         assert result.returncode != 0, values
         return result.stderr
     assert not result.returncode, result.stderr
-    current = r5 and path == chart
+    current = metadata(path)['version'].startswith('0.5.')
     if current:
         manifest = result.stdout.lower()
         for retired in ('headlamp', 'rock_resource_policy_file', 'resource-policy', 'namespaces.json'):
@@ -99,8 +107,9 @@ def check_cluster_binding(objects, release='rock', namespace='trial', server='ro
     read = 'get list watch'
     create = read + ' create'
     patch = create + ' patch'
+    before_namespace_list = template['metadata']['labels']['app.kubernetes.io/version'] in ('0.5.0-dev.1', '0.5.0-rc.1')
     rules = [
-        ('', 'namespaces', 'get list create delete'),
+        ('', 'namespaces', 'get create delete' if before_namespace_list else 'get list create delete'),
         ('authorization.k8s.io', 'selfsubjectaccessreviews', 'create'),
         ('', 'pods/log', 'get'),
         ('', 'pods endpoints events serviceaccounts', read),
@@ -280,20 +289,16 @@ def check_resource_policy(chart, defaults):
 
 
 chart = sys.argv[1]
-candidate = version(chart)
+meta = metadata(chart)
+candidate = meta['version']
 r5 = candidate.startswith('0.5.')
 builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2')
 defaults = yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
 managed_rbac = not chart.endswith('.tgz') or 'rbac' in defaults
 # Keep the documented v0.2.0 packaged release drill reproducible.
-if r5:
-    assert re.fullmatch(r'0\.5\.\d+(-(dev|rc)\.[1-9]\d*)?', candidate)
-    meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
-    assert meta['annotations']['rock.dev/database-schema'] == '64'
-else:
+if not r5:
     assert re.fullmatch(r'0\.[34]\.\d+(-rc\.[1-9]\d*)?', candidate) or (candidate == '0.2.0' and chart.endswith('.tgz'))
 if candidate.startswith('0.4.'):
-    meta = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
     released = chart.endswith('.tgz') and candidate in ('0.4.0-rc.1', '0.4.0-rc.2', '0.4.0-rc.3')
     schema = '53' if released else ('56' if managed_rbac else '55')
     if managed_rbac and not re.fullmatch(r'0\.4\.0-rc\.[1-8]', candidate):
@@ -454,16 +459,22 @@ for bad in ('nginx.enabled=false', 'service.port=0', 'service.port=65536',
             'image.digest=bad', 'image.tag=test,image.digest=' + digest):
     render(chart, bad, reject=True)
 for baseline in sys.argv[2:]:
-    previous = version(baseline)
-    if r5 and previous in ('0.4.0', '0.4.1'):
-        # Model reset-values: the old release used the proxy, the candidate must not.
+    previous = metadata(baseline)['version']
+    if r5 and (previous in ('0.4.0', '0.4.1') or previous.startswith('0.5.')):
+        legacy_proxy = previous.startswith('0.4.')
+        if not legacy_proxy:
+            assert r5_schema(previous) <= r5_schema(candidate), 'Refusing R5 schema downgrade'
         for options in ([], external):
-            before = render(baseline, *options, ENABLE)
+            before = render(baseline, *options, ENABLE if legacy_proxy else 'bootstrap.enabled=false')
             after = render(chart, *options, 'bootstrap.enabled=false')
-            assert ('Deployment', 'rock-headlamp') in before and ('Secret', 'trial-credential') not in before
-            assert ('Secret', 'trial-credential') not in after
-            check_server_binding(before)
-            check_cluster_binding(after)
+            bindings = check_cluster_binding(after)
+            if legacy_proxy:
+                # Model reset-values: the old release used the proxy, the candidate must not.
+                assert ('Deployment', 'rock-headlamp') in before and ('Secret', 'trial-credential') not in before
+                assert ('Secret', 'trial-credential') not in after
+                check_server_binding(before)
+            else:
+                assert check_cluster_binding(before) == bindings
             assert workload(before, 'rock-server', 80, 'rock-secret', repository + ':' + previous) == workload(
                 after, 'rock-server', 80, 'rock-secret', server_image)
             if not options:

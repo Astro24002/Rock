@@ -10,6 +10,7 @@ const teamID = process.env.ROCK_DRILL_TEAM || '22222222-2222-4222-8222-222222222
 const origin = process.env.ROCK_DRILL_ORIGIN || 'http://127.0.0.1:8090'
 const tls = origin.startsWith('https://')
 const resourceDrill = process.env.ROCK_DRILL_RESOURCES === '1'
+const expectedSchema = Number(process.env.ROCK_DRILL_SCHEMA)
 const nativeNS = resourceDrill && process.env.ROCK_DRILL_NAMESPACE
 const compareWeb = mode === 'server' && process.env.ROCK_DRILL_COMPARE_WEB === '1'
 const web = 'backend/internal/controlplane/web'
@@ -24,6 +25,8 @@ const routes = `/ /login /register /workbench /releases /applications /runtime /
   /projects/detail?team=22222222-2222-4222-8222-222222222222&project=test /workspaces
   /environments /settings/models /settings/credentials /settings/ssh-keys /settings/identity
   /system/status /system/commands /system/requests /observability /team/discovery`.split(/\s+/)
+if ([66,67,68,69].includes(expectedSchema)) routes.push('/admin/registries')
+if (expectedSchema === 66) routes.push('/admin/artifacts')
 const resources = new Set()
 let platformWorkspace = false
 async function request(path, status, opts = {}) {
@@ -69,6 +72,7 @@ for (const path of resources) {
   assert.ok(content.length)
   if (compareWeb) compare((path.startsWith('/assets/') ? 'dist' : 'assets') + path, content)
 }
+if ([67,68,69].includes(expectedSchema)) await request('/admin/artifacts', 404)
 for (const path of ['/unknown', '/v1/unknown', '/assets/missing.js', '/missing.js']) {
   assert.doesNotMatch(await (await request(path, 404)).text(), /<!doctype html>/i)
 }
@@ -92,10 +96,13 @@ assert.equal(me.email, username === 'admin' ? 'admin@rock.invalid' : username)
 const memberships = (await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data
 assert.ok(memberships.some(t => t.team_id === teamID))
 const managed = memberships.some(t => t.is_default)
+const r5Schema = [64,65,66,67,68,69].includes(expectedSchema)
+if (r5Schema) assert.ok(routes.includes('/admin/reclaims'), 'Expected R5 admin routes')
 if (routes.includes('/admin/reclaims')) {
   const get = async (path, code=200) => (await (await request('/v1/'+path,code,{headers:{cookie}})).json()).data
   const status = await get('admin/status')
-  assert.equal(status.schema_version,64)
+  assert.ok(r5Schema, 'Missing or unsupported R5 drill schema')
+  assert.equal(status.schema_version,expectedSchema)
   assert.equal(status.checks.find(check=>check.name==='database').state,'ok')
   const tasks = await get('admin/status/tasks')
   assert.ok(tasks.items.length)

@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/team-lifecycle.css">
   <link rel="stylesheet" href="/platform-environments.css">
   <link rel="stylesheet" href="/platform-namespaces.css">
+  <link rel="stylesheet" href="/platform-registries.css">
   <link rel="stylesheet" href="/platform-settings.css">
   <link rel="stylesheet" href="/platform-status.css">
   <link rel="stylesheet" href="/platform-audit.css">
@@ -26,6 +27,7 @@
   <script src="/project-repository.js" defer></script>
   <script src="/repository-browser.js" defer></script>
   <script src="/project-ci.js" defer></script>
+  <script src="/platform-registries.js" defer></script>
   <script src="/artifact-registry.js" defer></script>
   <script src="/artifact-catalog.js" defer></script>
   <script src="/applications.js" defer></script>
@@ -103,6 +105,7 @@
             <h2 class="nav-group-title">平台服务</h2>
             <a class="side-link" href="/admin/environment-types" data-icon="Layers"><span class="side-label">环境类型</span></a>
             <a class="side-link" href="/admin/namespaces" data-icon="Box"><span class="side-label">命名空间管理</span></a>
+            <a class="side-link" href="/admin/registries" data-icon="Database"><span class="side-label">制品仓库管理</span></a>
             <a class="side-link" href="/admin/reclaims" data-icon="Cloud"><span class="side-label">资源回收站</span></a>
           </div>
           <div class="nav-group">
@@ -166,6 +169,12 @@
       <main id="main" tabindex="-1">
         <nav class="breadcrumb" aria-label="当前位置">
           <span id="page-group"></span><span data-icon="ChevronRight"></span><span id="page-title" aria-current="page"></span>
+          <span id="registry-trail" hidden>
+            <a href="/admin/registries">制品仓库管理</a><span data-icon="ChevronRight"></span>
+            <span id="registry-list-title" aria-current="page">Container Registry（镜像仓库）</span>
+            <a id="registry-list-link" href="/admin/registries/images">Container Registry（镜像仓库）</a>
+            <span id="registry-current" aria-current="page"></span>
+          </span>
         </nav>
         <div id="auth-error" class="inline-feedback" role="status" hidden></div>
         <section data-page="/releases" class="wb-page wide-page">
@@ -186,13 +195,11 @@
           <a href="/system/requests">请求记录</a>
           <a href="/system/commands">团队命令</a>
         </nav>
-        <section class="content-section" data-page="/artifacts" hidden>
+        <section class="content-section wide-page" data-page="/artifacts" hidden>
           <div class="section-heading"><h1>制品仓库</h1><button id="artifact-refresh" class="button" type="button">刷新</button></div>
-          <nav class="catalog-tabs" aria-label="制品视图"><a href="/artifacts">仓库浏览</a><a href="/artifacts?view=catalog">已登记制品</a></nav>
-          <div id="artifact-live">
-          <div class="field"><label for="artifact-picker">团队制品仓库</label><select id="artifact-picker" disabled></select></div>
-          <p id="artifact-origin" class="field-help"></p><div id="artifact-status" role="status"></div><div id="artifact-list"></div>
-          </div>
+          <nav class="catalog-tabs" aria-label="制品视图"><a href="/artifacts">制品清单</a><a href="/artifacts?view=registries">制品仓库</a></nav>
+          <div id="team-platform-registries" class="oci-view" hidden></div>
+          <div id="artifact-live" class="oci-view"></div>
           <div id="artifact-catalog" hidden>
             <form id="catalog-filter">
               <input name="registry_key" aria-label="仓库标识" placeholder="仓库标识" maxlength="63">
@@ -209,7 +216,7 @@
           <dialog id="artifact-dialog" class="admin-dialog" aria-labelledby="artifact-dialog-title">
           <h2 id="artifact-dialog-title">新增仓库</h2>
           <form id="artifact-form" class="project-form">
-            <div class="field"><label for="artifact-category">仓库分类</label><select id="artifact-category"><option value="image">镜像</option><option value="other">其他</option></select></div>
+            <div class="field"><label for="artifact-category">仓库分类</label><select id="artifact-category"><option value="image">Container Registry（镜像仓库）</option><option value="helm">Helm Chart Registry · OCI</option><option value="other">其他</option></select></div>
             <div class="field"><label for="artifact-key">仓库标识</label><input id="artifact-key" required maxlength="63" pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?" placeholder="release"></div>
             <div class="field"><label for="artifact-endpoint">仓库地址</label><input id="artifact-endpoint" required type="url" maxlength="253" placeholder="https://registry.example.com"></div>
             <div class="field"><label for="artifact-namespace">命名空间（可选）</label><input id="artifact-namespace" maxlength="200" placeholder="留空显示账号可见的全部仓库"></div>
@@ -355,23 +362,44 @@
           <div id="environment-types"></div>
         </section>
         <section class="content-section" data-page="/admin/namespaces" hidden>
-          <div class="section-heading"><h1>命名空间管理</h1><button class="button" id="namespace-refresh" type="button" data-icon="RefreshCw">刷新</button></div>
+          <div class="section-heading"><h1>命名空间管理</h1>
+            <div class="namespace-refresh-group"><span id="namespace-time"></span><button class="button" id="namespace-refresh" type="button" data-icon="RefreshCw" aria-label="刷新" title="刷新命名空间"></button></div>
+          </div>
           <div id="platform-namespaces">
-            <form role="search" class="admin-actions">
-              <input type="search" name="name" aria-label="命名空间名称" placeholder="输入完整的命名空间名称" autocomplete="off" spellcheck="false">
-              <button class="button primary" data-icon="Search">查询</button>
-              <select name="status" aria-label="归属状态"><option value="">全部归属状态</option></select>
-              <button class="button" type="reset" hidden>重置</button>
+            <form role="search" class="namespace-toolbar">
+              <div class="namespace-filters" role="group" aria-label="快速筛选">
+                <select name="status" aria-label="归属状态"><option value="">更多状态</option></select>
+              </div>
+              <div class="namespace-query">
+                <button type="submit" data-icon="Search" aria-label="查询" title="查询"></button>
+                <input type="search" name="name" aria-label="命名空间名称" placeholder="搜索命名空间、团队或环境" autocomplete="off" spellcheck="false">
+                <button type="reset" data-icon="X" aria-label="重置" title="重置筛选" hidden></button>
+              </div>
             </form>
             <div id="namespace-result" role="status" hidden></div>
             <div id="namespace-discovery" class="inline-feedback" role="status" hidden></div>
-            <div id="namespace-list"></div>
+            <div id="namespace-list" aria-live="polite"></div>
+            <dialog id="namespace-panel" aria-labelledby="namespace-panel-name">
+              <header>
+                <div><small>命名空间</small><h2 id="namespace-panel-name"></h2></div>
+                <button class="button" type="button" data-icon="X" title="关闭" aria-label="关闭"></button>
+              </header>
+              <div class="namespace-panel-body">
+                <div id="namespace-meta"></div>
+                <h3>已授权团队 <span id="namespace-grant-count"></span></h3>
+                <div id="namespace-current"></div>
+                <section id="namespace-add">
+                  <h3>添加团队</h3>
+                  <input type="search" placeholder="搜索团队名称或标识" aria-label="搜索团队" autocomplete="off">
+                  <div id="namespace-candidates"></div>
+                </section>
+              </div>
+            </dialog>
             <dialog class="admin-dialog" aria-labelledby="namespace-action-title">
               <h2 id="namespace-action-title"></h2>
               <form class="project-form">
                 <strong id="namespace-target"></strong>
                 <p id="namespace-description"></p>
-                <label class="field">所属团队<select name="team_id" required></select></label>
                 <div class="inline-feedback error" role="alert" hidden></div>
                 <div class="dialog-actions">
                   <button class="button" type="button">取消</button>
@@ -380,6 +408,18 @@
               </form>
             </dialog>
           </div>
+        </section>
+        <section class="content-section wide-page" data-page="/admin/registries" hidden>
+          <div class="section-heading"><h1>制品仓库管理</h1></div>
+          <div id="platform-registries" class="oci-view"></div>
+        </section>
+        <section class="content-section wide-page" data-page="/admin/registries/images" hidden>
+          <div class="section-heading"><h1>Container Registry（镜像仓库）</h1></div>
+          <div id="image-registries" class="oci-view"></div>
+        </section>
+        <section class="content-section wide-page" data-page="/admin/registries/images/detail" hidden>
+          <div class="section-heading"><h1 id="registry-detail-name">Container Registry（镜像仓库）</h1><div id="registry-detail-meta" class="oci-browser-heading"></div></div>
+          <div id="registry-inventory" class="oci-view"></div>
         </section>
         <section class="content-section" data-page="/admin/reclaims" hidden>
           <div class="section-heading"><h1>资源回收站</h1><button class="button" id="reclaim-refresh">刷新</button></div>

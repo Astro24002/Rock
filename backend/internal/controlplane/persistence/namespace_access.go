@@ -18,15 +18,21 @@ type NamespaceDiscovery interface {
 }
 
 type NamespaceAccess struct {
-	Name            string `json:"name"`
-	UID             string `json:"uid,omitempty"`
-	TeamID          string `json:"team_id,omitempty"`
-	TeamName        string `json:"team_name,omitempty"`
-	EnvironmentID   string `json:"environment_id,omitempty"`
-	EnvironmentName string `json:"environment_name,omitempty"`
-	Revision        string `json:"revision,omitempty"`
-	Source          string `json:"source"`
-	Status          string `json:"status"`
+	Name            string                `json:"name"`
+	UID             string                `json:"uid,omitempty"`
+	TeamID          string                `json:"team_id,omitempty"`
+	TeamName        string                `json:"team_name,omitempty"`
+	EnvironmentID   string                `json:"environment_id,omitempty"`
+	EnvironmentName string                `json:"environment_name,omitempty"`
+	Grants          []NamespaceTeamAccess `json:"grants" gorm:"-"`
+	Source          string                `json:"source"`
+	Status          string                `json:"status"`
+}
+
+type NamespaceTeamAccess struct {
+	TeamID   string `json:"team_id"`
+	TeamName string `json:"team_name"`
+	Revision string `json:"revision,omitempty"`
 }
 
 type NamespaceInventory struct {
@@ -63,7 +69,7 @@ func (r *Repository) NamespaceInventory(ctx context.Context, actor uuid.UUID, ap
 	rows := map[string]NamespaceAccess{}
 	if err == nil {
 		for _, ns := range live {
-			row := NamespaceAccess{Name: ns.Name, UID: ns.UID.String(), Source: "external", Status: "available"}
+			row := NamespaceAccess{Name: ns.Name, UID: ns.UID.String(), Source: "external", Status: "available", Grants: []NamespaceTeamAccess{}}
 			if ns.Reserved {
 				row.Source, row.Status = "reserved", "reserved"
 			} else if ns.Protected {
@@ -73,29 +79,48 @@ func (r *Repository) NamespaceInventory(ctx context.Context, actor uuid.UUID, ap
 		}
 	}
 	// Select only identifiers and display names, never deployment credentials.
-	var records []NamespaceAccess
+	var records []struct {
+		NamespaceAccess `gorm:"embedded"`
+		Revision        string
+	}
 	err = r.db.WithContext(ctx).Raw(`
  SELECT b.*, t.name AS team_name, e.name AS environment_name FROM (
    SELECT namespace AS name, uid, team_id, environment_id, revision, 'external' AS source, 'assigned' AS status
    FROM namespace_grants WHERE environment_id IS NULL
    UNION ALL
-   SELECT name, uid, team_id, environment_id, NULL, 'environment',
-     CASE WHEN status IN ('pending','reclaiming') THEN 'pending'
-          WHEN status='active' THEN 'managed' ELSE 'protected' END
-   FROM namespace_lifecycle WHERE active_marker=1
+   SELECT l.name, l.uid, l.team_id, l.environment_id, NULL, 'environment',
+     CASE WHEN l.status IN ('pending','reclaiming') THEN 'pending'
+          WHEN l.status='active' AND g.revision IS NOT NULL THEN 'managed' ELSE 'protected' END
+   FROM namespace_lifecycle l LEFT JOIN namespace_grants g
+     ON g.namespace=l.name AND g.uid=l.uid AND g.environment_id=l.environment_id AND g.team_id=l.team_id
+   WHERE l.active_marker=1
  ) b LEFT JOIN teams t ON t.id=b.team_id
  LEFT JOIN team_delivery_environments e ON e.id=b.environment_id AND e.team_id=b.team_id
- WHERE (?='' OR b.name=?)`, name, name).Scan(&records).Error
+ WHERE (?='' OR b.name=?) ORDER BY b.name,t.name,b.team_id`, name, name).Scan(&records).Error
 	if err != nil {
 		return out, err
 	}
-	for _, row := range records {
+	for _, record := range records {
+		row := record.NamespaceAccess
 		ns, present := rows[row.Name]
+		row.Grants = []NamespaceTeamAccess{}
 		if row.Status == "assigned" || row.Status == "managed" {
+			grant := NamespaceTeamAccess{TeamID: row.TeamID, TeamName: row.TeamName, Revision: record.Revision}
+			if row.Source == "external" {
+				row.TeamID, row.TeamName = "", ""
+				if len(ns.Grants) > 0 {
+					ns.Grants = append(ns.Grants, grant)
+					rows[row.Name] = ns
+					continue
+				}
+			}
+			row.Grants = append(row.Grants, grant)
 			if out.Discovery != "ok" {
 				row.Status = "unknown"
 			} else if !present || ns.UID != row.UID {
 				row.Status = "stale"
+			} else if row.Source == "external" && ns.Status != "available" {
+				row.Status = "protected"
 			}
 		}
 		rows[row.Name] = row
@@ -145,7 +170,8 @@ func (r *Repository) GrantExternalNamespace(ctx context.Context, a EnvironmentAc
 		for _, q := range []*gorm.DB{
 			tx.Model(&namespaceLifecycle{}).Where("(name=? AND active_marker=1) OR uid=?", name, uid),
 			tx.Model(&credential.DeploymentTarget{}).Where("namespace=?", name),
-			tx.Model(&namespaceGrant{}).Where("namespace=? OR uid=?", name, uid),
+			// Sharing requires the same live object and a different team.
+			tx.Model(&namespaceGrant{}).Where("(namespace=? OR uid=?) AND (namespace<>? OR uid<>? OR team_id=? OR environment_id IS NOT NULL)", name, uid, name, uid, tid),
 		} {
 			if err := rejectEnvironmentReferences(q); err != nil {
 				return err

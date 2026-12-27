@@ -1,12 +1,10 @@
 'use strict';
 (() => {
   const form = $('#artifact-form');
-  const list = $('#artifact-list');
   const dialog = $('#artifact-dialog');
   const directory = $('#artifact-directory');
   const save = form.querySelector('button[type="submit"]');
   let revision = 0, version = 0, context = '';
-  let registryKey='';
   let originalRegistryKey = '';
   const registryAddress = config => [config.endpoint, config.namespace].filter(Boolean).join('/');
   let teamRegistries = [];
@@ -27,6 +25,7 @@
     form.reset();
     version = config?.version || 0;
     $('#artifact-category').value = config?.category || 'image';
+    $('#artifact-category').disabled = !!config;
     $('#artifact-key').value = config?.registry_key || (teamRegistries.length ? '' : 'default');
     originalRegistryKey = config?.registry_key || '';
     $('#artifact-endpoint').value = config?.endpoint || '';
@@ -47,7 +46,7 @@
     directory.tBodies[0].replaceChildren();
     for (const config of teamRegistries) {
       const row = directory.tBodies[0].insertRow();
-      for (const value of [config.registry_key, config.category === 'image' ? '镜像' : '其他', registryAddress(config), config.username || '匿名访问']) {
+      for (const value of [config.registry_key, {image:'Container Registry（镜像仓库）',helm:'Helm Chart Registry',other:'其他'}[config.category], registryAddress(config), config.username || '匿名访问']) {
         const cell = row.insertCell();
         cell.textContent = value;
         cell.title = value;
@@ -109,47 +108,10 @@
       healthTimer = setInterval(checkAll, 60000);
     }
   }
-  function addRepository(teamID, repo, serial) {
-    const details = document.createElement('details');
-    const heading = document.createElement('summary');
-    const tags = document.createElement('div');
-    details.className = 'artifact-entry';
-    heading.textContent = repo;
-    details.append(heading,tags);
-    let loaded = false;
-    details.addEventListener('toggle', async () => {
-      if (!details.open || loaded) return;
-      loaded = true;
-      tags.textContent = '正在读取制品类型和标签…';
-      const result = await api(teamID,'GET','/content?' + new URLSearchParams({registry_key:registryKey,repository:repo,view:'packages'}));
-      if (serial !== revision) return;
-      if (!result.ok) {tags.textContent = errorText(result); loaded = false; return;}
-      tags.replaceChildren();
-      const categories = {image:'容器镜像（Container Image）',helm:'Helm Chart',other:'其他 OCI 制品',unknown:'类型未识别'};
-      for (const [kind, label] of Object.entries(categories)) {
-        const packages = result.payload.data.filter(item => item.kind === kind);
-        if (!packages.length) continue;
-        const group = document.createElement('section');
-        const title = document.createElement('h3');
-        title.textContent = label + ' · ' + packages.length;
-        group.append(title);
-        for (const item of packages) {
-          const tag = document.createElement('code');
-          tag.textContent = item.tag;
-          group.append(tag);
-        }
-        tags.append(group);
-      }
-      if (!tags.childElementCount) tags.textContent = '暂无标签。';
-    });
-    list.append(details);
-  }
   async function load(force = false) {
     const path = location.pathname, team = activeTeam();
-    const catalog = path === '/artifacts' && new URLSearchParams(location.search).get('view') === 'catalog';
-    const key = [path, catalog, state.user?.id,team?.team_id,team?.role].join('|');
+    const key = [path,state.user?.id,state.authKey,team?.team_id,team?.role].join('|');
     if (!force && context === key) return;
-    if(context!==key) registryKey='';
     context = key;
     const serial = ++revision;
     clearInterval(healthTimer);
@@ -159,39 +121,18 @@
     directory.hidden = true;
     directory.tBodies[0].replaceChildren();
     $('#artifact-add').hidden = true;
-    $('#artifact-picker').replaceChildren();$('#artifact-picker').disabled=true;
-    list.replaceChildren(); $('#artifact-origin').textContent = '';
-    if (catalog || !['/team/artifacts','/artifacts'].includes(path)) return;
-    const admin = path === '/team/artifacts';
-    const status = $(admin ? '#artifact-admin-status' : '#artifact-status');
-    if (!team || (admin && team.role !== 'admin')) {
-      status.textContent = admin ? '请选择有管理员权限的团队。' : '请选择团队。';
+    if (path !== '/team/artifacts') return;
+    const status = $('#artifact-admin-status');
+    if (team?.role !== 'admin') {
+      status.textContent = '请选择有管理员权限的团队。';
       return;
     }
     status.textContent = '正在读取仓库配置…';
     const response = await api(team.team_id,'GET','?view=list');
     if (serial !== revision) return;
     if (!response.ok) {status.textContent = errorText(response);return;}
-    const registries=response.payload.data;
-    if (admin) {
-      teamRegistries = registries;
-      renderDirectory();
-      return;
-    }
-    const picker=$('#artifact-picker');
-    picker.replaceChildren(...registries.map(r=>new Option(r.registry_key+' · '+registryAddress(r),r.registry_key)));
-    const config=registries.find(r=>r.registry_key===registryKey) || registries.find(r=>r.registry_key==='default') || registries[0];
-    registryKey=config?.registry_key || '';
-    picker.value=registryKey;
-    picker.disabled=!config;
-    if (!config) {status.textContent = '当前团队尚未配置制品仓库。';return;}
-    $('#artifact-origin').textContent = registryAddress(config);
-    status.textContent = '正在读取制品列表…';
-    const result = await api(team.team_id,'GET','/content?'+new URLSearchParams({registry_key:registryKey}));
-    if (serial !== revision) return;
-    if (!result.ok) {status.textContent = errorText(result);return;}
-    status.textContent = result.payload.data.length ? result.payload.data.length + ' 个制品仓库' : '当前命名空间暂无制品。';
-    for (const repo of result.payload.data) addRepository(team.team_id,repo,serial);
+    teamRegistries = response.payload.data;
+    renderDirectory();
   }
   form.addEventListener('submit',async event => {
     event.preventDefault();
@@ -218,8 +159,6 @@
     await load(true);
     if (serial+1 === revision && !directory.hidden) $('#artifact-admin-status').textContent = '团队制品仓库已保存。';
   });
-  $('#artifact-refresh').addEventListener('click',()=>load(true));
-  $('#artifact-picker').addEventListener('change',event=>{registryKey=event.target.value;load(true);});
   $('#artifact-add').addEventListener('click',()=>openEditor(null));
   $('#artifact-cancel').addEventListener('click',()=>dialog.close());
   dialog.addEventListener('cancel',event=>{if(save.disabled)event.preventDefault();});

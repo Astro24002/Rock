@@ -4,29 +4,36 @@ Rock uses the developer machine's local K3s for real Kubernetes integration test
 
 ## Persistent test and staging
 
-Local Linux/amd64 only. Requires the development Argo Workflows v4.1.8 CRDs and pinned `.local/k3s/argo/namespace-install.yaml`, Docker, the loopback registry on port 15002, kubectl, jq, OpenSSL, and Linux binaries `helm` (3.18.6) and `crane` in `.local/k3s/tools`. Use a private machine with enforced NetworkPolicy, a default StorageClass and trusted administrators. Do not grant users or business CI permission to submit or edit workflows in `rock-local-cd`: its separate namespaced controller runs Helm for the release checks. The two running installations are `rock-r5` (local development, Helm) and `rock-staging-r5` (published RCs, Argo). Keep `rock`, `rock-rc`, `rock-test` and `rock-staging` parked at zero replicas, including their database workloads. Do not uninstall them or delete PVCs, keys or Helm history.
+Use the local K3s context only. The development release `rock` runs in
+`rock-dev`. The published RC release `rock` in `rock-rc` stays
+stopped between manual checks. The old R5 installations are parked, not test
+targets. There is no scheduled local Argo deployment or acceptance job.
 
 ```bash
 export KUBECONFIG=$HOME/.kube/config
-bash dev/k3s/environments/bootstrap.sh
-bash dev/k3s/environments/run.sh setup
 bash dev/k3s/environments/run.sh test
-bash dev/k3s/environments/run.sh staging
-kubectl -n rock-local-cd get wf,cronwf
+kubectl -n rock-dev port-forward --address 127.0.0.1 svc/rock-server 18096:80
 ```
 
-**Development:** `test` runs read-only checks on the running development service, then validates the local Chart and runs source tests (including Chromium with Playwright). It never pushes a development image to staging. See [runner prerequisites](environments/README.md).
+Use http://127.0.0.1:18096 for development. Keep the host Docker registry
+`rock-k3s-dev-registry` on loopback port 15002 available for development
+image pulls. This is **not** the disposable CI registry in `rock-dev-ci`.
+See [manual RC startup, checks and shutdown](environments/README.md) for
+http://localhost:18098. Different hosts isolate cookies. Never expose these
+ports to the LAN. Restart port forwards after Pod replacement.
 
-**Release acceptance:** `staging` uses only published RCs, starting at the newest and then advancing in numerical order. CronWorkflow `rock-rc-check` checks GitHub Releases every ten minutes. It compares the OCI Chart and GitHub archive checksums to `SHA256SUMS`, matches the server image configuration to the verified offline archive, pins the registry digest, then runs Helm and checks readiness, pages (including namespace management from R5 RC.2), static assets and anonymous API denials. No new RC means smoke checks only. Inspect `kubectl -n rock-local-cd logs <workflow-pod> -c main` after failures; rerun `staging` to check immediately. Rerun `setup` when changing the runner. Keep the local registry available after restarts.
-
-Develop against `rock-r5` with a local image pinned by digest and a development-version Chart. Upgrade the existing release with its own database, keys and Helm values. Never run a development snapshot in the acceptance environment. The `rock-staging` WorkflowTemplate name is stable; its service account, mutex and TARGET refer to `rock-staging-r5`. Use separate terminals and restart port forwards after Pod replacement:
+The candidate Chart is `0.5.0-rc.3` (schema 69, separate image and Helm registry connections).
+Smoke checks use the running version: dev.4 (schema 66), dev.5 (schema 67)
+and dev.6 check `/admin/registries` and anonymous API denial. Only dev.4
+serves `/admin/artifacts`; the disposable web drill expects 404 there on
+dev.5 and dev.6. To check the working tree offline:
 
 ```bash
-kubectl -n rock-r5 port-forward --address 127.0.0.1 svc/rock-server 18096:80
-kubectl -n rock-staging-r5 port-forward --address 127.0.0.1 svc/rock-server 18098:80
+export HELM=.local/k3s/tools/helm
+"$HELM" lint charts/rock --strict
+python3 -B dev/k3s/check-chart.py charts/rock
+python3 -B -m unittest discover -s dev/k3s/environments -v
 ```
-
-Use `http://127.0.0.1:18096` for test and `http://localhost:18098` for staging. These are intentionally different cookie hosts. Never expose the ports to the LAN. The disposable drills below are separate from these installations.
 
 On fresh schema 56+ disposable resource drills, `ROCK_DRILL_RESOURCES=1 ROCK_DRILL_WORKSPACE=1` also exercises creation. The drill temporarily grants `create` on the ten supported types within the disposable namespace. All ten Form templates must pass Kubernetes dry-run. Only ConfigMaps and a Service are persisted via Form, JSON and YAML. The drill checks missing, changed and replayed receipts, conflict handling and UID navigation. Admin and developer each create a ConfigMap; release manager and viewer must receive 403 on both endpoints. The drill removes its extra binding before revocation checks.
 
@@ -34,7 +41,7 @@ For builds with native Kubernetes wide tables, also set `ROCK_DRILL_WIDE=1`. Thi
 
 ### External grants on the development host
 
-The restricted Argo installer uses `rbac.create=false`. The old `rock-test` and `rock-staging` server cluster-admin bindings have been removed. Do not recreate them, even when restoring an old release. The development installation uses Chart-managed permissions.
+The RC installation uses `rbac.create=false`. The old `rock-test` and `rock-staging` server cluster-admin bindings have been removed. Do not recreate them, even when restoring an old release. The development installation uses Chart-managed permissions.
 
 A Helm release can still be listed as deployed after scaling to zero. Verify the running set using `kubectl get deploy,sts -A` and check that all retained PVCs remain bound.
 
@@ -238,6 +245,8 @@ Check the local BusyBox manifest against `headlamp-fixture.yaml` before running.
 ## Delivery
 
 The dedicated delivery target uses the same API endpoint and CA, with independent `delivery-reader` and `delivery-writer` tokens. Namespace identity reads are confined to `kube-system` and `rock-dev-delivery`. Do not reuse the development credentials for other teams or production.
+
+The optional CI drill requires separate setup. The Argo server and controller in `rock-dev-ci` are scaled to zero, and the in-cluster `rock-dev-registry` and its PVC have been removed. Recreate these only for the drill. If the registry IP changes, review the node's previous K3s registry trust configuration before installing a new one.
 
 The CI smoke environment installs namespace-scoped Argo Workflows in `rock-dev-ci`, a separate API client identity, CI/verifier identities and a TLS OCI Registry. The Registry is anonymous and confined to the test namespace and node-local access; it is not a production registry. The registry deployment and fixture use images from the existing loopback development registry. On a fresh machine, provision those base images first.
 

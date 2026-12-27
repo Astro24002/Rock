@@ -164,6 +164,10 @@ func startControllers(ctx context.Context, repository *persistence.Repository, b
 	verify := projectci.VerificationController{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
 	start("project_ci", ci.Run)
 	start("artifact_check", checks.Run)
+	platformRegistries := persistence.NewProjectCIStore(repository, vault)
+	start("oci_copy", platformRegistries.RunPlatformCopies)
+	start("oci_health", platformRegistries.RunRegistryChecks)
+	start("oci_snapshot", platformRegistries.RunRegistrySync)
 	start("verification", verify.Run)
 	if os.Getenv("ROCK_RUNTIME_OBSERVER") == "true" {
 		start("runtime_observer", persistence.NewProjectCIStore(repository, vault).RunObserver)

@@ -82,6 +82,7 @@ type EditReceipt struct {
 	BeforeVersion     string   `json:"beforeVersion"`
 	AfterVersion      string   `json:"afterVersion,omitempty"`
 	ImageIdentityRisk bool     `json:"image_identity_risk,omitempty"`
+	ImageRisks        []string `json:"image_risks,omitempty"`
 	Fields            []string `json:"fields,omitempty"`
 	Managers          []string `json:"managers,omitempty"`
 }

@@ -231,6 +231,7 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	authenticated.GET("/me/announcement", h.platformAnnouncement)
 	registerEnvironmentLifecycle(admin, teamScoped, h)
 	registerNamespaceAccess(admin,h,dependencies.Resources)
+	registerPlatformRegistries(admin, teamScoped, h)
 	teamScoped.GET("/applications", h.applications)
 	teamScoped.GET("/runtime", h.runtimeOverview)
 	if h.nativeResources {

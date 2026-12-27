@@ -43,36 +43,31 @@ func TestEditSections(t *testing.T) {
 	require.Equal(t, []string{"Rock", "Argo CD", "ownerReferences", "Rock Delivery", "Helm"}, result.Managers)
 }
 
-func TestImageTagRisk(t *testing.T) {
+func TestImageChangeRisks(t *testing.T) {
 	const repo = "registry.example:5000/dev/web"
 	before := repo + ":old@sha256:" + strings.Repeat("a", 64)
-	for _, tc := range []struct {
-		spec  objectMap
-		after string
-		risk  bool
-		err   error
-	}{
-		{objectMap{}, repo + ":new", true, nil},
-		{objectMap{"serviceAccountName": "default"}, repo + ":new", true, nil},
-		{objectMap{}, "other/web:new", false, ErrUnsafeImage},
-		{objectMap{}, repo + ":old", false, ErrUnsafeImage},
-		{objectMap{}, repo + ":new@sha256:" + strings.Repeat("b", 64), false, ErrUnsafeImage},
-		{objectMap{"automountServiceAccountToken": false}, "other/web:new", false, nil},
-		{objectMap{"automountServiceAccountToken": true}, repo + ":new", false, ErrImageIdentity},
-		{objectMap{"serviceAccountName": "custom"}, repo + ":new", false, ErrImageIdentity},
-		{objectMap{"hostNetwork": true}, repo + ":new", false, ErrImagePrivileges},
-		{objectMap{"automountServiceAccountToken": false, "volumes": []any{objectMap{"secret": objectMap{}}}}, repo + ":new", false, ErrImageMount},
-		{objectMap{"containers": []any{objectMap{"envFrom": []any{objectMap{"secretRef": objectMap{}}}}}}, repo + ":new", false, ErrImageMount},
-	} {
-		risk, err := imageChangeRisk(objectMap{"spec": tc.spec}, before, tc.after)
-		require.ErrorIs(t, err, tc.err)
-		require.Equal(t, tc.risk, risk)
-	}
+	require.False(t, imageSourceChanged(before, repo+":new"))
+	require.False(t, imageSourceChanged(before, repo+"@sha256:"+strings.Repeat("b", 64)))
+	require.True(t, imageSourceChanged(before, "registry.example:5001/dev/web:new"))
+	require.True(t, imageSourceChanged(before, "registry.example:5000/dev/api:new"))
+	template := func(spec objectMap) objectMap { return objectMap{"spec": spec} }
+	require.Empty(t, imageChangeRisks(template(objectMap{"automountServiceAccountToken": false})))
+	original := template(objectMap{
+		"hostNetwork": true, "serviceAccountName": "custom",
+		"containers": []any{objectMap{
+			"securityContext": objectMap{"privileged": true},
+			"envFrom":         []any{objectMap{"secretRef": objectMap{}}},
+		}},
+	})
+	admitted := template(objectMap{
+		"volumes": []any{objectMap{"persistentVolumeClaim": objectMap{}}, objectMap{"hostPath": objectMap{}}},
+	})
+	require.Equal(t, []string{"custom_service_account", "extra_privileges", "host_namespace", "other_volume", "pvc", "secret", "service_account_token"}, imageChangeRisks(original, admitted))
 }
 
 func TestImageTagRequiresIndependentConfirmation(t *testing.T) {
 	var writes atomic.Int32
-	var rewrite atomic.Bool
+	var rewrite, inject atomic.Bool
 	r := testAPIReader(t, func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == nsPath {
 			io.WriteString(w, activeNS)
@@ -88,7 +83,16 @@ func TestImageTagRequiresIndependentConfirmation(t *testing.T) {
 				writes.Add(1)
 			}
 		}
-		json.NewEncoder(w).Encode(objectMap{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": objectMap{"namespace": "dev", "uid": podUID, "name": "api", "resourceVersion": "22"}, "spec": objectMap{"template": objectMap{"spec": objectMap{"containers": []any{objectMap{"name": "web", "image": image}}}}}})
+		pod := objectMap{
+			"volumes": []any{objectMap{"persistentVolumeClaim": objectMap{"claimName": "private-storage"}}},
+			"containers": []any{objectMap{"name": "web", "image": image,
+				"env": []any{objectMap{"valueFrom": objectMap{"secretKeyRef": objectMap{"name": "private-key"}}}},
+			}},
+		}
+		if inject.Load() && req.Method == http.MethodPatch {
+			pod["hostPID"] = true
+		}
+		json.NewEncoder(w).Encode(objectMap{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": objectMap{"namespace": "dev", "uid": podUID, "name": "api", "resourceVersion": "22"}, "spec": objectMap{"template": objectMap{"spec": pod}}})
 	})
 	store := &editReceipts{claimed: true}
 	store.grant = Grant{Team: testTeam, Namespace: "dev", UID: uuid.MustParse(nsUID), Revision: uuid.New()}
@@ -99,6 +103,9 @@ func TestImageTagRequiresIndependentConfirmation(t *testing.T) {
 	preview, err := run()
 	require.NoError(t, err)
 	require.True(t, preview.ImageIdentityRisk)
+	require.Equal(t, []string{"pvc", "secret", "service_account_token"}, preview.ImageRisks)
+	require.NotContains(t, store.saved.Items, "private-")
+	require.Contains(t, store.saved.Items, "image_risks")
 	input.PlanID = preview.PlanID
 	input.Acknowledge = true
 	_, err = run()
@@ -106,12 +113,26 @@ func TestImageTagRequiresIndependentConfirmation(t *testing.T) {
 	input.AcknowledgeImage = true
 	rewrite.Store(true)
 	_, err = run()
-	require.ErrorIs(t, err, ErrUnsafeImage)
-	require.Zero(t, writes.Load())
+	require.ErrorIs(t, err, ErrPlan)
 	rewrite.Store(false)
+	inject.Store(true)
+	_, err = run()
+	require.ErrorIs(t, err, ErrPlan)
+	require.Zero(t, writes.Load())
+	inject.Store(false)
 	_, err = run()
 	require.NoError(t, err)
 	require.Equal(t, int32(1), writes.Load())
+	rewrite.Store(true)
+	input.PlanID = nil
+	input.Values["image"] = "other/app:v2"
+	preview, err = run()
+	require.NoError(t, err)
+	require.Contains(t, preview.ImageRisks, "image_source")
+	input.PlanID = preview.PlanID
+	_, err = run()
+	require.NoError(t, err)
+	require.Equal(t, int32(2), writes.Load())
 }
 
 type editReceipts struct {

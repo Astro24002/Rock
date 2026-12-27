@@ -67,9 +67,11 @@ Resources 的 CPU、内存请求和限制分别选择单位。数值框仅接受
 
 | 样板 | 单次可改内容 | 边界 |
 | --- | --- | --- |
-| Deployment | `spec.replicas`、一个普通容器的 `image` 或该容器 CPU/内存 `requests`、`limits` | 副本数取期望值；HPA 接管时须确认自动调节可能覆盖本次修改。未设置 `automountServiceAccountToken` 且使用默认 SA 时，仅允许同仓库切换显式标签（可解除旧摘要），原模板和准入结果均校验，需独立确认 `acknowledge_image_identity`。跨仓库或指定新摘要仍要求显式禁用令牌挂载。自定义 SA、显式开启令牌挂载、宿主命名空间、敏感挂载及高权限容器仍拒绝。清空已配置的资源项表示删除该值。 |
+| Deployment | `spec.replicas`、普通容器的 `image` 或 CPU/内存 `requests`、`limits` | HPA 接管时须确认自动调节可能覆盖本次修改。镜像变更需独立确认继承权限和数据访问风险。清空已配置的资源项表示删除该值。 |
 | Service | 一个现有 ClusterIP 服务端口的 `port`、`targetPort` | 保留协议、端口名、选择器和分配地址。目标端口支持数字和名称。不会级联更新调用方。 |
 | Ingress | 一个现有 HTTP Path 的 `path`、`pathType` 和 `backend.service` 名称与端口 | 后端候选来自同一 Namespace；核验 TCP 服务端口号或名称，不接受 ExternalName。保留 Host、TLS、Class、默认后端和其他路径。 |
+
+镜像预检合并当前 Pod 模板与集群准入结果的风险类别（`image_risks`）。Secret 引用、PVC、其他卷、服务账号、宿主命名空间和额外权限不再单独阻断变更。镜像仓库或路径变化时额外提示 `image_source`。不返回凭证名、凭证值或卷名。允许修改镜像的成员可使新代码在原权限下运行，应通过集群准入策略限制可信来源。
 
 只允许业务团队管理员和开发人员，环境保护与新增资源一致。只在隔离的业务 Namespace 授予操作权。SA 需 `get` Namespace，`get/patch` 目标类型；副本预检还需 `list horizontalpodautoscalers.autoscaling`，Ingress 需 `get services`，候选列表需 `list services`。不自动扩展 RBAC。
 
@@ -79,8 +81,8 @@ RC.9 后开发版：管理归属不再阻止编辑。资源及 Pod 模板上的 
 
 1. `GET .../edit` 实时读取 UID 和 `resourceVersion`，仅投影可修改的分区和值。禁止浏览器传入原始 PATCH、清单、任意 JSON 路径或不属于该分区的字段。
 2. `POST .../changes/preflight` 使用 `{resourceVersion,changes:[{section,values}]}`，仅提交修改字段，单对象最多 32 个不同分区。兼容单项 `{resourceVersion,section,values}`，两种结构不可混用。后端按当前对象生成一个 JSON Patch，对 UID 与资源版本执行 `test`，集群 `dryRun=All` 成功且存在实际差异才签发一次性凭证。
-3. `POST .../changes/apply` 重送原请求并附 `plan_id`。预检返回非空 `managers` 时还须提交 `acknowledge_overwrite:true`，否则返回 409 `EDIT_CONFIRM_OVERWRITE`。重新读取、预检，核对目标、管理标记、差异、用户、成员、团队、Namespace UID、授权修订及 5 min 时效后原子消费凭证，写前复查权限。版本冲突须重新读取，不强制覆盖。请求结果不明时先刷新核对，不自动重试。
-4. `resource_submissions` 记录身份、资源、分区、版本与结果，不存字段原文；配置历史通过独立 Watch 采集。成功表示 API Server 接受变更，不代表滚动发布完成或流量已通。暂不提供历史回填、整对象回退或批量修改。
+3. `POST .../changes/apply` 重送原请求并附 `plan_id`。有镜像差异时需提交 `acknowledge_image_identity:true`，否则返回 409 `EDIT_CONFIRM_IMAGE`；风险类别或差异变化需重新预检。预检返回非空 `managers` 时还须提交 `acknowledge_overwrite:true`，否则返回 409 `EDIT_CONFIRM_OVERWRITE`。重新读取、预检，核对目标、管理标记、差异、用户、成员、团队、Namespace UID、授权修订及 5 min 时效后原子消费凭证，写前复查权限。版本冲突须重新读取，不强制覆盖。请求结果不明时先刷新核对，不自动重试。
+4. `resource_submissions` 记录身份、资源、分区、版本、镜像风险类别与结果，不存字段原文；配置历史通过独立 Watch 采集。成功表示 API Server 接受变更，不代表滚动发布完成或流量已通。需要回退时从 History 核对原镜像引用，在详情页重新填写并预检确认；不自动回退整对象。
 
 ## 新增资源
 
