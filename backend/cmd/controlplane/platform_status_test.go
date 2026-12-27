@@ -20,6 +20,7 @@ func TestPlatformStatusControllerHeartbeats(t *testing.T) {
 	t.Setenv("ROCK_RUNTIME_OBSERVER", "true")
 	t.Setenv("ROCK_DIRECT_DEPLOYMENTS", "true")
 	periods := map[string]time.Duration{
+		"oci_copy": 2 * time.Second, "oci_health": time.Minute, "oci_snapshot": 2 * time.Second,
 		"repository_sync": time.Minute, "history_watch": 15 * time.Second, "history_cleanup": time.Hour,
 		"project_ci": 2 * time.Second, "artifact_check": 3 * time.Second, "verification": 3 * time.Second,
 		"runtime_observer": 5 * time.Second, "deployment": 3 * time.Second,

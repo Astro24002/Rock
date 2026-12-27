@@ -967,7 +967,7 @@ input::placeholder{color:#929ca5}
 .checkbox-field input{flex:0 0 16px;width:16px;height:16px;min-height:0;margin:0;padding:0}
 .ci-config-summary{font-size:12px;color:var(--muted);padding:0 0 18px;overflow-wrap:anywhere}
 .project-activity-value,.ci-run-select,.ci-run-table td:nth-child(2),.ci-inputs dd,#ci-env-git-url,
-#catalog-content h2,#catalog-content td:first-child,#artifact-directory td:nth-child(3),.artifact-entry summary{font-family:var(--font-code)}
+#catalog-content h2,#catalog-content td:first-child,#artifact-directory td:nth-child(3){font-family:var(--font-code)}
 .ci-run-table{overflow-x:auto}
 .ci-run-table table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px}
 .ci-run-table th,.ci-run-table td{padding:12px 10px;text-align:left;vertical-align:middle;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -1160,22 +1160,17 @@ input::placeholder{color:#929ca5}
 .workflow-tree .button{min-width:30px;min-height:28px;padding:2px 8px}
 .workflow-binding-list{margin-top:24px}
 .artifact-table-scroll{overflow-x:auto}
-#artifact-directory{width:100%;min-width:730px;border-collapse:collapse;table-layout:fixed;font-size:13px}
+#artifact-directory{width:100%;min-width:840px;border-collapse:collapse;table-layout:fixed;font-size:13px}
 #artifact-directory th,#artifact-directory td{text-align:left;border-bottom:1px solid var(--line);padding:10px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #artifact-directory th{font-size:12px;font-weight:500;color:var(--muted);background:var(--canvas)}
-#artifact-directory th:nth-child(2),#artifact-directory th:nth-child(5),#artifact-directory th:nth-child(6){width:80px}
+#artifact-directory th:nth-child(2){width:225px}
+#artifact-directory th:nth-child(5),#artifact-directory th:nth-child(6){width:80px}
 #artifact-directory th:nth-child(3){width:28%}
 #artifact-directory th:last-child,#artifact-directory td:last-child{width:152px;text-align:right}
 #artifact-directory td:last-child button{margin:2px}
 #artifact-directory td:first-child{font-weight:600}
 #artifact-directory tbody tr:hover{background:var(--canvas)}
 #artifact-admin-status:not(:empty){padding:14px 0;color:var(--muted)}
-.artifact-entry{padding:12px 0;border-bottom:1px solid var(--line)}
-.artifact-entry summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
-.artifact-entry div{display:grid;gap:14px;margin:10px 16px}
-.artifact-entry section{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.artifact-entry h3{flex-basis:100%;font-size:13px;margin:0;color:var(--muted)}
-.artifact-entry code{background:var(--canvas);padding:4px 8px;overflow-wrap:anywhere}
 .ci-build-preview{border-block:1px solid var(--line);margin:20px 0 14px;padding:15px 0}
 .ci-build-preview h3{margin:0 0 10px;font-size:14px}
 .ci-build-preview .ci-build-name{align-items:center}

@@ -45,7 +45,7 @@ func (s *ProjectCIStore) SaveTeamRegistry(ctx context.Context, c projectci.TeamR
 			c.Category = current.Category
 		}
 	}
-	if current == nil && expected != 0 || current != nil && expected != current.Version {
+	if current == nil && expected != 0 || current != nil && (expected != current.Version || current.Category != c.Category) {
 		return projectci.ErrConflict
 	}
 	c.Version++

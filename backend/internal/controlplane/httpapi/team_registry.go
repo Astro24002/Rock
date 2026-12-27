@@ -65,7 +65,7 @@ func (h handlers) saveTeamRegistry(c *gin.Context) {
 	}
 	username := strings.TrimSpace(input.Username)
 	input.Namespace = strings.TrimSpace(input.Namespace)
-	if input.Category != "" && input.Category != "image" && input.Category != "other" {
+	if input.Category != "" && input.Category != "image" && input.Category != "helm" && input.Category != "other" {
 		writeError(c, 400, "INVALID_REGISTRY", "仓库类型无效")
 		return
 	}
@@ -153,7 +153,9 @@ func (h handlers) registryContent(c *gin.Context) {
 		}
 		path = "/v2/" + repo + "/tags/list"
 	}
-	items, err := readRegistryList(c.Request.Context(), cfg, password, path, repo != "")
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	items, err := readRegistryList(ctx, cfg, password, path, repo != "")
 	if errors.Is(err, errRegistryDenied) {
 		writeError(c, 502, "REGISTRY_ACCESS_DENIED", "仓库拒绝访问，请检查账号及读取权限")
 		return
@@ -162,9 +164,56 @@ func (h handlers) registryContent(c *gin.Context) {
 		writeError(c, 502, "REGISTRY_UNAVAILABLE", "读取镜像仓库失败，请检查连接、证书及账号读取权限")
 		return
 	}
-	if repo != "" && c.Query("view") == "packages" {
-		writeSuccess(c, 200, registryPackages(c.Request.Context(), cfg, password, repo, items))
-		return
+	if repo == "" {
+		// Discover names and tags in one pass so the team inventory need not probe twice.
+		type entry struct {
+			Repository string   `json:"repository"`
+			Tags       []string `json:"tags"`
+		}
+		inventory := []entry{}
+		names := []string{}
+		for _, repository := range items {
+			tags, err := readRegistryList(ctx, cfg, password, "/v2/"+repository+"/tags/list", true)
+			if err != nil {
+				writeError(c, 502, "REGISTRY_UNAVAILABLE", "读取制品标签失败")
+				return
+			}
+			packages, err := registryPackages(ctx, cfg, password, repository, tags)
+			if err != nil {
+				writeError(c, 502, "REGISTRY_UNAVAILABLE", "探测制品类型失败，请检查仓库权限或缩小命名空间范围")
+				return
+			}
+			if len(packages) == 0 {
+				continue
+			}
+			names = append(names, repository)
+			if c.Query("view") == "inventory" {
+				row := entry{Repository: repository}
+				for _, p := range packages {
+					row.Tags = append(row.Tags, p.Tag)
+				}
+				inventory = append(inventory, row)
+			}
+		}
+		if c.Query("view") == "inventory" {
+			writeSuccess(c, 200, inventory)
+			return
+		}
+		items = names
+	} else {
+		packages, err := registryPackages(ctx, cfg, password, repo, items)
+		if err != nil {
+			writeError(c, 502, "REGISTRY_UNAVAILABLE", "探测制品类型失败")
+			return
+		}
+		if c.Query("view") == "packages" {
+			writeSuccess(c, 200, packages)
+			return
+		}
+		items = items[:0]
+		for _, pkg := range packages {
+			items = append(items, pkg.Tag)
+		}
 	}
 	writeSuccess(c, 200, items)
 }

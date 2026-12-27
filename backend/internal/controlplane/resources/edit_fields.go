@@ -9,23 +9,14 @@ import (
 	"github.com/distribution/reference"
 )
 
-// Compare parsed repository names, including registry ports. Changing a tag
-// may clear an old digest pin, but must not silently introduce a new digest.
-func sameRepositoryTagChange(before, after string) bool {
+// Treat an unrecognized original reference as a source change.
+func imageSourceChanged(before, after string) bool {
 	from, err := reference.ParseNormalizedNamed(before)
 	if err != nil {
-		return false
+		return true
 	}
 	to, err := reference.ParseNormalizedNamed(after)
-	if err != nil || from.Name() != to.Name() {
-		return false
-	}
-	if _, pinned := to.(reference.Digested); pinned {
-		return false
-	}
-	tag, ok := to.(reference.Tagged)
-	old, hadTag := from.(reference.Tagged)
-	return ok && (!hadTag || tag.Tag() != old.Tag())
+	return err != nil || from.Name() != to.Name()
 }
 
 // Paths and array indices come only from the current, version-pinned object.

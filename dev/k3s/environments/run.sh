@@ -7,16 +7,16 @@ registry=localhost:15002/rock-dev
 k() { kubectl -n rock-local-cd "$@"; }
 runner_hash=$(sha256sum "$dir/deploy.py" | cut -d' ' -f1)
 usage() {
-  echo 'usage: run.sh test | setup [staging-r5] | staging-r5 | staging | {test|staging} --approve-r5 namespace:revision:version:sha256 /path/to/backup' >&2
+  echo 'usage: run.sh test | rc | staging' >&2
   exit 2
 }
 reject() { echo "R5 preflight: $*" >&2; exit 1; }
 case ${1:-} in
   setup) [[ $# == 1 || ( $# == 2 && $2 == staging-r5 ) ]] || usage ;;
-  staging-r5) [[ $# == 1 ]] || usage ;;
+  rc) [[ $# == 1 ]] || usage ;;
   test|staging)
     if [[ $# == 1 && $1 == staging ]]; then
-      set -- staging-r5
+      set -- rc
     elif [[ $# == 1 ]]; then
       set -- dev-check
     else
@@ -35,7 +35,7 @@ preflight() {
   rev=$(jq -er 'if .==[] then "fresh" elif length==1 then .[0].revision|tostring else error("ambiguous release") end' <<<"$rows")
   [[ $rev == fresh || $rev =~ ^[1-9][0-9]*$ ]] || reject 'invalid Helm revision'
   if [[ $ns == rock-test ]]; then
-    candidate=$("$tools/helm" show chart charts/rock | awk '$1=="version:" {print $2}')
+    candidate=$("$tools/helm" show chart charts/rock | awk '/^version:/ {print $2}')
     [[ -n $candidate ]] || reject 'missing local chart version'
     if [[ -n $approval ]]; then
       [[ $approval == "$ns:$rev:$candidate:"* ]] || reject "expected approval for $ns:$rev:$candidate"
@@ -85,21 +85,26 @@ preflight() {
 }
 
 [[ $(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}') =~ ^https://(localhost|127\.0\.0\.1):6443$ ]]
-if [[ $1 == dev-check ]]; then
-  # Exercise the existing development service; never deploy snapshots to acceptance.
-  ns=rock-r5
-  kubectl -n "$ns" rollout status deployment/rock-server --timeout=90s
-  version=$(kubectl -n "$ns" get deployment rock-server -o json | jq -er '
+if [[ $1 == dev-check || $1 == rc ]]; then
+  # Only probe existing installations. Neither path installs or upgrades a release.
+  service=rock-server ns=rock-dev image="$registry/rock-server" channel=dev
+  if [[ $1 == rc ]]; then
+    ns=rock-rc image=ghcr.io/astro24002/rock-server channel=rc
+  fi
+  kubectl -n "$ns" rollout status "deployment/$service" --timeout=90s
+  version=$(kubectl -n "$ns" get deployment "$service" -o json | jq -er --arg image "$image" --arg channel "$channel" '
+    select(.spec.replicas>0 and .status.readyReplicas==.spec.replicas) |
     select(any(.spec.template.spec.containers[];
-      .name=="server" and (.image|startswith("localhost:15002/rock-dev/rock-server@sha256:")))) |
-    .metadata.labels["app.kubernetes.io/version"] | select(contains("-dev."))')
-  ip=$(kubectl -n "$ns" get svc rock-server -o jsonpath='{.spec.clusterIP}')
+      .name=="server" and (.image|startswith($image+"@sha256:")))) |
+    .metadata.labels["app.kubernetes.io/version"] | select(contains("-"+$channel+"."))')
+  ip=$(kubectl -n "$ns" get svc "$service" -o jsonpath='{.spec.clusterIP}')
   python3 -B -c '
 from dev.k3s.environments.deploy import smoke
 from ipaddress import IPv4Address
 import sys
 smoke(sys.argv[1], sys.argv[2], "http://" + str(IPv4Address(sys.argv[3])))
 ' "$ns" "$version" "$ip"
+  if [[ $1 == rc ]]; then exit 0; fi
   "$tools/helm" lint charts/rock --strict
   HELM="$tools/helm" python3 -B dev/k3s/check-chart.py charts/rock
   make frontend-build
@@ -107,6 +112,7 @@ smoke(sys.argv[1], sys.argv[2], "http://" + str(IPv4Address(sys.argv[3])))
   node --test --test-concurrency=1 frontend/r5.test.cjs frontend/resources.test.cjs
   exit 0
 fi
+[[ ${ROCK_ENABLE_LOCAL_ARGO:-0} == 1 ]] || reject 'Local Argo acceptance is retired; use run.sh rc'
 [[ $(kubectl get ns rock-local-cd -o 'jsonpath={.metadata.labels.rock\.dev/purpose}') == local-release-checks ]]
 case ${1:-} in
   setup)
@@ -141,7 +147,7 @@ workflow=$(jq --arg ns "$target" --arg approval "$preflight_value" --arg now "$(
     {name:"ROCK_R5_PREFLIGHT",value:$approval},{name:"ROCK_R5_CHECKED_AT",value:$now}] else . end
 ' <<<"$template")
 case $1 in
-  staging|staging-r5) name=$(k create -f - -o name <<<"$workflow") ;;
+  staging) name=$(k create -f - -o name <<<"$workflow") ;;
   test)
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT

@@ -70,15 +70,18 @@
 
   async function load(force = false) {
     const params = new URLSearchParams(location.search), team = select.value;
-    const catalog = location.pathname==='/artifacts' && params.get('view')==='catalog';
+    const view = location.pathname==='/artifacts' ? params.get('view') : null;
+    const catalog = view==='catalog';
     const next = [location.pathname,location.search,team,state.user?.id,state.authKey].join('|');
     if (!force && next===key) return;
     key = next;
     const serial = ++revision;
     root.hidden = !catalog;
-    $('#artifact-live').hidden = catalog;
-    document.querySelectorAll('.catalog-tabs a').forEach((a,i)=>{
-      if (Boolean(i)===catalog) a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+    const registries = view==='registries' || view==='platform';
+    $('#artifact-live').hidden = catalog || registries;
+    document.querySelectorAll('.catalog-tabs a').forEach(a=>{
+      const active = new URL(a.href).searchParams.get('view') === (registries?'registries':null);
+      if (active) a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
     });
     content.replaceChildren();status.textContent='';form.reset();
     if (!catalog) return;

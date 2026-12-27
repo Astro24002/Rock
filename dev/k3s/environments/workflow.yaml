@@ -5,7 +5,7 @@ spec:
   entrypoint: acceptance
   serviceAccountName: rock-staging-r5
   activeDeadlineSeconds: 900
-  ttlStrategy: {secondsAfterCompletion: 604800}
+  ttlStrategy: {secondsAfterCompletion: 300}
   synchronization:
     mutexes: [{name: rock-staging-r5}]
   templates:

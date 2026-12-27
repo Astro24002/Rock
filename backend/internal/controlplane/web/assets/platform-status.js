@@ -54,6 +54,7 @@
     database:'数据库', schema:'数据库结构', kubernetes:'Kubernetes · SA', argo:'Argo Workflows', prometheus:'Prometheus',
     repository_sync:'代码仓库同步', history_watch:'资源历史监听', history_cleanup:'资源历史清理', project_ci:'项目 CI',
     artifact_check:'制品检测', verification:'部署验证', runtime_observer:'运行采集', deployment:'应用部署',
+    oci_copy:'镜像复制', oci_health:'平台仓库检测', oci_snapshot:'镜像目录同步',
     environment_lifecycle:'环境回收与恢复', retention_cleanup:'审计记录清理'
   };
   const titles = {summary:'依赖与服务', tasks:'后台任务', permissions:'服务账号权限'};

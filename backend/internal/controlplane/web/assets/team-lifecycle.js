@@ -8,6 +8,7 @@
     application_bindings:'应用绑定', releases:'发布版本', team_deployment_targets:'部署目标',
     namespace_grants:'命名空间授权', namespace_lifecycle:'未完成的命名空间记录',
     development_environments:'开发环境', team_registries:'镜像仓库', model_providers:'模型服务',
+    platform_registry_grants:'平台仓库授权', platform_image_copies:'进行中的镜像复制',
     model_bindings:'模型绑定', artifacts:'制品', resource_submissions:'资源操作', operations:'在途操作',
     outbox:'投递任务', team_workflow_definitions:'工作流', team_ci_secret_refs:'构建密钥引用',
     environment_type_teams:'环境类型授权'

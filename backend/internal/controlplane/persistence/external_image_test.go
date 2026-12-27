@@ -24,9 +24,14 @@ import (
 
 func externalImageStore(t *testing.T, endpoint string) (*ProjectCIStore, uuid.UUID) {
 	t.Helper()
+	return externalImageStoreWithDB(t, newTestDB(t), endpoint)
+}
+
+func externalImageStoreWithDB(t *testing.T, db *gorm.DB, endpoint string) (*ProjectCIStore, uuid.UUID) {
+	t.Helper()
 	vault, err := credential.NewVault(credential.Keyring{ActiveKeyID: "test", Keys: map[string][]byte{"test": bytes.Repeat([]byte{1}, 32)}, IdempotencyKey: bytes.Repeat([]byte{2}, 32)})
 	require.NoError(t, err)
-	s := NewProjectCIStore(NewRepository(newTestDB(t)), vault)
+	s := NewProjectCIStore(NewRepository(db), vault)
 	g := seedTeam(t, s.db, "engineering", team.TeamStatusActive)
 	require.NoError(t, s.db.Model(&g).Update("name", "ADCP").Error)
 	r := projectci.TeamRegistry{TeamID: g.ID, RegistryKey: "internal", Category: "image", Endpoint: endpoint, Namespace: "adcp/apps", Username: "reader"}

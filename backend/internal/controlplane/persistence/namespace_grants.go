@@ -72,6 +72,17 @@ func checkBusinessTeam(tx *gorm.DB, id uuid.UUID) error {
 // Compatibility commands cannot revoke, transfer, or revive a namespace
 // reserved by the lifecycle, including a retired or quarantined legacy one.
 func rejectLifecycleGrant(tx *gorm.DB, name string, env *uuid.UUID) error {
+	if err := lockNamespaceAllocation(tx); err != nil {
+		return err
+	}
+	// Legacy transfer/bind commands cannot address one of several grants.
+	var count int64
+	if err := tx.Model(&namespaceGrant{}).Clauses(envLock).Where("namespace=?", name).Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 1 {
+		return resources.ErrDenied
+	}
 	q := tx.Model(&namespaceLifecycle{}).Where("name=?", name)
 	if env != nil {
 		q = q.Or("environment_id=?", env)
@@ -151,7 +162,11 @@ func storeGrant(tx *gorm.DB, actor *uuid.UUID, old, next *resources.Grant) error
 	var err error
 	if next == nil {
 		name = old.Namespace
-		err = tx.Delete((*namespaceGrant)(old)).Error
+		result := tx.Where("namespace=? AND team_id=? AND revision=?", name, old.Team, old.Revision).Delete(&namespaceGrant{})
+		if result.Error == nil && result.RowsAffected != 1 {
+			return resources.ErrChanged
+		}
+		err = result.Error
 	} else {
 		name = next.Namespace
 		next.Revision = uuid.New()
@@ -159,7 +174,11 @@ func storeGrant(tx *gorm.DB, actor *uuid.UUID, old, next *resources.Grant) error
 		if old == nil {
 			err = tx.Create(row).Error
 		} else {
-			err = tx.Model(row).Select("*").Updates(row).Error
+			result := tx.Model(&namespaceGrant{}).Where("namespace=? AND team_id=? AND revision=?", name, old.Team, old.Revision).Select("*").Updates(row)
+			if result.Error == nil && result.RowsAffected != 1 {
+				return resources.ErrChanged
+			}
+			err = result.Error
 		}
 	}
 	if errors.Is(deploymentWriteError(err), credential.ErrDeploymentConflict) {

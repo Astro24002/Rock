@@ -9,7 +9,7 @@ interface Section { key:string; target?:string; values:Values }
 interface Live { resourceVersion:string; sections?:Section[] }
 interface Change { section:string; values:Values }
 interface Diff { section:string; before:Values; after:Values }
-interface Preview { plan_id:string; diffs:Diff[]; managers?:string[]; acknowledged?:boolean; image_identity_risk?:boolean; imageConfirmed?:boolean }
+interface Preview { plan_id:string; diffs:Diff[]; managers?:string[]; acknowledged?:boolean; image_identity_risk?:boolean; image_risks?:string[]; imageConfirmed?:boolean }
 interface Service { name:string; service_type:string; terminating?:boolean; ports?:{port:number;name?:string;protocol:string}[] }
 interface EditState {
   live?:Live

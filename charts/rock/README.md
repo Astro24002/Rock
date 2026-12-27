@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本文对应 **v0.5.0-rc.2 预发布版**（[Chart.yaml](Chart.yaml)，Schema 64）。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
+本文对应 **0.5.0-rc.3 候选版**（[Chart.yaml](Chart.yaml)，Schema 69）。上一候选版 [v0.5.0-rc.2](https://github.com/Astro24002/Rock/blob/v0.5.0-rc.2/charts/rock/README.md) 仍为 Schema 64。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
 
 使用历史包时按对应标签的说明安装：[v0.4.0](https://github.com/Astro24002/Rock/blob/v0.4.0/charts/rock/README.md)、[v0.4.1](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)。不要混用不同版本的 Chart、镜像和 values。
 
@@ -24,20 +24,20 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 ## 准备镜像
 
-使用预发布包时，先下载 Chart，后续安装使用默认的同版本服务镜像：
+RC.3 使用 **Schema 69**。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
 
 ```bash
-VERSION=0.5.0-rc.2
+VERSION=0.5.0-rc.3
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
 IMAGE=ghcr.io/astro24002/rock-server
 ```
 
-或从源码根目录构建，将 `IMAGE` 换成集群可达的仓库：
+如需从源码构建，从包含迁移 69 的同一源码版本构建开发镜像，使用本地 Chart，将 `IMAGE` 换成集群可达的仓库：
 
 ```bash
 CHART=./charts/rock
-VERSION=$(helm show chart "$CHART" | awk '$1=="version:" {print $2}')
+VERSION=$(helm show chart "$CHART" | awk '/^version:/ {print $2}')
 IMAGE=registry.example.com/rock/rock-server
 docker build -f backend/Dockerfile.controlplane -t "$IMAGE:$VERSION" .
 docker push "$IMAGE:$VERSION"
@@ -173,7 +173,15 @@ kubectl -n rock port-forward --address 127.0.0.1 svc/rock-server 8090:80
 
 ## 原地升级
 
-**先停写、备份并验证恢复，不要直接复用旧 values。** 详情见 [R5 升级手册](../../docs/rock/r5-acceptance.md)。以下步骤适用于已到达干净 Schema 58 的实例，更早版本先按历史发布手册分段迁移。在恢复副本演练后再处理原实例。
+**先停写、备份并验证恢复，不要直接复用旧 values。** 详情见 [R5 升级手册](../../docs/rock/r5-acceptance.md)。在恢复副本演练后再处理原实例。
+
+**从 Schema 64、65、66、67 或 68 升至 69 只允许前进。** 确认 `schema_migrations` 与当前 Chart 一致、`dirty=0`，核对 `namespace_grants` 的团队、Namespace、UID、环境和 `revision`，遇到重复 `revision` 先停下核查。保存数据库、密钥环、配置、Chart 和镜像摘要。先停止所有旧服务和控制器并等待 Pod 退出，尤其外部库的迁移 Job 会在替换 Deployment **之前**运行。用同一版本的服务镜像和 Chart，按下文复核 `migrated.yaml` 并禁用 bootstrap。完成后检查版本 `69`、`dirty=0`、授权记录、环境绑定和平台镜像仓库同步范围，再恢复写入。不要使用 `--atomic`、自动降级或跨版本 `helm rollback`；迁移一旦开始，禁止旧二进制访问该库。需要退回时，只能在隔离库恢复升级前的完整备份并核验后，配套使用旧版本。
+
+`0.5.0-rc.3`（Schema 69）将平台和团队仓库分为容器镜像和 Helm Charts（仅 OCI）两种独立连接。旧平台仓库保留原镜像授权和凭证；本地未分类的 Tag 缓存会清空并重新同步，不触及远端。使用 Helm Charts 时需另建连接并单独授权。
+
+`0.5.0-dev.6`（Schema 68）新增平台镜像仓库同步范围，页面路由与 `0.5.0-dev.5`（Schema 67）一致：保留仓库管理页 `/admin/registries`，访问 `/admin/artifacts` 返回 404。从 `0.5.0-dev.4`（Schema 66）升级时，请同步更新书签和探测路径。
+
+以下四步针对 **Schema 58** 实例，更早版本先按历史发布手册分段迁移。Schema 65 的多团队授权不改变旧数据的离线审查要求。
 
 1. 在受保护位置保存 `helm get values rock -n rock --all`、旧 manifest、Chart、镜像摘要、数据库逻辑备份、密钥环及 SA、Secret、PVC UID。核查旧 RoleBinding 和 ClusterRoleBinding，特别是手工绑定的 `cluster-admin`。外部授权由其所有者处置，不能依赖旧高权限通过验收。
 2. 先只读盘点团队、成员、授权、环境和部署目标，按[旧团队离线切换](../../docs/rock/r5-acceptance.md#r5-02-旧团队离线切换)运行 `/controlplane-bootstrap -review-platform-team`。确认停写、排空或登记在途操作后才按报告执行切换。多授权、UID 缺失、归属不明或外部目标未解决时阻止切换。历史授权不是创建证明，legacy 空间不能自动回收。
@@ -302,6 +310,8 @@ rbac:
 
 「运行环境 → 资源管理」位于 `/runtime/resources`。授权保存在 Rock 数据库。访问需同时满足团队权限、Namespace UID 和 Kubernetes RBAC。平台身份本身不是业务授权。旧版 `namespaces.json` 导入参见[原地升级](#原地升级)。
 
+Schema 65 的 `namespace_grants` 以 `(namespace, team_id)` 为主键，`(uid, team_id)` 和 `revision` 分别唯一。同一 Namespace 可独立授权给多个团队。撤销前核对团队和 Namespace UID，按该条授权的 `revision` 解除，不影响其他团队。环境绑定仍然独占；共享资源访问权不授予环境归属或回收权。
+
 检查日志、事件消息、资源 YAML 的注解和明文环境变量是否包含敏感数据。[资源变更历史](../../docs/rock/resource-workspace.md#资源变更历史)可采集 ConfigMap 正文，需 SA 能 `get` 目标 Namespace、`list/watch` 相应资源。缺少密钥环时不采集。Secret 详情需要独立的 `get` 权限；即使角色允许，也不能绕过 SA 限制。请按[字段权限](../../docs/rock/resource-workspace.md#配置字段)复核可见范围。
 
 ## 检查和重新打包
@@ -311,12 +321,12 @@ export HELM=${HELM:-helm} # 本地工具可改为 .local/k3s/tools/helm
 "$HELM" lint charts/rock --strict
 OUT=$(mktemp -d)
 "$HELM" package charts/rock --destination "$OUT"
-VERSION=$("$HELM" show chart charts/rock | awk '$1=="version:" {print $2}')
+VERSION=$("$HELM" show chart charts/rock | awk '/^version:/ {print $2}')
 PKG="$OUT/rock-$VERSION.tgz"
 "$HELM" template rock "$PKG" -n rock
 python3 -B dev/k3s/check-chart.py "$PKG" charts/rock-0.3.0.tgz charts/rock-0.2.0.tgz charts/rock-0.1.0.tgz
 ```
 
-如已取得并校验 v0.4.0 包，追加其路径作为基线，或单独运行 `python3 -B dev/k3s/check-chart.py "$PKG" /path/to/rock-0.4.0.tgz`。检查会比较内置库及外部库在移除旧代理配置前后的渲染结果。离线渲染不执行联机归属检查，也不能证明实际升级会保留外部 Secret 或运行时拒绝越权访问。
+可追加已校验的历史包作为基线，如 `python3 -B dev/k3s/check-chart.py "$PKG" /path/to/rock-0.5.0-rc.2.tgz /path/to/rock-0.4.0.tgz`。检查会比较内置库及外部库的服务选择器、RBAC、镜像及内置库 PVC 模板，并核对旧代理配置退出。离线渲染不执行迁移或联机归属检查，也不能证明实际升级会保留外部 Secret 或运行时拒绝越权访问。
 
 [Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。
