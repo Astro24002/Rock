@@ -1,6 +1,8 @@
 # 目标架构与关键决策
 
-适用范围：[REQ-01 至 REQ-24](product.md)。v0.5.0 以 [R5 决策](r5-platform.md)、[HTTP 与迁移模型](r5-contracts.md) 和 [部署验收](r5-acceptance.md) 为准。原有业务读写见[交付契约](contracts.md)，故障处理见[运行与治理](operations.md)。
+适用范围：[REQ-01 至 REQ-28](product.md)。v0.5.0 以 [R5 决策](r5-platform.md)、[HTTP 与迁移模型](r5-contracts.md) 和 [部署验收](r5-acceptance.md) 为准。原有业务读写见[交付契约](contracts.md)，故障处理见[运行与治理](operations.md)。
+
+v0.6.0 的[源码与 CI 设计](r8-source-ci.md)扩展下图的 Git → ProjectCI 路径：Git 和压缩包都生成不可变快照，一次运行只组合一个快照和一个方案版本。Controller 负责调度，Rock 保留业务状态、权限和证据。此设计不改变 R5 的执行方式。
 
 ## 当前实现与演进起点
 

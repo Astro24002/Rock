@@ -15,7 +15,8 @@
 | 规划集群和应用的可视化观测 | [Rock Pulse 设计](rock/pulse-design.md) · [实施与验收](rock/pulse-plan.md) | REQ-23，R6 预留，未进入当前版本实施范围 |
 | 排期、验收、交接 AI | [实施计划](rock/implementation.md) | 阶段完成以验收证据为准 |
 | 获取当前可执行任务 | [机器可读任务表](rock/backlog.json) · [校验工具](rock/plan.py) | 唯一任务依赖、排序和状态来源 |
-| 当前版本主线 | [R5 产品设计](rock/r5-platform.md) · [接口与数据](rock/r5-contracts.md) · [验收](rock/r5-acceptance.md) | v0.5.0 平台治理，[实施计划](rock/implementation.md) |
+| 当前版本收尾 | [R5 产品设计](rock/r5-platform.md) · [接口与数据](rock/r5-contracts.md) · [验收](rock/r5-acceptance.md) | v0.5.0 平台治理，[实施计划](rock/implementation.md) |
+| 当前开发主线 | [研发中心：从源码到镜像制品](rock/r8-source-ci.md) | v0.6.0，R8，REQ-25 至 REQ-28 |
 | 安装正式版 v0.4.1 | [发布说明](rock/releases/v0.4.1.md) · [Helm 安装与升级](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md) · [数据库配置](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md#准备数据库和密钥) | v0.3.1 内置库必须迁移到新卷，外部库保留 `mariadb.enabled=false` |
 | 发布工程 | [自动发布与验收记录](rock/releases/README.md) | GitHub Actions、GHCR、GitHub Release 和 K3s 复测 |
 | 回查制品登记 | [D1 制品登记详细施工单](rock/artifact-plan.md) | 具体到文件、测试与回退 |

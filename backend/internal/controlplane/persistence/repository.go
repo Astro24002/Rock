@@ -464,6 +464,10 @@ func (r *Repository) CreateProject(ctx context.Context, value project.Project) e
 }
 
 func (r *Repository) insertNumberedProject(ctx context.Context, value project.Project) error {
+	// Schema 69 only stores Git sources. Do not lose the source kind on a round trip.
+	if value.SourceKind() != project.SourceGit {
+		return errors.New("project source is not supported by this schema")
+	}
 	number, err := r.allocateProjectNumber(ctx, value.TeamID, value.CreatedAt)
 	if err != nil {
 		return err

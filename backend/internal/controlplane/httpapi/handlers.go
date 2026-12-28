@@ -209,27 +209,29 @@ func (h handlers) listWorkspaceOwners(c *gin.Context) {
 }
 
 type projectDTO struct {
-	Number                      string            `json:"project_number"`
-	Activity                    *project.Activity `json:"activity,omitempty"`
-	ID                          string            `json:"id"`
-	TeamID                      string            `json:"team_id"`
-	Slug                        string            `json:"slug"`
-	Name                        string            `json:"name"`
-	Description                 string            `json:"description"`
-	RepositoryURL               string            `json:"repository_url"`
-	DefaultBranch               string            `json:"default_branch"`
-	DefaultEnvironmentVersionID *uuid.UUID        `json:"default_environment_version_id"`
-	RepositoryCredentialID      *uuid.UUID        `json:"repository_credential_id"`
-	ConfigVersion               int               `json:"config_version"`
-	Status                      string            `json:"status"`
-	CreatedAt                   time.Time         `json:"created_at"`
-	UpdatedAt                   time.Time         `json:"updated_at"`
+	SourceKind                  project.SourceKind `json:"source_kind"`
+	Number                      string             `json:"project_number"`
+	Activity                    *project.Activity  `json:"activity,omitempty"`
+	ID                          string             `json:"id"`
+	TeamID                      string             `json:"team_id"`
+	Slug                        string             `json:"slug"`
+	Name                        string             `json:"name"`
+	Description                 string             `json:"description"`
+	RepositoryURL               string             `json:"repository_url"`
+	DefaultBranch               string             `json:"default_branch"`
+	DefaultEnvironmentVersionID *uuid.UUID         `json:"default_environment_version_id"`
+	RepositoryCredentialID      *uuid.UUID         `json:"repository_credential_id"`
+	ConfigVersion               int                `json:"config_version"`
+	Status                      string             `json:"status"`
+	CreatedAt                   time.Time          `json:"created_at"`
+	UpdatedAt                   time.Time          `json:"updated_at"`
 }
 
 func projectResponse(value project.Project) projectDTO {
 	return projectDTO{
-		Number: value.Number,
-		ID:     value.ID.String(), TeamID: value.TeamID.String(), Slug: value.Slug, Name: value.Name,
+		SourceKind: value.SourceKind(),
+		Number:     value.Number,
+		ID:         value.ID.String(), TeamID: value.TeamID.String(), Slug: value.Slug, Name: value.Name,
 		Description: value.Description, RepositoryURL: value.RepositoryURL, DefaultBranch: value.DefaultBranch,
 		Status: string(value.Status), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt,
 		DefaultEnvironmentVersionID: value.DefaultEnvironmentVersionID, ConfigVersion: value.ConfigVersion,

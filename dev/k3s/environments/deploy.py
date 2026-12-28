@@ -93,7 +93,7 @@ def smoke(ns, version, base=None):
     assets = set()
     pages = ['/login', '/workbench', '/runtime', '/projects']
     private = ['/v1/me']
-    if version.startswith('0.5.'):
+    if version.startswith('0.5.') or version == '0.6.0-dev.1':
         pages.extend(['/admin/environment-types', '/admin/reclaims', '/runtime/resources'])
         private.append('/v1/admin/environment-types')
         if version != '0.5.0-rc.1':
@@ -105,7 +105,7 @@ def smoke(ns, version, base=None):
             private.append('/v1/admin/platform-registries')
         if schema == 66:
             pages.append('/admin/artifacts')
-        if version == '0.5.0-rc.4':
+        if version in ('0.5.0-rc.4', '0.6.0-dev.1'):
             pages.extend(['/admin/settings', '/admin/settings/security',
                           '/admin/settings/retention', '/admin/settings/integrations'])
             private.append('/v1/admin/settings/security')
@@ -136,6 +136,8 @@ def smoke(ns, version, base=None):
 
 
 def r5_schema(version):
+    if version == '0.6.0-dev.1':
+        return 69  # Source contracts only, still uses the RC.4 database.
     if not re.fullmatch(r'0\.5\.\d+(-(dev|rc)\.[1-9]\d*)?', version):
         return None
     # Keep published candidates pinned to their actual migration level.

@@ -12,7 +12,15 @@ type Status string
 
 const StatusActive Status = "active"
 
+type SourceKind string
+
+const (
+	SourceGit     SourceKind = "git"
+	SourceArchive SourceKind = "archive"
+)
+
 type Project struct {
+	Source                      SourceKind
 	Number                      string
 	ID                          uuid.UUID
 	TeamID                      uuid.UUID
@@ -42,10 +50,30 @@ var ErrDailyLimit = errors.New("团队今日创建项目数已达上限")
 var ErrMonthlyLimit = errors.New("团队本月创建项目数已达上限")
 var ErrYearLimit = errors.New("本年度 999 个项目编号已用完")
 
+// Projects created before source selection were always Git projects.
+func (p Project) SourceKind() SourceKind {
+	if p.Source == "" {
+		return SourceGit
+	}
+	return p.Source
+}
+
 func (p Project) Validate() error {
 	if p.ID == uuid.Nil || p.TeamID == uuid.Nil || p.Slug == "" || p.Name == "" ||
-		p.RepositoryURL == "" || p.DefaultBranch == "" || p.Status != StatusActive {
+		p.Status != StatusActive {
 		return errors.New("project identity is invalid")
+	}
+	switch p.SourceKind() {
+	case SourceGit:
+		if p.RepositoryURL == "" || p.DefaultBranch == "" {
+			return errors.New("missing git project source")
+		}
+	case SourceArchive:
+		if p.RepositoryURL != "" || p.DefaultBranch != "" || p.RepositoryCredentialID != nil {
+			return errors.New("archive project cannot reference git")
+		}
+	default:
+		return errors.New("invalid project source")
 	}
 	if len(p.Slug) > 63 || len(p.Name) > 200 || len(p.Description) > 500 || len(p.RepositoryURL) > 2048 || len(p.DefaultBranch) > 255 {
 		return errors.New("project field exceeds its limit")

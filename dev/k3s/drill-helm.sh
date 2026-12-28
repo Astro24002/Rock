@@ -29,7 +29,9 @@ chart_schema() {
   grep -Fxq 'name: rock' <<<"$metadata" || return 1
   version=$(awk '/^version:/ {print $2}' <<<"$metadata")
   number=$(awk '$1=="rock.dev/database-schema:" {gsub(/"/, "", $2); print $2}' <<<"$metadata")
-  if [[ $version == 0.5.* ]]; then
+  if [[ $version == 0.6.0-dev.1 ]]; then
+    [[ $number == 69 ]] && grep -Fxq "appVersion: $version" <<<"$metadata" || return 1
+  elif [[ $version == 0.5.* ]]; then
     [[ $version =~ ^0\.5\.[0-9]+(-(dev|rc)\.[1-9][0-9]*)?$ ]] || return 1
     grep -Fxq "appVersion: $version" <<<"$metadata" || return 1
     if [[ $version =~ ^0\.5\.0-(dev|rc)\.[12]$ ]]; then
