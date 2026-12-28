@@ -39,6 +39,9 @@
   {"path":"/admin/registries/images/detail","entry":"legacy","group":"平台服务","access":"platform","title":"Container Registry（镜像仓库） 详情","query":["registry_key","category"]},
   {"path":"/admin/reclaims","entry":"legacy","group":"平台服务","access":"platform","label":"资源回收站"},
   {"path":"/admin/settings","entry":"legacy","group":"系统管理","access":"platform","label":"系统配置"},
+  {"path":"/admin/settings/security","entry":"legacy","group":"系统管理","access":"platform","title":"安全设置"},
+  {"path":"/admin/settings/retention","entry":"legacy","group":"系统管理","access":"platform","title":"数据保留"},
+  {"path":"/admin/settings/integrations","entry":"legacy","group":"系统管理","access":"platform","title":"服务集成"},
   {"path":"/admin/status","entry":"legacy","group":"系统管理","access":"platform","label":"系统运行状态"},
   {"path":"/admin/audit","entry":"legacy","group":"系统管理","access":"platform","label":"操作审计","query":["actor_id","team_id","view"]}
 ]

@@ -94,7 +94,7 @@
     fact(counts,'待回收命名空间',count(a.pending_reclaims));
     for(const [label,key,href] of [
       ['修改初始密码',a.password_changed],['连接服务账号',status('kubernetes'),'/admin/status'],
-      ['创建首个团队',a.first_team,'/admin/teams'],['添加首位成员',a.first_member,'/admin/teams'],['配置 CI',status('argo'),'/admin/settings']
+      ['创建首个团队',a.first_team,'/admin/teams'],['添加首位成员',a.first_member,'/admin/teams'],['配置 CI',status('argo'),'/admin/settings/integrations']
     ]){
       const li=document.createElement('li'), name=node(href?'a':'span',label);
       if(href) name.href=href;

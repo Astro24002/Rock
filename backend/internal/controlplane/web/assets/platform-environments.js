@@ -85,25 +85,32 @@
     name.required = slug.required = true; name.maxLength = 80; slug.maxLength = 63;
     name.value = item?.name || ''; slug.value = item?.slug || ''; slug.readOnly = !!item;
     note.maxLength = 500; note.rows = 2; note.value = item?.note || '';
-    const scope = select('可用范围', [['global','所有团队'],['teams','指定团队']], item?.scope || 'teams');
-    const members = checks(teams, item?.team_ids || []);
-    scope.onchange = () => {members.hidden = scope.value !== 'teams';}; scope.onchange();
+    const builtin = !!item?.builtin;
+    let members;
     const {body} = editor(owner ? '新增并授权' : item ? '编辑环境类型' : '创建环境类型', '保存', () => {
-      const data = {name:name.value.trim(), note:note.value.trim(), scope:scope.value,
-        team_ids:owner ? [owner.id] : scope.value === 'teams' ? checked(members) : []};
+      const data = {name:name.value.trim(), note:note.value.trim(), scope:builtin?'global':'teams',
+        team_ids:owner ? [owner.id] : members ? checked(members) : []};
       if (item) return api('/environment-types/'+item.id, 'PATCH', {...data,expected_version:item.version});
       return api('/environment-types', 'POST', {...data,slug:slug.value.trim()});
     });
-    body.append(field('类型名称', name), field('类型标识', slug), field('备注（可选）', note));
+    body.append(field('类型名称', name), field('类型标识', slug));
     if (owner) body.append(node('p', '仅授权给 '+owner.name));
-    else body.append(field('可用范围', scope), members);
+    else if (!builtin) {
+      const options = teams.filter(t=>t.status==='active' || item?.team_ids?.includes(t.id));
+      const selected = item?.scope==='global' ? options.map(t=>t.id) : item?.team_ids || [];
+      members = checks(options, selected);
+      const group = node('fieldset', null, 'platform-env-teams');
+      group.append(node('legend','授权团队'), members);
+      body.append(group);
+    }
+    body.append(field('备注（可选）', note));
     name.focus();
   }
   function renderTypes(types, teams) {
     const add = document.getElementById('type-add'); add.disabled = false;
     add.onclick = () => typeDialog(teams);
     catalogue.replaceChildren();
-    list(catalogue, ['环境类型','标识','来源','可用范围','备注','操作'], types.map(t => {
+    list(catalogue, ['环境类型','标识','来源','授权团队','备注','操作'], types.map(t => {
       const actions = node('div', null, 'team-directory-actions');
       const remove = button('删除', () => {
         const {body} = editor('删除环境类型', '确认删除', () => api('/environment-types/'+t.id, 'DELETE', {expected_version:t.version}));

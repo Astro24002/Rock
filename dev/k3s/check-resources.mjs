@@ -325,6 +325,8 @@ export async function checkResources(page, me, origin, team, ns) {
   } else {
     if (process.env.ROCK_DRILL_HISTORY==='1') {
       await page.goto(`${origin}/admin/settings`)
+      const retention = page.locator('.ps-links a[href="/admin/settings/retention"]')
+      if (await retention.count()) await retention.click()
       const policy=page.locator('#history-settings')
       const save=policy.getByRole('button',{name:'保存历史策略'})
       await policy.locator('button:enabled').waitFor()

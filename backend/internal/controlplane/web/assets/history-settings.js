@@ -5,7 +5,7 @@
   let generation=0;
   async function sync(save=false) {
     const id=++generation;
-    if(location.pathname!=='/admin/settings'||!state.user?.platform_admin)return;
+    if(location.pathname!=='/admin/settings/retention'||!state.user?.platform_admin)return;
     const body=save?Object.fromEntries(fields.map(f=>[f.name,f.valueAsNumber])):undefined;
     for(const field of form.elements)field.disabled=true;
     status.textContent=save?'正在保存…':'正在读取…';

@@ -229,7 +229,8 @@ async function checkPreferences(browser) {
       else if(route==='/system/status')assert.equal(await page.locator('.side-link[href="/system/status"]').getAttribute('href'),route);
       else if(route.startsWith('/settings/')||route.startsWith('/system/'))assert.equal(await page.locator('.workspace-tabs:visible a[aria-current="page"]').getAttribute('href'),route);
       else assert.equal(await page.locator('.side-link[aria-current="page"]').getAttribute('href'), route);
-      assert.equal(await page.title(), (await page.locator('h1:visible').innerText()) + ' · Rock');
+      const title = route === '/admin/settings' ? '.ps-links a[aria-current="page"]' : 'h1:visible';
+      assert.equal(await page.title(), (await page.locator(title).innerText()) + ' · Rock');
       const inAdmin=route==='/admin'||route.startsWith('/admin/');
       assert.equal(await page.locator('#team-switch-trigger').isVisible(), !inAdmin);
       assert.equal(await page.locator('#sidebar-toggle').isVisible(),false);

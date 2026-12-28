@@ -51,7 +51,8 @@ func TestEnvironmentLifecycleHTTP(t *testing.T) {
 		return w.Body.String()
 	}
 	const path = "/admin/environment-types"
-	const payload = `{"slug":"review","name":"Review","note":"","scope":"global","team_ids":[]}`
+	const payload = `{"slug":"review","name":"Review","note":"","scope":"teams","team_ids":[]}`
+	call("POST", path, strings.Replace(payload, "teams", "global", 1), "global", 422)
 	call("POST", path, payload, "", 400)
 	require.Contains(t, call("POST", path, payload, "op", 201), `"operation_id"`)
 	require.Contains(t, call("GET", path, "", "", 200), `"slug":"review"`)

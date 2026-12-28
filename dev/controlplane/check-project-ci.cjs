@@ -96,7 +96,7 @@ async function until(check,label){for(let i=0;i<180;i++){if(await check())return
   query(`INSERT INTO repository_caches (project_id,team_id,config_key,data,synced_at,attempted_at,last_error) VALUES ('${project.id}','${teamID}','${key}',UNHEX('${Buffer.from(JSON.stringify(data)).toString('hex')}'),UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),'');`);
   browser=await chromium.launch({headless:true,args:['--no-sandbox']});const page=await browser.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await auth.browser(page,manifest.user.id);await page.locator(`#team-select option[value="${teamID}"]`).waitFor({state:'attached'});await page.locator('#team-select').selectOption(teamID);
-  await page.goto(base+'/admin/settings');await page.locator('#system-config-content').waitFor();
+  await page.goto(base+'/admin/settings/integrations');await page.locator('#system-config-content').waitFor();
   await page.locator('#system-argo-server').fill(origin);await page.locator('#system-argo-namespace').fill('ci');await page.locator('#system-argo-token').fill(secret);await page.locator('#system-argo-save').click();
   await page.locator('#system-argo-feedback').filter({hasText:'配置已保存'}).waitFor();await page.locator('#system-argo-status').filter({hasText:'版本 1'}).waitFor();
   assert.equal(await page.locator('#system-argo-token').inputValue(),'');

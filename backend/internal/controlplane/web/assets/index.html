@@ -425,53 +425,66 @@
           <div class="section-heading"><h1>资源回收站</h1><button class="button" id="reclaim-refresh">刷新</button></div>
           <div id="environment-reclaims"></div>
         </section>
-        <section id="system-config-section" class="content-section" data-page="/admin/settings" hidden>
+        <section id="system-config-section" hidden>
           <div class="section-heading"><h1>系统配置</h1></div>
           <div id="system-config-access" class="empty-content">需要平台管理员权限。</div>
           <div id="system-config-content" hidden>
-            <section class="system-argo-section">
-              <h2>团队工程项目配额</h2>
-              <form id="project-quota-form" class="system-argo-form">
-                <label class="field">团队<select id="quota-team" required></select></label>
-                <label class="field">项目总数上限<input name="total_limit" type="number" min="0" max="2147483647" required></label>
-                <label class="field">每日创建上限（UTC）<input name="daily_limit" type="number" min="0" max="2147483647" required></label>
-                <label class="field">每月创建上限（UTC）<input name="monthly_limit" type="number" min="0" max="2147483647" required></label>
-                <button class="button primary" type="submit" disabled>保存配额</button>
-              </form>
-              <p id="quota-status" role="status"></p>
-            </section>
-            <section class="system-argo-section">
-              <h2>Kubernetes 资源变更历史</h2>
-              <form id="history-settings" class="system-argo-form">
-                <label class="field">每个资源最多保留（个版本）<input name="versions" type="number" min="1" max="50" required></label>
-                <label class="field">自采集起保留（天）<input name="days" type="number" min="1" max="365" required></label>
-                <label class="field">删除后最多保留（天）<input name="deleted_days" type="number" min="1" max="365" required></label>
-                <button class="button primary" type="submit" disabled>保存历史策略</button>
-              </form>
-              <p class="field-help">以最先达到的限制为准。缩短期限后，已清理的历史无法恢复。</p>
-              <p id="history-status" role="status"></p>
-            </section>
-            <section class="system-argo-section" aria-labelledby="system-argo-title">
-              <div class="section-heading"><div class="ci-title"><h2 id="system-argo-title">Argo Workflows</h2><span id="system-argo-status" class="badge neutral">未配置</span></div><div class="admin-actions"><button id="system-argo-refresh" class="button" type="button">刷新</button><button id="system-argo-check" class="button" type="button" disabled>检查连接</button></div></div>
-              <form id="system-argo-form" class="system-argo-form" autocomplete="off">
-                <div class="field"><label for="system-argo-server">Argo Server 地址</label><input id="system-argo-server" type="url" required maxlength="2048" placeholder="https://argo.example.com"></div>
-                <div class="field"><label for="system-argo-namespace">默认命名空间</label><input id="system-argo-namespace" required maxlength="63" pattern="[a-z0-9](?:[-a-z0-9]*[a-z0-9])?" value="argo"></div>
-                <div class="field"><label for="system-argo-token">Bearer Token</label><input id="system-argo-token" type="password" maxlength="16384" autocomplete="new-password" required><span id="system-argo-token-state" class="field-help">尚未登记</span></div>
-                <div class="system-argo-actions"><label class="checkbox-field"><input id="system-argo-enabled" type="checkbox" checked>启用 Argo Workflows</label><button id="system-argo-save" class="button primary" type="submit">保存配置</button></div>
-              </form>
-              <div id="system-argo-feedback" class="inline-feedback" role="status" hidden></div>
-            </section>
-            <div class="section-heading"><div><h2>仓库 Deployment Key</h2><p class="field-help">SSH 仓库连接待接入</p></div><div class="admin-actions"><button id="refresh-deployment-keys" class="button" type="button">刷新</button><button id="open-deployment-key" class="button primary" type="button">生成密钥</button></div></div>
-            <div id="deployment-key-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
-            <div id="deployment-key-list" class="project-list" aria-live="polite"></div>
-            <dialog id="deployment-key-dialog" class="admin-dialog" aria-labelledby="deployment-key-title">
-              <h2 id="deployment-key-title">生成 Deployment Key</h2>
-              <form id="deployment-key-form" class="project-form">
-                <div class="field"><label for="deployment-key-name">密钥名称</label><input id="deployment-key-name" name="name" maxlength="100" required autocomplete="off" placeholder="例如：Rock 仓库只读密钥"></div>
-                <div id="deployment-key-dialog-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
-                <div class="dialog-actions"><button id="close-deployment-key" class="button" type="button">取消</button><button id="create-deployment-key" class="button primary" type="submit">生成</button></div>
-              </form>
-            </dialog>
+            <nav class="admin-tabs ps-links" aria-label="系统配置分区">
+              <a href="/admin/settings">基本设置</a>
+              <a href="/admin/settings/security">安全设置</a>
+              <a href="/admin/settings/retention">数据保留</a>
+              <a href="/admin/settings/integrations">服务集成</a>
+            </nav>
+            <div data-page="/admin/settings" data-settings="general" hidden>
+              <section class="system-argo-section">
+                <h2>团队工程项目配额</h2>
+                <form id="project-quota-form" class="system-argo-form ps-grid">
+                  <label class="field">团队<select id="quota-team" required></select></label>
+                  <label class="field">项目总数上限<input name="total_limit" type="number" min="0" max="2147483647" required></label>
+                  <label class="field">每日创建上限（UTC）<input name="daily_limit" type="number" min="0" max="2147483647" required></label>
+                  <label class="field">每月创建上限（UTC）<input name="monthly_limit" type="number" min="0" max="2147483647" required></label>
+                  <button class="button primary" type="submit" disabled>保存配额</button>
+                </form>
+                <p id="quota-status" role="status"></p>
+              </section>
+            </div>
+            <div data-page="/admin/settings/security" data-settings="security" hidden></div>
+            <div data-page="/admin/settings/retention" data-settings="retention" hidden>
+              <section class="system-argo-section">
+                <h2>Kubernetes 资源变更历史</h2>
+                <form id="history-settings" class="system-argo-form ps-grid triple">
+                  <label class="field">每个资源最多保留（个版本）<input name="versions" type="number" min="1" max="50" required></label>
+                  <label class="field">自采集起保留（天）<input name="days" type="number" min="1" max="365" required></label>
+                  <label class="field">删除后最多保留（天）<input name="deleted_days" type="number" min="1" max="365" required></label>
+                  <button class="button primary" type="submit" disabled>保存历史策略</button>
+                </form>
+                <p class="field-help">以最先达到的限制为准。缩短期限后，已清理的历史无法恢复。</p>
+                <p id="history-status" role="status"></p>
+              </section>
+            </div>
+            <div data-page="/admin/settings/integrations" hidden>
+              <section class="system-argo-section" aria-labelledby="system-argo-title">
+                <div class="section-heading"><div class="ci-title"><h2 id="system-argo-title">Argo Workflows</h2><span id="system-argo-status" class="badge neutral">未配置</span></div><div class="admin-actions"><button id="system-argo-refresh" class="button" type="button">刷新</button><button id="system-argo-check" class="button" type="button" disabled>检查连接</button></div></div>
+                <form id="system-argo-form" class="system-argo-form" autocomplete="off">
+                  <div class="field"><label for="system-argo-server">Argo Server 地址</label><input id="system-argo-server" type="url" required maxlength="2048" placeholder="https://argo.example.com"></div>
+                  <div class="field"><label for="system-argo-namespace">默认命名空间</label><input id="system-argo-namespace" required maxlength="63" pattern="[a-z0-9](?:[-a-z0-9]*[a-z0-9])?" value="argo"></div>
+                  <div class="field"><label for="system-argo-token">Bearer Token</label><input id="system-argo-token" type="password" maxlength="16384" autocomplete="new-password" required><span id="system-argo-token-state" class="field-help">尚未登记</span></div>
+                  <div class="system-argo-actions"><label class="checkbox-field"><input id="system-argo-enabled" type="checkbox" checked>启用 Argo Workflows</label><button id="system-argo-save" class="button primary" type="submit">保存配置</button></div>
+                </form>
+                <div id="system-argo-feedback" class="inline-feedback" role="status" hidden></div>
+              </section>
+              <div class="section-heading"><div><h2>仓库 Deployment Key</h2><p class="field-help">SSH 仓库连接待接入</p></div><div class="admin-actions"><button id="refresh-deployment-keys" class="button" type="button">刷新</button><button id="open-deployment-key" class="button primary" type="button">生成密钥</button></div></div>
+              <div id="deployment-key-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
+              <div id="deployment-key-list" class="project-list" aria-live="polite"></div>
+              <dialog id="deployment-key-dialog" class="admin-dialog" aria-labelledby="deployment-key-title">
+                <h2 id="deployment-key-title">生成 Deployment Key</h2>
+                <form id="deployment-key-form" class="project-form">
+                  <div class="field"><label for="deployment-key-name">密钥名称</label><input id="deployment-key-name" name="name" maxlength="100" required autocomplete="off" placeholder="例如：Rock 仓库只读密钥"></div>
+                  <div id="deployment-key-dialog-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
+                  <div class="dialog-actions"><button id="close-deployment-key" class="button" type="button">取消</button><button id="create-deployment-key" class="button primary" type="submit">生成</button></div>
+                </form>
+              </dialog>
+            </div>
           </div>
         </section>
 

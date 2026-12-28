@@ -7,6 +7,10 @@
 .platform-env-dialog .platform-env-fields { display:grid; grid-column:1/-1; gap:14px; min-width:0; overflow-wrap:anywhere; }
 .platform-env-checks:not([hidden]), .platform-env-counts { display:grid; gap:9px; max-height:225px; overflow:auto; }
 .platform-env-checks label { display:flex; align-items:center; gap:8px; }
-.platform-env-checks input[type=checkbox] { width:16px; height:16px; }
+.platform-env-checks input[type=checkbox] { flex:none; width:16px; height:16px; margin:0; accent-color:var(--accent); }
+.platform-env-teams { min-width:0; padding:0; border:0; margin:0; }
+.platform-env-teams legend { padding:0; margin-bottom:7px; font-size:13px; font-weight:600; }
+.platform-env-teams .platform-env-checks { grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); padding:10px 12px; border:1px solid var(--line); border-radius:5px; font-size:13px; }
+.platform-env-teams label { cursor:pointer; padding:4px 0; }
 .platform-env-danger,.platform-env-dialog [role=alert] { color:#a72920; }
 #team-env-types { margin-top:20px; border-top:1px solid #e1e6ee; padding:16px 0; }

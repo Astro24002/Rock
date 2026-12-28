@@ -40,7 +40,7 @@ chart_schema() {
       [[ $number == 67 ]] || return 1
     elif [[ $version == 0.5.0-dev.6 ]]; then
       [[ $number == 68 ]] || return 1
-    elif [[ $version == 0.5.0-dev.7 || $version == 0.5.0-rc.3 ]]; then
+    elif [[ $version == 0.5.0-dev.7 || $version == 0.5.0-rc.3 || $version == 0.5.0-rc.4 ]]; then
       [[ $number == 69 ]] || return 1
     else
       [[ $number == 65 ]] || return 1

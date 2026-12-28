@@ -119,7 +119,7 @@ func (s *EnvironmentLifecycle) Create(ctx context.Context, a EnvironmentActor, t
 		if t.Scope != "teams" && t.Scope != "global" {
 			return ErrEnvironmentConflict
 		}
-		if t.Scope == "teams" {
+		if !t.Builtin && t.Scope == "teams" {
 			var grant environmentTypeTeam
 			if err := tx.Clauses(envLock).Where("team_id=? AND type_id=?", tid, typeID).Take(&grant).Error; err != nil {
 				return err

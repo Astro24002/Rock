@@ -40,6 +40,7 @@ class ChartSettingsTest(unittest.TestCase):
             ('0.5.0-dev.7', 69, '0.5.0-dev.7', 69),
             ('0.5.0-rc.2', 64, '0.5.0-rc.3', 69),
             ('0.5.0-dev.7', 69, '0.5.0-rc.3', 69),
+            ('0.5.0-rc.3', 69, '0.5.0-rc.4', 69),
         ):
             with self.subTest(previous=previous, candidate=candidate):
                 self.assertEqual(self.settings(previous, installed, candidate, schema),
@@ -81,10 +82,13 @@ class SmokeTest(unittest.TestCase):
                 raise HTTPError(url, 401, 'Unauthorized', {}, None)
             if path == '/admin/artifacts':
                 return b'<html><div id="platform-artifacts"></div></html>'
+            if path.startswith('/admin/settings'):
+                return f'<html><div data-page="{path}"></div></html>'.encode()
             return b'<html><div id="platform-namespaces"></div><script src="/app.js"></script></html>'
 
         probes = {}
-        for version, inventory in [('0.5.0-dev.4', True), ('0.5.0-dev.5', False), ('0.5.0-dev.6', False)]:
+        for version, inventory in [('0.5.0-dev.4', True), ('0.5.0-dev.5', False), ('0.5.0-dev.6', False),
+                                   ('0.5.0-rc.3', False), ('0.5.0-rc.4', False)]:
             paths = set()
             probes[version] = paths
             with self.subTest(version=version), patch.object(deploy, 'get', get), \
@@ -97,3 +101,6 @@ class SmokeTest(unittest.TestCase):
                 self.assertIn('/v1/admin/platform-registries', paths)
                 self.assertEqual('/admin/artifacts' in paths, inventory)
         self.assertEqual(probes['0.5.0-dev.6'], probes['0.5.0-dev.5'])
+        self.assertEqual(probes['0.5.0-rc.4'] - probes['0.5.0-rc.3'], {
+            '/admin/settings', '/admin/settings/security', '/admin/settings/retention',
+            '/admin/settings/integrations', '/v1/admin/settings/security'})

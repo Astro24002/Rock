@@ -10,10 +10,12 @@
 .platform-notice span{white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;flex:1}
 .platform-notice button{border:0;background:none;display:grid;place-content:center;color:inherit;width:34px;height:34px;flex:none;border-radius:4px}
 .platform-notice button:hover{background:var(--surface)}
-.ps-links{display:flex;gap:8px 24px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px}
-.ps-links button{min-height:36px;padding:0;border:0;background:none;color:var(--blue);font-size:13px;font-weight:600}
-.ps-links button:hover{text-decoration:underline;text-underline-offset:5px}
-#system-config-content .system-argo-section{scroll-margin-top:74px}
+.admin-tabs.ps-links{justify-content:flex-start}
+.ps-links a{font-size:13px}
+#system-config-content .system-argo-section:last-child{margin-bottom:0;border-bottom:0}
+#system-config-content .ps-section + .system-argo-section{padding-top:0}
+#system-config-content .system-argo-section>h2{margin:0 0 14px}
+.system-argo-form.ps-grid>.button{grid-column:1/-1;justify-self:start}
 .ps-section .section-heading,.ps-section form{max-width:960px}
 .ps-section .section-heading h2{margin:0}
 .ps-section fieldset{display:grid;gap:16px;min-width:0;margin:0;padding:0;border:0}
@@ -40,7 +42,7 @@
 @media(max-width:760px){
   .ps-grid,.ps-grid.triple,#system-config-content .system-argo-form{grid-template-columns:minmax(0,1fr)}
   .ps-links{column-gap:16px}
-  .ps-section .button,.ps-links button,.platform-notice button{min-height:44px}
+  .ps-section .button,.ps-links a,.platform-notice button{min-height:44px}
   #system-config-content .section-heading{gap:8px;flex-wrap:wrap}
   #system-config-content .system-argo-actions{flex-wrap:wrap}
 }

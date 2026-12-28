@@ -98,7 +98,7 @@
       summary.append(notice);
     }
     if(config){for(const value of [config.enabled?(config.definition_version?'已启用':'请在 CI 配置中选择团队工作流。'):'已停用',config.workflow_template.replace(/^team\//,''),'配置版本 '+config.version]){const span=document.createElement('span');span.textContent=value;summary.append(span);}const check=document.createElement('button');check.id='ci-check';check.type='button';check.className='button';check.textContent='检查模板';check.disabled=busy;check.addEventListener('click',()=>mutate('POST','/ci/check',{},()=>feedback('#ci-feedback','团队工作流检查通过。')));summary.append(check);}
-    if(!platformAvailable){const notice=document.createElement('span');notice.textContent='平台 Argo 尚未配置或已停用，请联系平台管理员。';summary.append(notice);if(state.user?.platform_admin){const link=document.createElement('a');link.href='/admin/settings';link.className='text-link';link.textContent='前往系统配置';summary.append(link);}}
+    if(!platformAvailable){const notice=document.createElement('span');notice.textContent='平台 Argo 尚未配置或已停用，请联系平台管理员。';summary.append(notice);if(state.user?.platform_admin){const link=document.createElement('a');link.href='/admin/settings/integrations';link.className='text-link';link.textContent='前往系统配置';summary.append(link);}}
     $('#ci-empty').hidden=Boolean(runs.length);$('#ci-empty').textContent=config?'暂无集成记录。':'尚未配置项目 CI。';$('#ci-run-table').hidden=!runs.length;
     if(!selected)selected=runs[0]?.id||'';
     const body=$('#ci-runs');body.replaceChildren();

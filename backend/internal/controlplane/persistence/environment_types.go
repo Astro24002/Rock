@@ -59,7 +59,7 @@ func (r *Repository) EnvironmentTypes(ctx context.Context, actor, tid uuid.UUID)
 		if m.Team.Platform {
 			return nil, ErrEnvironmentInput
 		}
-		query = query.Where("scope='global' OR id IN (?)", db.Model(&environmentTypeTeam{}).Select("type_id").Where("team_id=?", tid))
+		query = query.Where("builtin = ? OR scope='global' OR id IN (?)", true, db.Model(&environmentTypeTeam{}).Select("type_id").Where("team_id=?", tid))
 		usage = usage.Where("team_id=?", tid)
 		prefix = m.Team.Slug + "-"
 	}
@@ -85,7 +85,11 @@ func (r *Repository) EnvironmentTypes(ctx context.Context, actor, tid uuid.UUID)
 		if tid != uuid.Nil {
 			t.Namespace = prefix + t.Slug
 		}
-		t.TeamIDs = byType[t.ID]
+		if t.Builtin {
+			t.Scope = "global"
+		} else {
+			t.TeamIDs = byType[t.ID]
+		}
 		t.InUse = slices.Contains(ids, t.ID.String())
 		t.Occupied = tid != uuid.Nil && t.InUse
 	}
@@ -135,7 +139,10 @@ func (r *Repository) SaveEnvironmentType(ctx context.Context, a EnvironmentActor
 	if in.Name == "" || utf8.RuneCountInString(in.Name) > 80 || utf8.RuneCountInString(in.Note) > 500 {
 		return EnvironmentResult{}, ErrEnvironmentInput
 	}
-	if in.Scope != "global" && in.Scope != "teams" || in.Scope == "global" && len(in.TeamIDs) != 0 || slices.Contains(in.TeamIDs, uuid.Nil) {
+	if in.Scope != "teams" && in.Scope != "global" || slices.Contains(in.TeamIDs, uuid.Nil) {
+		return EnvironmentResult{}, ErrEnvironmentInput
+	}
+	if in.Scope == "global" && (create || len(in.TeamIDs) != 0) {
 		return EnvironmentResult{}, ErrEnvironmentInput
 	}
 	action := "type.update"
@@ -165,7 +172,10 @@ func (r *Repository) SaveEnvironmentType(ctx context.Context, a EnvironmentActor
 			if t.Version != version {
 				return ErrEnvironmentConflict
 			}
-			if in.Scope != "global" {
+			if t.Builtin != (in.Scope == "global") {
+				return ErrEnvironmentInput
+			}
+			if !t.Builtin {
 				if err := envTypeUnusedOutside(tx, id, in.TeamIDs); err != nil {
 					return err
 				}
@@ -222,7 +232,7 @@ func (r *Repository) SetTeamEnvironmentTypes(ctx context.Context, a EnvironmentA
 			return err
 		}
 		var types []EnvironmentType
-		if err := tx.Clauses(envLock).Where("scope='teams'").Order("id").Find(&types).Error; err != nil {
+		if err := tx.Clauses(envLock).Where("builtin = ? AND scope='teams'", false).Order("id").Find(&types).Error; err != nil {
 			return err
 		}
 		var current []environmentTypeTeam

@@ -2,7 +2,7 @@
 (() => {
   let config=null,busy=false,generation=0,identity='';
   const allowed=()=>Boolean(state.user?.platform_admin);
-  const active=()=>allowed()&&location.pathname==='/admin/settings';
+  const active=()=>allowed()&&location.pathname==='/admin/settings/integrations';
   function feedback(text,error=false){const box=$('#system-argo-feedback');box.hidden=!text;box.textContent=text;box.className='inline-feedback '+(error?'error':'success');}
   function controls(){
     for(const id of ['#system-argo-server','#system-argo-namespace','#system-argo-token','#system-argo-enabled','#system-argo-save','#system-argo-refresh'])$(id).disabled=busy||!allowed();

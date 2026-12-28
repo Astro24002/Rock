@@ -105,6 +105,10 @@ def smoke(ns, version, base=None):
             private.append('/v1/admin/platform-registries')
         if schema == 66:
             pages.append('/admin/artifacts')
+        if version == '0.5.0-rc.4':
+            pages.extend(['/admin/settings', '/admin/settings/security',
+                          '/admin/settings/retention', '/admin/settings/integrations'])
+            private.append('/v1/admin/settings/security')
     for path in ['/healthz', '/readyz', *pages]:
         body = get(base + path, timeout=8)
         if path in pages:
@@ -113,6 +117,8 @@ def smoke(ns, version, base=None):
                 check(b'id="platform-namespaces"' in body, 'Missing namespace management')
             if path == '/admin/artifacts':
                 check(b'id="platform-artifacts"' in body, 'Missing platform inventory')
+            if path.startswith('/admin/settings'):
+                check(f'data-page="{path}"'.encode() in body, 'Missing settings page: ' + path)
             assets.update(re.findall(r'(?:src|href)="(/[^"?]+\.(?:js|css))', body.decode()))
     check(assets, 'No embedded web assets')
     for path in assets:
@@ -139,7 +145,7 @@ def r5_schema(version):
         return 67
     if version == '0.5.0-dev.6':
         return 68
-    if version in ('0.5.0-dev.7', '0.5.0-rc.3'):
+    if version in ('0.5.0-dev.7', '0.5.0-rc.3', '0.5.0-rc.4'):
         return 69
     return 64 if version in ('0.5.0-dev.1', '0.5.0-dev.2', '0.5.0-rc.1', '0.5.0-rc.2') else 65
 

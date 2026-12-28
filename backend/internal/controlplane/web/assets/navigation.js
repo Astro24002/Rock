@@ -161,6 +161,11 @@
       return url.pathname + url.search;
     } catch { return '/workbench'; }
   }
+  function showCurrentPage(allowed) {
+    for (const page of pages) page.hidden = !allowed || page.dataset.page !== currentPath;
+    const settings = byID('system-config-section');
+    settings.hidden = !settings.querySelector('[data-page]:not([hidden])');
+  }
   function syncAccess() {
     identityReady = true;
     shell.classList.toggle('account-only', !platform && !state.teams.length);
@@ -172,7 +177,7 @@
       byID('admin-entry').hidden = true;
       byID('return-workbench').hidden = !allowed || !state.teams.some(t => !t.platform);
       byID('return-workbench').href = allowed && state.teams.length ? businessDestination() : '/workbench';
-      for (const page of pages) page.hidden = !allowed || page.dataset.page !== currentPath;
+      showCurrentPage(allowed);
     }
     search.close();
     if (state.user && !permitted(currentPath)) return navigate(fallback(), {replace: true});
@@ -245,9 +250,10 @@
     currentPath = path;
     const inAdmin = path === '/admin' || path.startsWith('/admin/');
     document.body.classList.toggle('in-admin', inAdmin);
-    for (const page of pages) page.hidden = page.dataset.page !== path || (platform && !identityReady);
+    showCurrentPage(!platform || identityReady);
     const parents = {'/projects/detail':'/projects','/admin/users/detail':'/admin/users',[imageList]:'/admin/registries',[imageDetail]:'/admin/registries'};
-    const activePath = parents[path] || path;
+    const activePath = path.startsWith('/admin/settings/') ? '/admin/settings' : parents[path] || path;
+    const settings = activePath === '/admin/settings';
     const activeLink = links.find(link => link.pathname === activePath);
     const tab = document.querySelector('.admin-tabs a[href="' + path + '"]');
     for (const nav of document.querySelectorAll('.workspace-tabs')) nav.hidden = !tab || !nav.contains(tab);
@@ -261,7 +267,7 @@
       if (link.pathname === path) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    const title = pages.find(page => page.dataset.page === path)?.querySelector('h1')?.textContent || 'Rock';
+    const title = settings ? tab.textContent : pages.find(page => page.dataset.page === path)?.querySelector('h1')?.textContent || 'Rock';
     byID('page-group').textContent = groupName(activeLink || tab);
     byID('page-title').textContent = title;
     const registryTrail = path === imageList || path === imageDetail;

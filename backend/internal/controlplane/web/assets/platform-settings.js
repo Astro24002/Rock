@@ -121,24 +121,6 @@
       ${numeric('audit_days','操作审计（天）',1,3650)}
     </div><small>缩短期限后，已清理的记录无法恢复。</small>`],
   };
-  // Keep the legacy forms mounted, including their event handlers and deep selectors.
-  const quota = $('#project-quota-form').closest('section');
-  const history = $('#history-settings').closest('section');
-  const integrations = $('#system-argo-form').closest('section');
-  const links = document.createElement('nav');
-  links.className = 'ps-links'; links.setAttribute('aria-label','系统配置分区');
-  root.prepend(links);
-  function shortcut(label,target) {
-    const button = document.createElement('button');
-    button.type = 'button'; button.textContent = label;
-    button.onclick = () => {
-      const heading = target.querySelector('h2');
-      heading.tabIndex = -1;
-      heading.focus({preventScroll:true});
-      target.scrollIntoView({block:'start'});
-    };
-    links.append(button);
-  }
 
   // datetime-local is a wall clock in the selected platform zone, not the browser zone.
   function wallTime(iso,zone) {
@@ -173,8 +155,8 @@
       <form id="platform-${section}" autocomplete="off"><fieldset disabled>${html}
         <button type="submit" class="button primary">保存${heading}</button>
       </fieldset><p role="status" aria-live="polite"></p></form>`;
-    (section==='general' ? quota : history).before(panel);
-    shortcut(heading,panel);
+    const page = root.querySelector('[data-settings="'+section+'"]');
+    page.prepend(panel);
     const form = panel.querySelector('form'), fields = form.elements;
     const field = name => fields.namedItem(name);
     const status = panel.querySelector('[role=status]'), refresh = panel.querySelector('[data-refresh]');
@@ -277,16 +259,16 @@
         controls.disabled = refresh.disabled = false;
       }
     };
-    return {read,reset};
+    return {read,reset,path:page.dataset.page};
   }
   const forms = Object.entries(panels).map(([key,value])=>createPanel(key,value));
-  shortcut('服务集成',integrations);
   let owner;
   function sync() {
-    const user = location.pathname === '/admin/settings' && state.user?.platform_admin && state.user.id;
-    if (user === owner) return;
-    owner = user; generation++;
-    for (const form of forms) user ? form.read() : form.reset();
+    const active = state.user?.platform_admin && forms.find(form => form.path === location.pathname);
+    const key = active ? [state.user.id,state.authKey,active.path].join('|') : '';
+    if (key === owner) return;
+    owner = key; generation++;
+    for (const form of forms) form === active ? form.read() : form.reset();
   }
   function leave() {
     clearNotice(); owner = null; generation++;
@@ -297,5 +279,6 @@
   document.addEventListener('rock-identity',()=>{clearNotice();announcement();sync();});
   document.addEventListener('rock-session-expired',leave);
   window.addEventListener('pagehide',leave);
+  window.addEventListener('pageshow',event=>{if (event.persisted) sync();});
   window.RockIdentityReady.then(()=>{sync();if (!noticeGeneration) announcement();});
 })();

@@ -82,6 +82,28 @@ func envTest(t *testing.T) envFixture {
 	return envFixture{s, f, uuid.MustParse(tm.ID), uuid.MustParse(admin.ID), uuid.MustParse(member.ID), dev.ID}
 }
 
+func TestEnvironmentTypeVisibilityByOrigin(t *testing.T) {
+	s := envTest(t)
+	ctx := t.Context()
+	require.NoError(t, s.db.Model(&EnvironmentType{}).Where("id=?", s.dev).Update("scope", "teams").Error)
+	types, err := s.EnvironmentTypes(ctx, s.member, s.tid)
+	require.NoError(t, err)
+	require.Len(t, types, 4)
+	for _, typ := range types {
+		require.Equal(t, "global", typ.Scope)
+	}
+	scoped := EnvironmentTypeInput{Name: "Review", Scope: "teams", TeamIDs: []uuid.UUID{s.tid}}
+	global := EnvironmentTypeInput{Name: "Development", Scope: "global"}
+	_, err = s.SaveEnvironmentType(ctx, actorEnv(s.admin), s.dev, "", 1, scoped)
+	require.ErrorIs(t, err, ErrEnvironmentInput)
+	_, err = s.SaveEnvironmentType(ctx, actorEnv(s.admin), s.dev, "", 1, global)
+	require.NoError(t, err)
+	c, err := s.SaveEnvironmentType(ctx, actorEnv(s.admin), uuid.Nil, "qa", 0, scoped)
+	require.NoError(t, err)
+	_, err = s.SaveEnvironmentType(ctx, actorEnv(s.admin), c.ObjectID, "", 1, global)
+	require.ErrorIs(t, err, ErrEnvironmentInput)
+}
+
 func TestEnvironmentTypesScopeAndReservation(t *testing.T) {
 	s := envTest(t)
 	ctx := t.Context()

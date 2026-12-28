@@ -41,6 +41,7 @@ func TestConsoleDirectLinks(t *testing.T) {
 		"/workbench", "/releases", "/runtime", "/observability", "/team/discovery", "/team/environments",
 		"/artifacts", "/applications", "/team/artifacts", "/team/workflows", "/admin/environment-types", "/admin/namespaces", "/admin/reclaims", "/team/overview", "/team/members", "/team/credentials",
 		"/admin", "/admin/status", "/admin/users", "/admin/teams", "/admin/settings", "/projects", "/projects/detail", "/workspaces", "/environments",
+		"/admin/settings/security", "/admin/settings/retention", "/admin/settings/integrations",
 		"/settings/models", "/settings/credentials", "/settings/ssh-keys", "/settings/identity",
 		"/system/status", "/system/commands", "/system/requests",
 	} {

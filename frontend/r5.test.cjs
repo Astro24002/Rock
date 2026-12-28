@@ -80,6 +80,48 @@ async function fixture(t, {platform = true, role = 'admin', width = 1440} = {}) 
   return {page,reads,writes,on,get}
 }
 
+test('platform settings have independent routes, requests and browser history', async t => {
+  const {page,get,reads,on,writes} = await fixture(t)
+  const base = '/admin/settings', api = '/v1' + base
+  const security = {session_hours:24,min_password_length:8,max_failed_attempts:5,lockout_minutes:15,version:1}
+  get(api+'/security',() => security)
+  on('PUT',api+'/security',() => ({data:security}))
+  get(api+'/general',() => ({name:'Rock',timezone:'Asia/Shanghai',language:'zh-CN',project_defaults:{total_limit:20,daily_limit:3,monthly_limit:20},announcement:{enabled:false,text:'',level:'info'},version:1}))
+  get(api+'/retention',() => ({login_days:90,audit_days:180,version:1}))
+  get(api+'/resource-history',() => ({versions:10,days:14,deleted_days:7}))
+  get(api+'/argo',() => ({configuration:null}))
+  get(admin+'/deployment-keys',() => [])
+  const tabs = page.getByRole('navigation',{name:'系统配置分区'})
+  async function check(path,name,forms) {
+    await page.waitForURL(base+path)
+    await page.locator('#'+forms[0]+' input:enabled').first().waitFor()
+    assert.equal(await tabs.locator('[aria-current=page]').innerText(),name)
+    assert.equal(await page.locator('#platform-navigation a.active').getAttribute('href'),base)
+    assert.deepEqual(await page.locator('#system-config-content form:visible').evaluateAll(nodes => nodes.map(n=>n.id)),forms)
+  }
+  await page.goto(base+'/security')
+  await check('/security','安全设置',['platform-security'])
+  await page.reload()
+  await check('/security','安全设置',['platform-security'])
+  assert.deepEqual(reads.filter(r=>r.path.startsWith(api)||r.path===admin+'/deployment-keys').map(r=>r.path),[api+'/security',api+'/security'])
+  await button(page,'保存安全设置').click()
+  await page.getByText('安全设置已保存。',{exact:true}).waitFor()
+  assert.equal(writes[0][1],api+'/security')
+  await tabs.getByText('数据保留').click()
+  await check('/retention','数据保留',['platform-retention','history-settings'])
+  await tabs.getByText('服务集成').click()
+  await check('/integrations','服务集成',['system-argo-form'])
+  await page.locator('#open-deployment-key').waitFor()
+  await page.locator('#system-argo-token').fill('temporary')
+  await page.goBack()
+  await check('/retention','数据保留',['platform-retention','history-settings'])
+  assert.equal(await page.locator('#system-argo-token').inputValue(),'')
+  await page.goForward()
+  await check('/integrations','服务集成',['system-argo-form'])
+  await tabs.getByText('基本设置').click()
+  await check('','基本设置',['platform-general','project-quota-form'])
+})
+
 const registry = {key:'prod',name:'发布中心',endpoint:'https://registry.example:5000',version:1,health:'unknown'}
 const grant = {id:id(21),registry_key:'prod',team_id:alpha,namespace:'release',writable:true}
 const source = 'registry.example:5000/source/api:v1', target = 'registry.example:5000/release/api:v2'
@@ -1354,7 +1396,7 @@ test('platform environment types: scope, immutable slug, versioned edit and dele
   const {page,writes,on,get} = await fixture(t)
   const types = [builtin,{...custom,in_use:true}]
   const extra = {name:'集成',slug:'integration',note:'验证',scope:'teams',team_ids:[alpha]}
-  const edit = {name:'集成测试',note:'验证',scope:'global',team_ids:[],expected_version:1}
+  const edit = {name:'集成测试',note:'验证',scope:'teams',team_ids:[alpha,beta],expected_version:1}
   const url = typesURL + '/' + id(6)
   get(typesURL,() => ({types}))
   on('POST',typesURL,() => {
@@ -1375,6 +1417,8 @@ test('platform environment types: scope, immutable slug, versioned edit and dele
   await page.click('#type-add')
   const form = dialog(page)
   await form.getByLabel('类型名称').fill(' 集成 ')
+  assert.equal(await form.locator('select').count(),0)
+  assert.equal(await form.locator('.platform-env-fields > :last-child textarea').count(),1)
   await form.getByLabel('类型标识').fill('integration')
   await form.getByLabel('备注').fill(' 验证 ')
   await form.getByLabel(/Alpha/).check()
@@ -1384,14 +1428,36 @@ test('platform environment types: scope, immutable slug, versioned edit and dele
   await button(added,'编辑').click()
   assert.equal(await form.getByLabel('类型标识').isEditable(),false)
   await form.getByLabel('类型名称').fill(edit.name)
-  await form.getByLabel('可用范围').selectOption('global')
-  assert.ok(await form.getByLabel(/Alpha/).isHidden())
+  assert.ok(await form.getByLabel(/Alpha/).isChecked())
+  await form.getByLabel(/Beta/).check()
   await button(form,'保存').click()
-  await added.getByText('所有团队').waitFor()
+  await added.getByText('Alpha、Beta').waitFor()
   await button(added,'删除').click()
   await button(form,'确认删除').click()
   await added.waitFor({state:'detached'})
   assert.deepEqual(writes,[['POST',typesURL,extra],['PATCH',url,edit],['DELETE',url,{expected_version:2}]])
+})
+
+test('built-in environment types need no selector and legacy global custom types show existing teams',async t=>{
+  const {page,get,on,writes} = await fixture(t)
+  const url = typesURL+'/'+dev
+  get(typesURL,()=>({types:[builtin,{...custom,scope:'global',team_ids:[]}]}))
+  on('PATCH',url,()=>({data:{id:dev}}))
+  on('PATCH',typesURL+'/'+qa,()=>({data:{id:qa}}))
+  await page.goto('/admin/environment-types')
+  const table = page.locator('#environment-types'), form = dialog(page)
+  await button(row(table,'开发'),'编辑').click()
+  assert.equal(await form.locator('select,input[type=checkbox]').count(),0)
+  await form.getByLabel('备注').fill('测试')
+  await button(form,'保存').click()
+  await form.waitFor({state:'hidden'})
+  assert.deepEqual(writes,[['PATCH',url,{name:'开发',scope:'global',team_ids:[],note:'测试',expected_version:1}]])
+  await button(row(table,'验收'),'编辑').click()
+  assert.equal(await form.locator('input:checked').count(),2)
+  await form.getByLabel(/Beta/).uncheck()
+  await button(form,'保存').click()
+  await form.waitFor({state:'hidden'})
+  assert.deepEqual(writes[1],['PATCH',typesURL+'/'+qa,{name:'验收',scope:'teams',team_ids:[alpha],note:'',expected_version:custom.version}])
 })
 
 test('team detail grants only explicit types and creates a type for the selected team atomically', async t => {
