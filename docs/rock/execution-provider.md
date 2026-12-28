@@ -1,5 +1,7 @@
 # 统一执行接口与执行后端
 
+**R8 计划，非当前行为**：[受控 CI](r8-source-ci.md) 优先复用现有接口，增加同集群 Workflow CRD 适配，不要求先完成 E2 至 E5。内置模式只接受平台版本化流程与团队方案参数，不把旧团队 YAML 当作可信模板。旧 Argo Server 连接仅用于既有路径的兼容与收尾，不作为新构建失败后的备用投递通道。
+
 Rock 是应用交付与运行管理控制面，不是通用 CI 引擎。Project、Artifact、Release、Deployment、Verification 和运行观测均由 Rock 管理；执行工具可按团队实际环境选择。Argo Workflows 是当前已实测的后端，不是未来安装 Rock 的必选组件。
 
 ## 资源与职责
