@@ -22,7 +22,7 @@ See [manual RC startup, checks and shutdown](environments/README.md) for
 http://localhost:18098. Different hosts isolate cookies. Never expose these
 ports to the LAN. Restart port forwards after Pod replacement.
 
-The candidate Chart is `0.5.0-rc.3` (schema 69, separate image and Helm registry connections).
+The `0.5.0` Chart uses schema 69, with separate image and Helm registry connections.
 Smoke checks use the running version: dev.4 (schema 66), dev.5 (schema 67)
 and dev.6 check `/admin/registries` and anonymous API denial. Only dev.4
 serves `/admin/artifacts`; the disposable web drill expects 404 there on

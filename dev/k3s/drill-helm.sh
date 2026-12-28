@@ -40,7 +40,7 @@ chart_schema() {
       [[ $number == 67 ]] || return 1
     elif [[ $version == 0.5.0-dev.6 ]]; then
       [[ $number == 68 ]] || return 1
-    elif [[ $version == 0.5.0-dev.7 || $version == 0.5.0-rc.3 || $version == 0.5.0-rc.4 ]]; then
+    elif [[ $version == 0.5.0-dev.7 || $version == 0.5.0-rc.3 || $version == 0.5.0-rc.4 || $version == 0.5.0 ]]; then
       [[ $number == 69 ]] || return 1
     else
       [[ $number == 65 ]] || return 1
@@ -142,7 +142,7 @@ if [[ $tls == 1 ]]; then [[ $legacy == false && -n ${ROCK_PLAYWRIGHT_MODULE:-} ]
 if [[ $fault == 1 ]]; then [[ $legacy == false || -n $upgrade ]]; fi
 kube() { kubectl --kubeconfig="$config" --request-timeout=30s "$@"; }
 [[ $(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}') == https://127.0.0.1:6443 ]]
-[[ $(kube get ns rock-dev-ci -o jsonpath='{.metadata.labels.rock\.dev/purpose}') == local-k3s-development ]]
+[[ $(kube get ns rock-dev -o jsonpath='{.metadata.labels.rock\.dev/purpose}') == local-rock-development ]]
 created=$(kube create -f - -o json <<'YAML'
 apiVersion: v1
 kind: Namespace

@@ -4,7 +4,7 @@
 
 Rock 是面向研发团队的应用交付与运行管理平台。你可以从一次 Git 提交出发，查看 CI 构建和验证结果，确认 Kubernetes 中实际运行的镜像；也可以从异常实例反查最近一次发布，定位变更来源。
 
-[正式版 v0.4.1](https://github.com/Astro24002/Rock/releases/tag/v0.4.1) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
+[正式版 v0.5.0](https://github.com/Astro24002/Rock/releases/tag/v0.5.0) · [Helm 安装手册](charts/rock/README.md) · [文档中心](docs/README.md) · [实施计划](docs/rock/implementation.md)
 
 ## 从代码提交到应用运行
 
@@ -39,32 +39,28 @@ make controlplane-dev-up
 
 ## 使用 Helm 部署
 
-`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart 和 Linux amd64 镜像见 [v0.4.1 发布说明](docs/rock/releases/v0.4.1.md)。
+`rock-server` 是一个 Go 服务，同时提供内嵌 Web 控制台、API 和后台控制器，无需独立部署前端或 NGINX。Chart、Linux amd64 镜像和待验收的交付场景见 [v0.5.0 发布说明](docs/rock/releases/v0.5.0.md)。
 
 以下命令只预览资源清单，不会修改集群：
 
 ```bash
-helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.4.1 --namespace rock
+helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.5.0 --namespace rock
 ```
 
-新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
+新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
 
 > [!WARNING]
-> 升级到 Schema 58 前备份数据库、Helm 配置和凭证密钥环。**禁止在 v0.3.1 内置 MariaDB 13.1.2 原卷上降级。** 请先[将逻辑备份恢复到新卷](charts/rock/README.md#从-v031-内置库迁移)。RC.9 已使用 Schema 58。
+> 升级到 Schema 69 前备份数据库、Helm 配置和凭证密钥环，按[升级手册](docs/rock/r5-acceptance.md)核对历史授权和部署目标。**禁止在 v0.3.1 内置 MariaDB 13.1.2 原卷上降级。** 请先[将逻辑备份恢复到新卷](charts/rock/README.md#从-v031-内置库迁移)。
 
 ## Kubernetes 资源管理
 
-**[v0.5.0-rc.3 预发布版](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.3)：** 平台管理员授权环境类型，团队管理员创建环境时由 Rock 创建唯一关联的 Namespace。删除环境只撤销访问，平台管理员需另行预检并确认回收。已移除 Headlamp。[候选版 Chart](charts/rock/README.md#服务账号和权限) 默认授予集群范围的 Namespace 删除及工作负载写权限，仅适用于受控集群。升级前先[核对历史授权](docs/rock/r5-acceptance.md)。
+内置环境类型对全部团队可见，自定义类型由平台管理员显式授权。团队管理员创建环境时由 Rock 创建专属 Namespace。删除环境只撤销访问，平台管理员需另行预检并确认回收。
 
-**RC.2 新增：** 进入 **平台管理 → 平台服务 → 命名空间管理**，可将不属于环境的已有 Namespace 单独授权给一个团队。沿用团队角色，不创建交付环境，解除授权不会删除 Namespace 或其中的资源。
-
-**以下为 v0.4.1 正式版行为。**
+进入 **平台管理 → 平台服务 → 命名空间管理**，可将不属于环境的已有 Namespace 授权给多个团队。解除授权不会删除 Namespace 或其中的资源。
 
 进入 **运行环境 → 资源管理** 查看命名空间全景图、宽表、工作负载详情、事件及容器日志。支持比较配置历史，对 Deployment、ClusterIP Service 或 Ingress 局部修改，执行 Kubernetes 预检后双栏确认。受管资源可能被其他控制器覆盖，Rock 记录观察到的变化，不自动改回。
 
-- 平台管理员创建用户并为团队分配命名空间，团队管理员添加已有用户并将命名空间绑定到环境。角色和授权保存在 Rock，不按用户修改 Kubernetes RBAC。
-- 复核 [ServiceAccount 权限](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md#原生资源只读访问)和[数据可见范围](docs/rock/resource-workspace.md#权限边界)。Chart 默认在安装命名空间绑定 admin，建议与业务团队隔离。
-- 原生工作区不依赖 Headlamp。兼容代理启用后，所有登录用户**共享同一 Kubernetes 身份**，不受 Rock 团队授权限制。仅限可信隔离环境使用。
+团队角色和授权保存在 Rock，Headlamp 已移除。[服务账号默认权限](charts/rock/README.md#服务账号和权限)包含集群范围的 Namespace 删除和工作负载写入。仅在受控集群使用，并将安装空间与业务工作负载隔离。
 
 ## 可选的开发沙箱
 

@@ -105,7 +105,7 @@ def smoke(ns, version, base=None):
             private.append('/v1/admin/platform-registries')
         if schema == 66:
             pages.append('/admin/artifacts')
-        if version == '0.5.0-rc.4':
+        if version in ('0.5.0-rc.4', '0.5.0'):
             pages.extend(['/admin/settings', '/admin/settings/security',
                           '/admin/settings/retention', '/admin/settings/integrations'])
             private.append('/v1/admin/settings/security')
@@ -145,7 +145,7 @@ def r5_schema(version):
         return 67
     if version == '0.5.0-dev.6':
         return 68
-    if version in ('0.5.0-dev.7', '0.5.0-rc.3', '0.5.0-rc.4'):
+    if version in ('0.5.0-dev.7', '0.5.0-rc.3', '0.5.0-rc.4', '0.5.0'):
         return 69
     return 64 if version in ('0.5.0-dev.1', '0.5.0-dev.2', '0.5.0-rc.1', '0.5.0-rc.2') else 65
 
