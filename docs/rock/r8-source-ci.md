@@ -116,7 +116,7 @@ Rock Chart 计划固定 Argo Workflows 子 Chart 版本，默认内置专用 Con
 
 ## 升级与验收
 
-R5 Schema 69 的停写副本可用[只读清单](../../dev/controlplane/source-ci-inventory.sql)盘点。要求版本 69、dirty=0，未匹配工程和来源不一致均为 0。在途构建和验证非零时保留原执行器观察至终态，重新盘点后再切换；不清理队列或跨执行器补投。此清单仅统计数据库，不代表工作流、集群权限或外部仓库已通过验证。运行 `bash dev/controlplane/drill-source-ci.sh` 可在两套临时 MariaDB 演练旧记录备份恢复，不接受现网 DSN。出现不一致时停止切换，保留现场，恢复匹配的应用、备份及密钥并重核清单。
+以下脚本位于开发分支 `feature/v0.6-source-ci`，不随 v0.5.0 发布。R5 Schema 69 的停写副本可用只读清单 `dev/controlplane/source-ci-inventory.sql` 盘点。要求版本 69、dirty=0，未匹配工程和来源不一致均为 0。在途构建和验证非零时保留原执行器观察至终态，重新盘点后再切换；不清理队列或跨执行器补投。此清单仅统计数据库，不代表工作流、集群权限或外部仓库已通过验证。运行 `bash dev/controlplane/drill-source-ci.sh` 可在两套临时 MariaDB 演练旧记录备份恢复，不接受现网 DSN。出现不一致时停止切换，保留现场，恢复匹配的应用、备份及密钥并重核清单。
 
 | R5 入口 | R8 切换约束 |
 | --- | --- |
