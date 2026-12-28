@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本分支 [Chart.yaml](Chart.yaml) 为 **0.6.0-dev.1**（Schema 69），仅用于本地开发，须指定自行构建的镜像。下方公开包示例使用已发布的 RC.3（同为 Schema 69），RC.2 为 Schema 64。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
+本分支 [Chart.yaml](Chart.yaml) 为 **0.6.0-dev.1**（Schema 69），须指定自行构建的镜像。下方公开包示例使用 **0.5.0 正式版**（Schema 69）。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
 
 使用历史包时按对应标签的说明安装：[v0.4.0](https://github.com/Astro24002/Rock/blob/v0.4.0/charts/rock/README.md)、[v0.4.1](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)。不要混用不同版本的 Chart、镜像和 values。
 
@@ -24,10 +24,10 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 ## 准备镜像
 
-RC.3 使用 **Schema 69**。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
+正式版使用 **Schema 69**。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
 
 ```bash
-VERSION=0.5.0-rc.3
+VERSION=0.5.0
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
 IMAGE=ghcr.io/astro24002/rock-server
