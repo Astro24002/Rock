@@ -65,6 +65,10 @@ docker pull ghcr.io/astro24002/rock-server:0.3.0
 
 ## RC 验收
 
+### v0.5.0-rc.4
+
+2026-12-28 UTC，[RC.4](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.4) 发布。环境类型授权及系统配置页面调整，Schema 保持 69。公开包在 `rock-rc` 从 RC.3 升级通过，见[校验摘要与复测范围](../evidence/R5-12.md#v050-rc4-公开包复测)。
+
 ### v0.5.0-rc.2
 
 2026-12-25 UTC，[RC.2](https://github.com/Astro24002/Rock/releases/tag/v0.5.0-rc.2) 发布。新增独立团队 Namespace 授权。见[制品和测试记录](../evidence/R5-12.md#v050-rc2-公开包复测)。常规任务使用两套现有环境，开发回归与发布验收分开。
