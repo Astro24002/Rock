@@ -101,7 +101,7 @@ deployed R5 revision whose numeric `localAcceptanceSchema` Helm value matches
 the installed app version. It accepts the same schema or a forward upgrade
 and writes the target schema marker. Development versions `0.5.0-dev.3`,
 `0.5.0-dev.4`, `0.5.0-dev.5`, `0.5.0-dev.6` and `0.5.0-dev.7` use 65, 66, 67, 68 and 69 respectively.
-RC.1 and RC.2 use schema 64. RC.3 uses schema 69. Back up before crossing that boundary.
+RC.1 and RC.2 use schema 64. RC.3 and RC.4 use schema 69. Back up before crossing that boundary.
 A missing or inconsistent R5 marker, failed revision,
 unknown schema or downgrade blocks deployment. This marker is not a database
 inspection. Do not edit it to bypass a check.
