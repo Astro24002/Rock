@@ -1,6 +1,6 @@
 # Rock Helm Chart
 
-本分支 [Chart.yaml](Chart.yaml) 为 **0.6.0-dev.1**（Schema 69），须指定自行构建的镜像。下方公开包示例使用 **0.5.0 正式版**（Schema 69）。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
+本分支 [Chart.yaml](Chart.yaml) 为 [0.6.0-rc.1 预发布版](../../docs/rock/releases/v0.6.0-rc.1.md)（Schema 72）。[0.5.0 正式版](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) 使用 Schema 69。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
 
 使用历史包时按对应标签的说明安装：[v0.4.0](https://github.com/Astro24002/Rock/blob/v0.4.0/charts/rock/README.md)、[v0.4.1](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)。不要混用不同版本的 Chart、镜像和 values。
 
@@ -27,25 +27,80 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 正式版使用 **Schema 69**。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
 
 ```bash
-VERSION=0.5.0
+VERSION=0.6.0-rc.1
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
 IMAGE=ghcr.io/astro24002/rock-server
 ```
 
-如需从源码构建，从包含迁移 69 的同一源码版本构建开发镜像，使用本地 Chart，将 `IMAGE` 换成集群可达的仓库：
+如需从源码构建，从包含迁移 72 的同一源码版本构建开发镜像，使用本地 Chart，将 `IMAGE` 换成集群可达的仓库：
 
 ```bash
 CHART=./charts/rock
 VERSION=$(helm show chart "$CHART" | awk '/^version:/ {print $2}')
 IMAGE=registry.example.com/rock/rock-server
-docker build -f backend/Dockerfile.controlplane -t "$IMAGE:$VERSION" .
+docker build -f backend/Dockerfile.controlplane --build-arg ROCK_VERSION="$VERSION" -t "$IMAGE:$VERSION" .
 docker push "$IMAGE:$VERSION"
 ```
 
 使用 [GitHub Release 附件](https://github.com/Astro24002/Rock/releases) 时，选定 `VERSION`，校验 `sha256sum -c SHA256SUMS`，执行 `docker load -i "rock-server-$VERSION-linux-amd64.tar.gz"`。设置 `CHART=./rock-$VERSION.tgz` 和 `IMAGE=rock-server`；如需推送到集群可达的仓库，先将 `IMAGE` 改为目标仓库，再执行 `docker tag "rock-server:$VERSION" "$IMAGE:$VERSION"` 和 `docker push "$IMAGE:$VERSION"`。
 
 建议传 `--set-string image.digest=sha256:...` 固定目标仓库返回的镜像清单摘要，不能使用 Chart 或镜像压缩包的文件校验值。`image.tag` 与 `image.digest` 不可同时指定，服务、迁移和初始化共用同一镜像。
+
+## 开发版源码快照
+
+自 `0.6.0-dev.2` 起可用。默认关闭，不创建或挂载源码 PVC，也不设置 `ROCK_SOURCE_ROOT`。在安装或升级命令中加入 `--set sourceSnapshots.enabled=true`，仅主容器读写 `/var/lib/rock/sources`，环境变量指向同一路径。保持单副本 `Recreate`，禁止手动扩容或启用 HPA。不要向构建 Pod 共享该卷。
+
+- 默认用集群默认 StorageClass 创建 `<release>-source-snapshots`（`ReadWriteOnce`、`5Gi`），容量可用 `--set sourceSnapshots.size=10Gi` 指定。Helm 标记 `helm.sh/resource-policy: keep`，停用或卸载后保留；该标记不防止删除命名空间，也不能代替备份。
+- 使用已有卷或重新挂载保留卷时，另加 `--set-string sourceSnapshots.existingClaim=rock-source-snapshots`。Chart 不创建、调整或管理该 PVC。确认同命名空间、专卷专用、UID/GID 65532 可写，禁止与数据库或其他实例共用。
+
+从 `0.5.0`、`0.6.0-dev.1`（Schema 69）或 `0.6.0-dev.2`（Schema 71）升级前，停止写入、排空任务、停旧服务并等待 Pod 退出，核实库版本及 `dirty=0`。成套备份数据库、密钥环、配置和已有源码卷。使用匹配的镜像与 Chart，复核 `--reset-values` 参数并设置 `bootstrap.enabled=false`，升级后核实 Schema 72 和 `dirty=0`。跨版本迁移禁止 `--atomic` 或直接回滚；失败时在隔离环境成套恢复原版本。内置库使用 `databaseRestore=true` 时先关闭快照，待导入完成后再随服务启动接入匹配的源码卷。
+
+### 可选的 S3 快照存储（开发分支）
+
+需要包含 S3 适配器的新 `rock-server` 镜像；不要用旧 `dev.2` 二进制配合新 Chart。仅对 Git 快照生效，构建输出卷不变。`sourceSnapshots.size` 在此模式下为临时 `emptyDir` 上限。默认关闭，现有 PVC 不自动搬迁。
+
+外部 S3：预置专用私有桶和应用 Secret（键 `access-key`、`secret-key`），只允许对 `sources/v1/*` 执行 GetObject、PutObject。目标必须支持 path-style、SigV4 和 `If-None-Match: *` 条件写入。
+
+```yaml
+sourceSnapshots:
+  enabled: true
+objectStorage:
+  enabled: true
+  endpoint: https://s3.example.org
+  region: us-east-1
+  bucket: rock
+  existingSecret: rock-s3-client
+```
+
+内置 MinIO：先按[子 Chart 说明](charts/minio/README.md)启动实例并初始化桶和应用账号，再使用上面的参数，**移除 endpoint**，保留 `minio.enabled=true` 和已审核的子 Chart 配置。内置模式只开放集群内 HTTP，需支持 NetworkPolicy 的网络插件；需要链路加密时使用外部 HTTPS 服务。应用 Secret 不得使用 MinIO 管理员凭证。凭证轮换后重启对应 Pod。
+
+切换 PVC、S3 地址或桶前，排空构建、停止快照写入、成套备份数据库和内容，先禁用 `sourceSnapshots.enabled` 和 `objectStorage.enabled`。根据 `git_snapshots` 将 `<id>/{source.tar,manifest.json}` 与桶内 `sources/v1/<team_id>/<project_id>/<id>/{source.tar,manifest.json}` 一一对应，核对两个文件的 SHA-256 与行内 `archive_hash`、`manifest_hash`，验证后再启用目标配置。没有自动迁移；保留原存储直到恢复演练通过。联机升级检查阻止直接改变已启用快照的 S3 地址或桶，离线渲染及直接回滚不提供此保护。
+
+### 可选的 CI 上下文传输（开发分支）
+
+仅用于已配置 `dockerfilePilot` 的可信工程，需要包含 `ci-fetch` 的镜像和[试点控制器及网络策略](../../dev/k3s/r8-ci.yaml)。与 `objectStorage` 独立：原始 Git 快照可继续使用 PVC，镜像归档仍通过本次 Workflow 的临时 PVC 交接。默认关闭，已有 Run 保留原传输模式。切换桶、地址、账号或停用之前先排空任务。
+
+```yaml
+ciStorage:
+  enabled: true
+  endpoint: "" # 内置 MinIO；外部 S3 必须填写 HTTPS 源地址
+  region: us-east-1
+  bucket: rock-ci
+  existingSecret: rock-ci-transfer
+```
+
+预置独立的私有桶、账号及 Secret（`access-key`、`secret-key`），仅授予 `runs/v1/*` 的 GetObject、PutObject、DeleteObject，配置此前缀 1 天过期兜底。要求支持条件写和预签名 GET；服务和构建 Pod 必须能访问同一域名。内置 MinIO 增加仅匹配试点工程构建 Pod 的 9000/TCP 放行规则，DNS、Kubernetes 和基础镜像出站依赖试点网络策略。不要把根账号或快照账号交给 CI。
+
+Rock 仅上传方案指定目录（压缩后上限 64 MiB）。受信初始化容器用有效期 20 分钟的单对象 GET 地址下载并校验 SHA-256，构建主容器只读挂载结果。该地址在有效期内可重复读取，必须像凭证一样保护；不要给团队读取平台安装空间 Secret 的权限。正常结束删除对象和临时 Secret，异常遗留分别依靠桶过期策略和 Workflow TTL 回收。
+
+## 开发版流水线模板
+
+`pipelineTemplates.enabled=true` 默认关闭。仅在已安装 Argo Workflows CRD、试点 Controller、执行身份和隔离策略的专用命名空间启用。需要 `sourceSnapshots.enabled=true`、`ciStorage.enabled=true`、`dockerfilePilot.project`（可信项目 UUID）、`dockerfilePilot.builder`（按 Digest 固定的兼容构建器，包含 `/busybox/sha256sum`）以及按摘要指定的开发镜像。使用现有 `rock-ci` Controller 实例，不安装 Argo Server。每个命名空间只支持一套此模板。
+
+Chart 发布[一套 DAG 和四个组件](files/pipelines)，`rbac.create=true` 时增加仅可 GET 这五个名称的 Role 和绑定。关闭时需自行提供相同的读取授权。仅可信平台管理员可写入这些资源。不要原地修改已发布版本；更改前排空运行。已保存的模板摘要不符时需重新审核并保存新版本。关闭此选项会卸载模板，先停止新投递并等待在途任务完成。
+
+新模板将受信下载移到单独步骤，源码压缩包和镜像分别使用每次运行独享的 128Mi、2Gi 临时卷，不挂载完整源码快照 PVC。旧版流水线仍沿用原有执行逻辑。Schema 72 不会把历史执行自动标为模板运行。
 
 ## 准备数据库和密钥
 
@@ -67,6 +122,10 @@ if [ ! -e "$SECURE/credential-keyring.json" ]; then
     "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" > "$SECURE/credential-keyring.json"
 fi
 ```
+
+### PostgreSQL（开发预览）
+
+开发分支提供 [Rock 自维护 PostgreSQL 子 Chart 和离线导入手册](charts/postgresql/README.md)。内置新装设置 `mariadb.enabled=false,postgresql.enabled=true`；外部 PostgreSQL 需关闭两个子 Chart 并指定 `externalDatabase.engine=postgresql`。仅支持匹配的开发镜像。不要在现有 MariaDB Release 上直接切换引擎。
 
 ### 内置 MariaDB（默认）
 
@@ -196,6 +255,8 @@ mariadb:
 ```
 
 原地升级会拒绝在内置库和外部库之间切换。若需迁移数据，请另行备份、恢复到目标库并验证后切换发布。内置库升级保留原发布名、存储配置、数据库身份和 Secret。
+
+开发分支仅为内置 MariaDB → 内置 PostgreSQL 18 提供停写切换入口。先排空任务，将 Server 缩至 0，确认无剩余写入，备份数据库、密钥及源码，按子 Chart 手册导入新卷并校验。仅在验证通过后，由操作人给旧 Server Deployment 加 `rock.dev/verified-postgresql-pvc-uid` 注解，值为已校验且 Bound 的目标 PVC UID。禁用初始化与恢复任务，用 `--reset-values` 和完整目标配置先 `--dry-run=server`，再升级。切换后移除注解，检查就绪、连接和历史记录。注解是人工确认，不会复制或校验数据。保留旧卷；新库开始写入后不能用 Helm 回滚替代数据恢复。
 
 历史兼容项：从 v0.2.0 迁移的实例保留原 Service、`compatibility.legacyApi`、数据库、密钥及业务设置，更新 Rock 镜像版本或摘要。从 v0.1.0 迁移的实例需移除 `nginx`，保留原 `publicOrigin`、运行开关和外部 Secret。以下是**需要合并**的兼容项，后续升级也须保留：
 

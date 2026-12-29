@@ -80,6 +80,378 @@ async function fixture(t, {platform = true, role = 'admin', width = 1440} = {}) 
   return {page,reads,writes,on,get}
 }
 
+test('project breadcrumbs use the authorized project name and link back to the list', async t => {
+  const {page,get} = await fixture(t,{width:1920})
+  const project = {id:id(8),name:'nano-app',team_id:alpha,slug:'r26001',status:'active',default_branch:'dev',repository_url:'https://git.example.com/nano-app.git'}
+  get(team+'/projects',()=>[project])
+  const url='/projects/detail?team='+alpha+'&project='+project.id+'&view=settings'
+  await page.goto(url)
+  const trail=page.getByRole('navigation',{name:'当前位置'})
+  const current=trail.locator('[aria-current=page]:visible')
+  await current.filter({hasText:'项目设置'}).waitFor()
+  assert.equal(await trail.locator('#page-group').innerText(),'研发中心')
+  assert.equal(await trail.locator('a:visible').count(),2)
+  assert.equal(await trail.getByRole('link',{name:'nano-app'}).getAttribute('href'),url.replace('settings','overview'))
+  assert.equal(await page.locator('.topbar .breadcrumb').count(),1)
+  const headingMetrics=locator=>locator.evaluate(el=>{
+    const {x,y,height}=el.getBoundingClientRect()
+    return {x,y,height,fontSize:getComputedStyle(el).fontSize}
+  })
+  const detailTitle=await headingMetrics(page.locator('#project-detail-name'))
+  const detailSurface=await page.locator('#project-detail-content').boundingBox()
+  await trail.getByRole('link',{name:'工程项目'}).click()
+  await page.waitForURL('/projects')
+  assert.equal(await current.innerText(),'工程项目')
+  const surface=page.locator('#projects-section .work-surface')
+  assert.deepEqual(await headingMetrics(page.locator('#projects-section h1')),detailTitle)
+  const {x,y}=await surface.boundingBox()
+  assert.equal(x,240)
+  assert.deepEqual([x,y],[detailSurface.x,detailSurface.y])
+  assert.equal(await page.locator('.app-footer').count(),0)
+  const tools=await surface.locator('.directory-tools').boundingBox()
+  const table=await surface.locator('.directory-table').boundingBox()
+  assert.equal(table.x,tools.x)
+  assert.equal(table.width,tools.width)
+  await page.goBack()
+  await trail.getByRole('link',{name:'nano-app'}).waitFor()
+  await page.goto(url.replace(project.id,id(9)))
+  await page.locator('#project-detail-empty').filter({hasText:'不存在'}).waitFor()
+  assert.equal(await current.innerText(),'项目详情')
+  assert.ok(!(await trail.innerText()).includes('nano-app'))
+})
+
+test('project tabs use a single content surface including long Git addresses',async t=>{
+  const {page,get}=await fixture(t,{width:1280})
+  const project={id:id(8),team_id:alpha,name:'nano-app',status:'active',repository_url:'https://git.example.com/'+'group/'.repeat(40)+'nano-app.git',default_branch:'dev'}
+  get(team+'/projects',()=>[project])
+  await page.goto('/projects/detail?team='+alpha+'&project='+project.id)
+  const overview=page.locator('#project-overview-view')
+  await overview.locator('.po-git').waitFor()
+  const surface=page.locator('#project-detail-content.work-surface')
+  assert.ok(await surface.evaluate(el=>{
+    const style=getComputedStyle(el)
+    return style.backgroundColor==='rgb(255, 255, 255)' && style.borderTopWidth==='1px'
+  }))
+  assert.ok(await surface.locator('.project-detail-tabs').isVisible())
+  assert.ok(await surface.evaluate(el=>{
+    const tabs=el.querySelectorAll('.project-detail-tabs [role=tab]')
+    return tabs.length>0 && [...tabs].every(tab=>{
+      const panel=document.getElementById(tab.getAttribute('aria-controls'))
+      return panel?.parentElement===el && getComputedStyle(panel).borderTopWidth==='0px'
+    })
+  }))
+  for(const width of [1280,1920,2560,3840]){
+    await page.setViewportSize({width,height:900})
+    assert.ok(await overview.evaluate(el=>el.scrollWidth<=el.clientWidth))
+    assert.ok(await overview.locator('.po-grid section').evaluateAll(sections=>sections.length===3&&sections.every(s=>getComputedStyle(s).borderRightWidth==='0px')))
+    assert.ok(await overview.getByRole('button',{name:'复制 Git 地址'}).isVisible())
+  }
+})
+
+test('application, release and runtime previews keep their titles without loading delivery data',async t=>{
+  const {page,reads,writes}=await fixture(t)
+  await page.goto('/applications?team='+alpha+'&releases=old')
+  for(const [path,title] of [['/applications','应用管理'],['/releases','发布管理'],['/runtime','环境总览']]){
+    await page.locator(`.side-link[href="${path}"]`).click()
+    const section=page.locator(`[data-page="${path}"]`)
+    await section.getByRole('heading',{name:title,level:1}).waitFor()
+    assert.equal(await section.locator('.workspace-preview h2').innerText(),'功能正在开发中')
+    assert.ok(await section.locator('.workspace-terminal svg').isVisible())
+    assert.equal(await section.locator('button:visible,form:visible,.table-pager:visible').count(),0)
+    const frame=await section.locator('.workspace-preview').boundingBox()
+    assert.equal(Math.round(frame.y+frame.height),page.viewportSize().height-32)
+  }
+  assert.ok(!reads.some(({path})=>/\/(applications|deployments|runtime|approvals)(\/|$)/.test(path)))
+  assert.deepEqual(writes,[])
+})
+
+test('topbar gives account and breadcrumbs priority over search as content and viewport change',async t=>{
+  const {page,get}=await fixture(t,{width:1280})
+  const name='数据处理组'.repeat(10)
+  const project={id:id(8),name,team_id:alpha,slug:'r26001',status:'active',default_branch:'dev',repository_url:'https://git.example.com/nano-app.git'}
+  get(team+'/projects',()=>[project])
+  get('/v1/me',()=>({id:actor,display_name:'平台管理员'.repeat(6),platform_admin:true,platform_version:'v0.6-demo'}))
+  await page.goto('/projects/detail?team='+alpha+'&project='+project.id+'&view=settings')
+  const trail=page.locator('.topbar .breadcrumb'),search=page.locator('#global-search')
+  await trail.getByRole('link',{name}).waitFor()
+  await page.evaluate(()=>document.fonts.ready)
+  assert.ok(!(await page.locator('.topbar').innerText()).includes('v0.6-demo'))
+  for(const [width,visible] of [[1280,false],[960,false],[2560,true],[1280,false]]){
+    await page.setViewportSize({width,height:900})
+    assert.equal(await search.isVisible(),visible)
+    const box=await trail.boundingBox(),account=await page.locator('#account-menu-toggle').boundingBox()
+    assert.ok(box.x+box.width <= (visible?(await search.boundingBox()).x:account.x))
+    assert.ok(account.x+account.width<=width)
+    assert.ok(await trail.evaluate(node=>node.scrollWidth<=node.clientWidth+1))
+    await page.click('#account-menu-toggle')
+    await page.locator('#identity-link').click({trial:true})
+    await page.click('#account-menu-toggle')
+  }
+  await trail.getByRole('link',{name:'工程项目'}).click()
+  await search.waitFor()
+})
+
+test('project table fills short screens, pages filtered results and resets when the team changes',async t=>{
+  const {page,get}=await fixture(t,{width:1920})
+  const projects=Array.from({length:53},(_,i)=>({id:id(100+i),team_id:alpha,name:'project-'+i,slug:'p'+i,status:'active'}))
+  get(team+'/projects',()=>projects)
+  get('/v1/teams/'+beta+'/projects',()=>[{...projects[0],team_id:beta,name:'other'}])
+  await page.goto('/projects')
+  const surface=page.locator('#projects-section .work-surface'),pager=surface.locator('.table-pager')
+  await pager.getByText('第 1–20 项，共 53 项').waitFor()
+  await button(pager,'下一页').click()
+  assert.equal(await surface.locator('.directory-name').first().innerText(),'project-20')
+  await pager.getByLabel('每页条数').selectOption('50')
+  assert.equal(await surface.locator('.directory-name').count(),50)
+  await button(pager,'下一页').click()
+  assert.equal(await pager.locator('span').innerText(),'第 51–53 项，共 53 项')
+  assert.ok(await button(pager,'下一页').isDisabled())
+  for(const width of [1920,2560,3840]){
+    const height=width*9/16
+    await page.setViewportSize({width,height})
+    const box=await pager.boundingBox()
+    assert.equal(Math.round(box.y+box.height),height-53)
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  }
+  await page.fill('#project-search','project-34')
+  assert.equal(await pager.locator('span').innerText(),'第 1–1 项，共 1 项')
+  await page.fill('#project-search','absent')
+  assert.equal(await pager.locator('span').innerText(),'共 0 项')
+  await page.selectOption('#team-select',beta)
+  await surface.getByText('other',{exact:true}).waitFor()
+  assert.ok(await button(pager,'上一页').isDisabled())
+})
+
+test('project directory uses search only, preserves links and resets on team change',async t=>{
+  const {page,get}=await fixture(t,{width:1920})
+  const at='2026-12-29T07:30:00Z'
+  const project={id:id(8),name:'nano-app',team_id:alpha,project_number:'R26001',status:'active',default_branch:'dev',repository_url:'https://git.example.com/adcp/nano-app.git'}
+  const image='registry.example.com/platform/nano-app:dev@sha256:'+'f'.repeat(64)
+  get(team+'/projects',()=>[
+    {...project,description:'应用服务',activity:{code:{value:'feature/'+('v'.repeat(110)),at},integration:{value:'dev',status:'failed',at},deployment:{value:image,at}}},
+    {...project,id:id(9),name:'api',project_number:'R26002',repository_url:'https://git.example.com/api.git'}
+  ])
+  get('/v1/teams/'+beta+'/projects',()=>[{...project,team_id:beta,name:'other-team'}])
+  await page.goto('/projects')
+  const rows=page.locator('#projects-list .project-entry')
+  await rows.nth(1).waitFor()
+  assert.equal(await rows.first().locator('.badge').innerText(),'失败')
+  assert.equal(await rows.last().locator('.badge').innerText(),'未运行')
+  assert.equal(await rows.first().locator('.project-image').getAttribute('title'),image)
+  for(const width of [1366,1920,2560,3840]){
+    await page.setViewportSize({width,height:1080})
+    const [first,second]=await rows.evaluateAll(items=>items.map(item=>item.offsetHeight))
+    assert.equal(first,second)
+    assert.ok(await rows.first().evaluate(row=>{
+      const times=[...row.querySelectorAll('time')]
+      return times.length===3 && times.every(time=>time.offsetTop===times[0].offsetTop) &&
+        [...row.cells].every(cell=>cell.scrollWidth<=cell.clientWidth)
+    }))
+  }
+  assert.equal(await page.locator('#projects-section .directory-tools select').count(),0)
+  await page.fill('#project-search','no-match')
+  await page.getByText('没有匹配的工程项目。').waitFor()
+  for(const term of ['应用服务','adcp/nano-app.git','nano-app','r26001']){
+    await page.fill('#project-search',term)
+    assert.equal(await rows.count(),1)
+    assert.equal(await rows.locator('.directory-name').innerText(),'nano-app')
+  }
+  assert.equal(await rows.locator('td:last-child').innerText(),'进入')
+  assert.equal(await rows.locator('td').count(),5)
+  const info=rows.locator('td:first-child')
+  assert.equal(await info.innerText(),'nano-app\nR26001')
+  assert.ok(await info.evaluate(cell=>{
+    const [name,number]=cell.children
+    return number.getBoundingClientRect().top>=name.getBoundingClientRect().bottom &&
+      parseFloat(getComputedStyle(name).fontSize)>parseFloat(getComputedStyle(number).fontSize)
+  }))
+  assert.ok(!(await rows.innerText()).includes(project.repository_url))
+  const url=new URL(await rows.getByRole('link',{name:'进入 nano-app'}).getAttribute('href'),page.url())
+  assert.equal(url.searchParams.get('project'),project.id)
+  assert.equal(url.searchParams.get('view'),null)
+  await page.click('#team-switch-trigger')
+  await page.click('[data-team-option="'+beta+'"]')
+  await rows.filter({hasText:'other-team'}).waitFor()
+  assert.equal(await page.inputValue('#project-search'),'')
+})
+
+test('shared select clips long values, handles refreshed options and preserves keyboard selection',async t=>{
+  const {page}=await fixture(t)
+  await page.goto('/admin/users')
+  const select=page.locator('#account-role-filter')
+  await select.waitFor()
+  await page.evaluate(()=>document.fonts.ready)
+  const height=(await select.boundingBox()).height
+  await select.evaluate(el=>{
+    el.style.width='170px'
+    el.replaceChildren(new Option('全部',''),new Option('long-role-'.repeat(20),'user'))
+  })
+  await select.click()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  assert.equal(await select.inputValue(),'user')
+  assert.equal((await select.boundingBox()).height,height)
+  assert.ok(await select.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  assert.equal(await select.locator('selectedcontent').count(),1)
+  await select.click()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Escape')
+  assert.equal(await select.inputValue(),'user')
+  assert.equal(await page.locator('#team-select selectedcontent').count(),0)
+})
+
+test('project creation offers Git and marks archive upload as unavailable',async t=>{
+  const {page,on,writes}=await fixture(t)
+  on('POST',team+'/projects',()=>({data:{operation_id:id(9)}}))
+  await page.goto('/projects')
+  await page.click('#open-project-create')
+  const source=dialog(page).getByRole('group',{name:'源码来源'})
+  assert.equal(await source.getByRole('radio').count(),2)
+  assert.ok(await source.getByRole('radio',{name:'Git 仓库'}).isChecked())
+  assert.ok(await source.getByRole('radio',{name:/上传压缩包.*功能开发中/}).isDisabled())
+  await page.fill('#project-name','数据处理')
+  await page.click('#submit-project-create')
+  assert.ok(await page.locator('#project-repository').evaluate(input=>input.validity.valueMissing))
+  assert.deepEqual(writes,[])
+  const repository_url='https://git.example.com/data/engine.git'
+  await page.fill('#project-repository',repository_url)
+  await page.click('#submit-project-create')
+  await dialog(page).waitFor({state:'hidden'})
+  assert.deepEqual(writes,[['POST',team+'/projects',{name:'数据处理',repository_url,description:''}]])
+})
+
+test('project and main workspace entries share a static preview without loading workspaces',async t=>{
+  const {page,get,reads,writes}=await fixture(t)
+  get(team+'/projects',()=>[{id:id(8),team_id:alpha,name:'nano-app',project_number:'R26001',status:'active',repository_url:'https://git.example.com/nano-app.git',default_branch:'dev'}])
+  await page.goto('/projects')
+  await page.getByRole('link',{name:'进入 nano-app'}).click()
+  const tab=page.getByRole('tab',{name:'开发空间'})
+  await tab.click()
+  assert.equal(new URL(page.url()).searchParams.get('view'),'workspaces')
+  await page.reload()
+  await page.getByRole('tab',{name:'开发空间',selected:true}).waitFor()
+  assert.match(await page.locator('.breadcrumb').innerText(),/nano-app[\s\S]*开发空间/)
+  const preview=page.locator('.workspace-preview:visible')
+  assert.equal(await preview.locator('h2').innerText(),'功能正在开发中')
+  assert.ok(await preview.locator('svg').first().isVisible())
+  const content=await preview.innerHTML()
+  await page.click('.side-link[href="/workspaces"]')
+  await page.locator('#workspaces-section').waitFor()
+  const heading=page.getByRole('heading',{level:1,name:'开发空间',exact:true})
+  const title=await heading.boundingBox(), frame=await preview.boundingBox()
+  assert.equal(title.x,frame.x)
+  assert.equal(frame.y-title.y-title.height,16)
+  assert.equal(Math.round(frame.y+frame.height),page.viewportSize().height-32)
+  assert.equal(await preview.innerHTML(),content)
+  assert.equal(await page.locator('#workspaces-section :is(form,button,select,input)').count(),0)
+  assert.ok(!reads.some(({path})=>/\/(workspaces|workspace-owners)(\/|$)/.test(path)))
+  assert.deepEqual(writes,[])
+})
+
+test('existing projects without a Git repository can still be opened',async t=>{
+  const {page,get,reads,writes}=await fixture(t)
+  get(team+'/projects',()=>[{id:id(8),team_id:alpha,name:'数据处理',project_number:'R26001',status:'active',source_kind:'none',repository_url:'',default_branch:''}])
+  await page.goto('/projects')
+  const project=row(page.locator('#projects-section'),'R26001')
+  await project.getByRole('link',{name:'进入 数据处理'}).click()
+  await page.locator('#project-overview-view').getByRole('heading',{name:'关联应用',exact:true}).waitFor()
+  assert.deepEqual(writes,[])
+  assert.equal(await page.locator('#project-detail-number').innerText(),'R26001')
+  assert.equal(await page.locator('#project-tab-repository:visible,#project-tab-integration:visible').count(),0)
+  await page.click('#project-tab-workspaces')
+  assert.ok(await page.locator('#project-workspaces-view .workspace-preview').isVisible())
+  await page.click('#project-tab-settings')
+  assert.equal(await page.locator('#project-repository-form').isVisible(),false)
+  assert.equal(await page.locator('#workspace-project-select').isDisabled(),true)
+  assert.ok(!reads.some(({path})=>/\/(repository|ci|build-plans|workspaces)(\/|$)/.test(path)))
+})
+
+test('platform badge stays visible and overview occupies the same position as organization management',async t=>{
+  const {page}=await fixture(t)
+  await page.goto('/admin')
+  const trail=page.locator('.topbar .breadcrumb')
+  await trail.waitFor()
+  assert.equal(await trail.innerText(),'平台概览')
+  const badge=page.locator('#platform-label')
+  assert.ok(await badge.isVisible())
+  const appearance=el=>{
+    const style=getComputedStyle(el)
+    return [el.getBoundingClientRect().x,style.fontSize,style.fontWeight,style.color]
+  }
+  await page.evaluate(()=>document.fonts.ready)
+  const overview=await trail.locator('#page-title').evaluate(appearance)
+  assert.equal(await trail.locator('svg:visible').count(),0)
+  await page.locator('#platform-navigation a[href="/admin/users"]').click()
+  assert.ok(await badge.isVisible())
+  assert.equal(await trail.locator('#page-group').innerText(),'组织管理')
+  assert.deepEqual(await trail.locator('#page-group').evaluate(appearance),overview)
+  assert.equal(await trail.locator('svg:visible').count(),1)
+  await page.goBack()
+  await trail.locator('#page-group').waitFor({state:'hidden'})
+  assert.ok(await badge.isVisible())
+  assert.equal(await trail.innerText(),'平台概览')
+})
+
+test('user directory pages by offset even when the server batch is larger',async t=>{
+  const {page,on}=await fixture(t)
+  const users=Array.from({length:57},(_,i)=>({id:id(i+1),display_name:'user-'+(i+1),email:`u${i}@example.org`,status:'active'}))
+  on('GET',admin+'/users',({offset})=>({data:{items:users.slice(+offset,+offset+50),has_more:+offset+50<users.length}}))
+  await page.goto('/admin/users')
+  const pager=page.locator('#accounts-content .table-pager'),list=page.locator('#accounts-list')
+  await list.getByText('user-20',{exact:true}).waitFor()
+  assert.equal(await list.locator('tr').count(),20)
+  await button(pager,'下一页').click()
+  await list.getByText('user-21',{exact:true}).waitFor()
+  await pager.getByLabel('每页条数').selectOption('50')
+  await list.getByText('user-50',{exact:true}).waitFor()
+  assert.ok(await button(pager,'上一页').isDisabled())
+  await button(pager,'下一页').click()
+  await list.getByText('user-57',{exact:true}).waitFor()
+  assert.equal(await list.locator('tr').count(),7)
+  assert.ok(await button(pager,'下一页').isDisabled())
+})
+
+test('development images are no longer listed but existing bookmarks still resolve',async t=>{
+  const {page}=await fixture(t)
+  await page.goto('/environments')
+  await page.getByRole('heading',{level:1,name:'开发镜像'}).waitFor()
+  assert.equal(await page.locator('.side-link[href="/environments"]').count(),0)
+  assert.equal(await page.locator('#page-group').innerText(),'研发中心')
+  assert.equal(await page.locator('.side-link[href="/team/environments"]').count(),1)
+  await page.click('#global-search')
+  await page.fill('#search-input','开发镜像')
+  assert.equal(await page.locator('#search-results a').count(),0)
+})
+
+test('user directory sends search and filters together, including empty results',async t=>{
+  const {page,on}=await fixture(t)
+  on('GET',admin+'/users',query=>({data:{items:query.q==='lee'&&query.status==='active'&&query.role==='user'?
+    [{id:id(8),display_name:'Lee',email:'lee@example.com',status:'active',can_login:true,has_team:false}]:[],has_more:false}}))
+  await page.goto('/admin/users')
+  await page.selectOption('#account-role-filter','user')
+  await page.selectOption('#account-status-filter','active')
+  await page.fill('#account-search','lee')
+  const row=page.locator('[data-account-user]')
+  await row.waitFor()
+  assert.match(await row.innerText(),/待分配团队/)
+  assert.equal(await row.getByRole('link',{name:'Lee',exact:true}).getAttribute('href'),'/admin/users/detail?id='+id(8))
+  await page.fill('#account-search','missing')
+  await page.locator('#accounts-list').getByText('没有匹配的用户。').waitFor()
+})
+
+test('team breadcrumb follows the selection, list and browser back',async t=>{
+  const {page}=await fixture(t)
+  await page.goto('/admin/teams')
+  await page.locator(`[data-manage-team="${alpha}"]`).click()
+  const trail=page.locator('.breadcrumb')
+  await trail.locator('#page-title').filter({hasText:'Alpha'}).waitFor()
+  await trail.getByRole('link',{name:'团队管理'}).click()
+  await page.locator('#account-teams-list').waitFor()
+  assert.equal(await trail.locator('#page-title').innerText(),'团队管理')
+  await page.goBack()
+  await trail.locator('#page-title').filter({hasText:'Alpha'}).waitFor()
+})
+
 test('platform settings have independent routes, requests and browser history', async t => {
   const {page,get,reads,on,writes} = await fixture(t)
   const base = '/admin/settings', api = '/v1' + base
@@ -101,6 +473,9 @@ test('platform settings have independent routes, requests and browser history', 
   }
   await page.goto(base+'/security')
   await check('/security','安全设置',['platform-security'])
+  assert.equal(await page.locator('.breadcrumb #page-group').innerText(),'系统管理')
+  assert.equal(await page.locator('.breadcrumb').getByRole('link',{name:'系统配置'}).getAttribute('href'),base)
+  assert.equal(await page.locator('.breadcrumb #page-title').innerText(),'安全设置')
   await page.reload()
   await check('/security','安全设置',['platform-security'])
   assert.deepEqual(reads.filter(r=>r.path.startsWith(api)||r.path===admin+'/deployment-keys').map(r=>r.path),[api+'/security',api+'/security'])
@@ -958,9 +1333,11 @@ test('platform inventory: search covers a large local snapshot beyond the visibl
   await content.getByRole('cell',{name:'app-0',exact:true}).waitFor()
   await content.getByText('标签待同步',{exact:true}).first().waitFor()
   assert.equal(await content.locator('.oci-overview strong').first().innerText(),'13,000')
+  assert.equal(await content.locator('tbody tr').count(),20)
+  await content.getByLabel('每页条数').selectOption('100')
+  await button(content,'下一页').click()
   assert.equal(await content.locator('tbody tr').count(),100)
-  await button(content,'加载更多镜像').click()
-  assert.equal(await content.locator('tbody tr').count(),200)
+  assert.equal(await content.locator('tbody tr').first().locator('td').nth(1).innerText(),'app-100')
   await inventorySearch(page).fill('latest-build')
   await content.getByRole('cell',{name:'edge',exact:true}).waitFor()
   await content.getByText('latest-build',{exact:true}).waitFor()
@@ -1157,6 +1534,48 @@ test('team registries: unified tagged artifacts with type totals, source and sco
   assert.deepEqual(writes,[])
 })
 
+test('team artifact list loads 100 at a time and searches all tags without pagination',async t=>{
+  const {page,get}=await fixture(t)
+  get(teamRegistryURL,()=>({registries:[],grants:[]}))
+  get(team+'/artifact-registry',()=>[{registry_key:'default',category:'image',endpoint:registry.endpoint}])
+  get(team+'/artifact-registry/content',()=>[{repository:'demo/api',tags:Array.from({length:152},(_,i)=>'v'+i)}])
+  await page.goto('/artifacts')
+  const root=page.locator('#artifact-live'),rows=root.locator('tbody tr'),more=button(root,'加载更多制品')
+  await more.waitFor()
+  assert.equal(await rows.count(),100)
+  assert.equal(await root.locator('.table-pager').count(),0)
+  await page.evaluate(()=>document.fonts.ready)
+  const list=root.locator('.oci-list')
+  for(const width of [1280,1920,2560,3840]){
+    const height=width*9/16
+    await page.setViewportSize({width,height})
+    assert.equal(await page.evaluate(()=>document.scrollingElement.scrollHeight),height)
+    const frame=await page.locator('[data-page="/artifacts"] .work-surface').boundingBox()
+    assert.equal(Math.round(frame.y+frame.height),height-32)
+    assert.ok(await list.evaluate(el=>el.scrollHeight>el.clientHeight))
+  }
+  await list.evaluate(el=>el.scrollTop=el.scrollHeight)
+  assert.ok(await list.evaluate(el=>el.scrollTop>0))
+  assert.equal(await page.evaluate(()=>scrollY),0)
+  const search=root.getByRole('searchbox',{name:'搜索制品'})
+  await search.fill('v151')
+  assert.equal(await rows.count(),1)
+  assert.equal(await list.evaluate(el=>el.scrollHeight-el.clientHeight),0)
+  await search.fill('')
+  await more.click()
+  assert.equal(await rows.count(),152)
+  assert.equal(await page.evaluate(()=>document.scrollingElement.scrollHeight-innerHeight),0)
+  assert.equal(await more.count(),0)
+  await search.fill('demo')
+  assert.equal(await rows.count(),100)
+  await page.locator('.catalog-tabs a[href="/artifacts?view=registries"]').click()
+  await page.locator('#team-platform-registries').waitFor()
+  assert.equal(await page.locator('#artifact-list').count(),0)
+  await page.locator('.catalog-tabs a[href="/artifacts"]').click()
+  await more.waitFor()
+  assert.equal(await page.evaluate(()=>document.scrollingElement.scrollHeight-innerHeight),0)
+})
+
 test('team inventory: summary follows available categories even for empty registries and revoked grants',async t=>{
   const {page,get,reads} = await fixture(t,{platform:false,role:'viewer'})
   const helm = {...registry,key:'charts',category:'helm'}
@@ -1286,6 +1705,7 @@ test('registry directory groups both sources, browses duplicate keys and polls o
   await page.clock.install()
   await page.goto('/artifacts?view=registries')
   const tabs = page.getByRole('navigation',{name:'制品视图'})
+  await tabs.waitFor()
   assert.deepEqual(await tabs.locator('a').allTextContents(),['制品清单','制品仓库'])
   assert.equal(await tabs.locator('[aria-current]').innerText(),'制品仓库')
   await root.getByText('排队中').waitFor()
@@ -1351,6 +1771,8 @@ test('platform account creation defaults to email and reset requires explicit co
   assert.deepEqual(writes,[['POST',admin+'/users',{email}]])
   await page.goto('/admin/users/detail?id='+id(8))
   await page.click('#account-open-reset')
+  assert.equal(await page.locator('.breadcrumb #page-title').innerText(),'Ada.Lee')
+  assert.equal(await page.locator('#page-parent a').getAttribute('href'),'/admin/users')
   assert.ok((await dialog(page).innerText()).includes(email))
   assert.equal(await dialog(page).locator('input').count(),0)
   assert.equal(await page.evaluate(()=>document.activeElement.id),'account-reset-cancel')
@@ -1497,7 +1919,7 @@ test('team detail grants only explicit types and creates a type for the selected
   get(admin + '/audit',() => ({items:[]}))
   await page.locator('.audit-history').click()
   await page.locator('#platform-audit').getByText('没有符合条件的记录。').waitFor()
-  assert.deepEqual(reads.find(r => r.path === admin + '/audit').query,{team_id:beta})
+  assert.deepEqual(reads.find(r => r.path === admin + '/audit').query,{team_id:beta,limit:'20'})
 })
 
 test('team admin creates a generated namespace, retires the environment and leaves reclamation to the platform', async t => {
@@ -1846,7 +2268,7 @@ test('platform audit preserves filters across cursors, limits the diff and follo
   await form.locator('[name=result]').selectOption('succeeded')
   await button(form,'查询').click()
   await row(root,'更新团队').waitFor()
-  const filters = {from:'2026-12-25T00:00:00.000Z',until:'2026-12-26T00:00:00.000Z',
+  const filters = {limit:'20',from:'2026-12-25T00:00:00.000Z',until:'2026-12-26T00:00:00.000Z',
     user:'林',team_id:alpha,type:'team.update',result:'succeeded'}
   await button(root,'下一页').click()
   await row(root,'陈二').waitFor()
@@ -1854,17 +2276,17 @@ test('platform audit preserves filters across cursors, limits the diff and follo
   await button(root,'上一页').click()
   await row(root,'林一').waitFor()
   assert.deepEqual(reads.filter(r => r.path === url).map(r => r.query),
-    [{},filters,{...filters,cursor:'next-page'},filters])
+    [{limit:'20'},filters,{...filters,cursor:'next-page'},filters])
 
   await page.goto('/admin/audit?view=logins&actor_id=' + actor)
   await row(root,login.device).getByText('失败').waitFor()
   assert.equal(await form.locator('[name=team]').count(),0)
-  assert.deepEqual(reads.filter(r => r.path === logins).at(-1).query,{actor_id:actor})
+  assert.deepEqual(reads.filter(r => r.path === logins).at(-1).query,{actor_id:actor,limit:'20'})
   const cleared = page.waitForResponse(r => new URL(r.url()).pathname === logins)
   await button(form,'重置').click()
   await cleared
   await row(root,login.device).waitFor()
-  assert.deepEqual(reads.filter(r => r.path === logins).at(-1).query,{})
+  assert.deepEqual(reads.filter(r => r.path === logins).at(-1).query,{limit:'20'})
   await root.getByRole('link',{name:'操作记录'}).click()
   await row(root,'资源历史设置').waitFor()
   assert.deepEqual(writes,[])

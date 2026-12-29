@@ -1,0 +1,92 @@
+{{- $image := .Values.image }}
+{{- $pvc := .Values.persistence }}
+{{- $name := include "rock.postgresql.fullname" . }}
+{{- $claim := default (printf "data-%s-0" $name) $pvc.existingClaim }}
+{{- with (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $claim) }}
+  {{- if ne (get (default dict .metadata.annotations) "rock.dev/postgresql-major") "18" }}
+    {{- fail "refusing an unmarked or incompatible PostgreSQL volume; verify and restore PostgreSQL 18 data separately" }}
+  {{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "rock.postgresql.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "rock.postgresql.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "rock.postgresql.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgresql
+          image: {{ printf "%s/%s@%s" $image.registry $image.repository $image.digest | quote }}
+          imagePullPolicy: {{ $image.pullPolicy }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports: [{name: postgresql, containerPort: 5432}]
+          env:
+            - {name: POSTGRES_DB, value: {{ .Values.auth.database | quote }}}
+            - {name: ROCK_DB_USER, value: {{ .Values.auth.username | quote }}}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.auth.existingSecret | quote }}, key: postgres-password}
+            - name: ROCK_DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.auth.existingSecret | quote }}, key: password}
+          startupProbe:
+            tcpSocket: {port: postgresql}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [pg_isready, -h, 127.0.0.1, -U, postgres, -d, {{ .Values.auth.database | quote }}]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+            - {name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        - name: init
+          configMap: {name: {{ $name }}}
+        {{- if $pvc.existingClaim }}
+        - name: data
+          persistentVolumeClaim: {claimName: {{ $pvc.existingClaim | quote }}}
+        {{- end }}
+  {{- if not $pvc.existingClaim }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        annotations: {rock.dev/postgresql-major: "18"}
+        labels: {{- include "rock.postgresql.labels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $pvc.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pvc.size | quote }}
+  {{- end }}

@@ -4,11 +4,11 @@
   const panels = document.createElement('div');
   panels.className = 'ps-overview';
   panels.innerHTML = `
-    <section class="ps-pending">
+    <section class="ps-pending work-surface">
       <div class="section-heading"><h2>待处理事项</h2><a href="/admin/reclaims">资源回收站 ${ROCK_ICONS.ChevronRight}</a></div>
       <dl id="ps-pending"></dl>
     </section>
-    <section class="ps-setup">
+    <section class="ps-setup work-surface">
       <div class="section-heading"><h2>初始化清单</h2><button type="button" id="ps-skip" aria-controls="ps-steps"></button></div>
       <ul id="ps-steps"></ul>
     </section>`;
@@ -17,13 +17,15 @@
   overview.append(panels);
 
   const probes = admin.querySelector('.admin-health-grid');
-  admin.insertAdjacentHTML('afterbegin', `
+  const tabBar = admin.querySelector('.surface-tabs');
+  tabBar.insertAdjacentHTML('afterbegin', `
     <div class="ps-tabs" role="group" aria-label="系统运行状态">
       <button type="button" data-ps="summary">运行概览</button>
       <button type="button" data-ps="tasks">后台任务</button>
       <button type="button" data-ps="permissions">权限自检</button>
       <button type="button" data-ps="logs">服务日志</button>
-    </div>
+    </div>`);
+  tabBar.insertAdjacentHTML('afterend', `
     <div id="ps-summary"><dl id="ps-build"></dl></div>
     <div class="section-heading" id="ps-header"><h2></h2><div><span id="ps-update" role="status"></span>
       <button type="button" class="button" id="ps-copy" title="复制脱敏诊断" aria-label="复制脱敏诊断">${ROCK_ICONS.Copy}</button></div>

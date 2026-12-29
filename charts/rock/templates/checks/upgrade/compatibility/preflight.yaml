@@ -3,8 +3,17 @@
 {{- if and .Release.IsInstall .Values.bootstrap.enabled (hasKey .Values.bootstrap "existingSecret") }}
   {{- fail "remove bootstrap.existingSecret: a fresh install uses the built-in admin and requires a password change" }}
 {{- end }}
-{{- if and .Values.databaseRestore (or (not .Values.mariadb.enabled) .Values.bootstrap.enabled) }}
-  {{- fail "databaseRestore requires bundled MariaDB and bootstrap.enabled=false" }}
+{{- if and .Values.postgresql.enabled .Values.mariadb.enabled }}
+  {{- fail "enable either postgresql or mariadb, never both" }}
+{{- end }}
+{{- if and (or .Values.postgresql.enabled .Values.mariadb.enabled) (ne .Values.externalDatabase.engine "mariadb") }}
+  {{- fail "external PostgreSQL requires both bundled databases disabled" }}
+{{- end }}
+{{- if and .Values.databaseRestore (or (not (or .Values.postgresql.enabled .Values.mariadb.enabled)) .Values.bootstrap.enabled) }}
+  {{- fail "databaseRestore requires a bundled database and bootstrap.enabled=false" }}
+{{- end }}
+{{- if and .Values.databaseRestore .Values.sourceSnapshots.enabled }}
+  {{- fail "disable sourceSnapshots during databaseRestore; reattach the matching source claim when starting Rock" }}
 {{- end }}
 {{- if .Values.mariadb.enabled }}
   {{- if eq (lower .Values.mariadb.auth.username) "root" }}
@@ -21,6 +30,9 @@
   {{- $db := .Subcharts.mariadb }}
   {{- $claim := printf "data-%s-0" (include "mariadb.primary.fullname" $db) }}
   {{- with .Values.mariadb.primary.persistence.existingClaim }}{{ $claim = tpl . $db }}{{ end }}
+  {{- if and .Values.sourceSnapshots.enabled (eq $claim (include "rock.sourceClaim" .)) }}
+    {{- fail "sourceSnapshots requires a dedicated claim separate from MariaDB" }}
+  {{- end }}
   {{- with (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $claim) }}
     {{- $version := get (default dict .metadata.annotations) "rock.dev/mariadb-version" | default "unknown" }}
     {{- if ne $version $db.Chart.AppVersion }}
@@ -47,9 +59,39 @@
   {{- if or (not (deepEqual $labels $deployment.spec.selector.matchLabels)) (not (deepEqual $labels $service.spec.selector)) }}
     {{- fail "Rock selector mismatch; refusing to change workload identity" }}
   {{- end }}
+  {{- /* A snapshot row stores hashes, not a fallback location. Require an
+         explicit maintenance step before switching stores or buckets. */}}
+  {{- if .Values.sourceSnapshots.enabled }}
+    {{- $env := dict }}
+    {{- range (first $deployment.spec.template.spec.containers).env }}
+      {{- if has .name (list "ROCK_SOURCE_ROOT" "ROCK_S3_ENDPOINT" "ROCK_S3_BUCKET") }}
+        {{- $_ := set $env .name .value }}
+      {{- end }}
+    {{- end }}
+    {{- $endpoint := "" }}
+    {{- $bucket := "" }}
+    {{- if .Values.objectStorage.enabled }}
+      {{- $endpoint = include "rock.s3Endpoint" . }}
+      {{- $bucket = .Values.objectStorage.bucket }}
+    {{- end }}
+    {{- if and (get $env "ROCK_SOURCE_ROOT") (or (ne (get $env "ROCK_S3_ENDPOINT") $endpoint) (ne (get $env "ROCK_S3_BUCKET") $bucket)) }}
+      {{- fail "snapshot storage changed: disable snapshots first, migrate and verify all data before enabling the new store" }}
+    {{- end }}
+  {{- end }}
   {{- $previous := default "external" (index $deployment.metadata.annotations "rock.dev/database-mode") }}
-  {{- if ne $previous (ternary "bundled" "external" .Values.mariadb.enabled) }}
-    {{- fail (printf "database mode change blocked; keep mariadb.enabled=%t for this release and migrate data separately" (eq $previous "bundled")) }}
+  {{- if ne $previous (include "rock.databaseMode" .) }}
+    {{- /* Only permit a deliberate offline import into a pre-staged PostgreSQL volume.
+           The operator attests to the exact PVC UID, not merely a reusable claim name. */}}
+    {{- $verified := get $deployment.metadata.annotations "rock.dev/verified-postgresql-pvc-uid" }}
+    {{- if not (and (eq $previous "bundled") .Values.postgresql.enabled $verified (not .Values.bootstrap.enabled) (not .Values.databaseRestore) (eq (int $deployment.spec.replicas) 0) (eq (int $deployment.status.replicas) 0)) }}
+      {{- fail (printf "database mode change blocked; keep %s for this release and migrate data separately" $previous) }}
+    {{- end }}
+    {{- $pgName := include "rock.postgresql.fullname" .Subcharts.postgresql }}
+    {{- $claim := default (printf "data-%s-0" $pgName) .Values.postgresql.persistence.existingClaim }}
+    {{- $target := lookup "v1" "PersistentVolumeClaim" .Release.Namespace $claim }}
+    {{- if not (and $target (eq $target.metadata.uid $verified) (eq $target.status.phase "Bound") (eq (get $target.metadata.annotations "rock.dev/postgresql-major") "18")) }}
+      {{- fail "offline PostgreSQL import requires the verified, bound PostgreSQL 18 PVC" }}
+    {{- end }}
   {{- end }}
   {{- if .Values.compatibility.legacyApi }}
     {{- $config := "" }}

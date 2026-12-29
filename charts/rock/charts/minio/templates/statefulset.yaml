@@ -1,0 +1,79 @@
+{{- $image := .Values.image }}
+{{- $pvc := .Values.persistence }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "rock.minio.fullname" . }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "rock.minio.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "rock.minio.fullname" . }}
+  replicas: 1
+  selector:
+    matchLabels: {{- include "rock.minio.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "rock.minio.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: minio
+          image: {{ printf "%s/%s@%s" $image.registry $image.repository $image.digest | quote }}
+          imagePullPolicy: {{ $image.pullPolicy }}
+          args: ["server", "/data", "--address", ":9000"]
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports: [{name: s3, containerPort: 9000}]
+          env:
+            - {name: MINIO_BROWSER, value: "off"}
+            - {name: HOME, value: /tmp}
+            - {name: MINIO_SITE_REGION, value: {{ .Values.region | quote }}}
+            {{- range $key := list "root-user" "root-password" }}
+            - name: MINIO_{{ $key | replace "-" "_" | upper }}
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.auth.existingSecret | quote }}, key: {{ $key }}}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /minio/health/ready, port: s3}
+          livenessProbe:
+            httpGet: {path: /minio/health/live, port: s3}
+            initialDelaySeconds: 30
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if $pvc.existingClaim }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $pvc.existingClaim | quote }}
+        {{- end }}
+  {{- if not $pvc.existingClaim }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: {{- include "rock.minio.labels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $pvc.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pvc.size | quote }}
+  {{- end }}

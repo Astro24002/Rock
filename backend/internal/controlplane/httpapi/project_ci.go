@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -38,7 +40,7 @@ type ProjectCIQueries interface {
 	FindSystemArgoConfig(context.Context) (*projectci.ServerConfig, error)
 	FindProject(context.Context, uuid.UUID) (project.Project, error)
 	FindProjectCIConfig(context.Context, uuid.UUID) (*projectci.Config, error)
-	ListProjectCIRuns(context.Context, uuid.UUID, uuid.UUID) ([]projectci.Run, error)
+	FilteredProjectCIRuns(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, uuid.UUID) ([]projectci.Run, error)
 	FindProjectCIRun(context.Context, uuid.UUID) (projectci.Run, error)
 }
 
@@ -80,6 +82,8 @@ func ciError(c *gin.Context, err error) bool {
 		return false
 	}
 	switch {
+	case errors.Is(err, projectci.ErrPlanChanged):
+		writeError(c, 409, "BUILD_PLAN_CHANGED", "构建方案已变更、停用或名称重复，请刷新后检查。")
 	case errors.Is(err, projectci.ErrTemplateInvalid):
 		writeError(c, 400, "CI_TEMPLATE_INVALID", projectci.TemplateErrorMessage(err))
 	case errors.Is(err, projectci.ErrNotFound), errors.Is(err, gorm.ErrRecordNotFound):
@@ -124,6 +128,10 @@ func (h handlers) ciProject(c *gin.Context) (project.Project, bool) {
 	}
 	if err != nil {
 		writeError(c, 503, "CI_UNAVAILABLE", "项目集成服务暂不可用。")
+		return p, false
+	}
+	if p.SourceKind() != project.SourceGit && c.Request.Method != http.MethodGet {
+		writeError(c, 409, "PROJECT_GIT_REQUIRED", "项目未关联 Git 仓库。")
 		return p, false
 	}
 	return p, true
@@ -175,14 +183,25 @@ func (h handlers) projectCIConfig(c *gin.Context) {
 	if ciError(c, err) {
 		return
 	}
-	writeSuccess(c, 200, gin.H{"registry_namespace": namespace, "run_parameters": fields, "registries": registries, "configuration": value, "team_registry": registry, "platform_available": server != nil && server.Enabled && server.HasToken})
+	writeSuccess(c, 200, gin.H{"snapshots_enabled": snapshotsEnabled(p.ID), "dockerfile_enabled": projectci.BuildEnabled(p.ID), "registry_namespace": namespace, "run_parameters": fields, "registries": registries, "configuration": value, "team_registry": registry, "platform_available": server != nil && server.Enabled && server.HasToken})
 }
 func (h handlers) listProjectCI(c *gin.Context) {
 	p, ok := h.ciProject(c)
 	if !ok {
 		return
 	}
-	values, err := h.projectCIQueries.ListProjectCIRuns(c.Request.Context(), p.TeamID, p.ID)
+	var planID, batchID uuid.UUID
+	for key, dest := range map[string]*uuid.UUID{"plan_id": &planID, "batch_id": &batchID} {
+		if ids, present := c.GetQueryArray(key); present {
+			id, err := uuid.Parse(ids[0])
+			if err != nil || id == uuid.Nil || len(ids) != 1 || id.String() != ids[0] {
+				writeError(c, 400, "INVALID_COMMAND", "流水线或批次标识无效。")
+				return
+			}
+			*dest = id
+		}
+	}
+	values, err := h.projectCIQueries.FilteredProjectCIRuns(c.Request.Context(), p.TeamID, p.ID, planID, batchID)
 	if ciError(c, err) {
 		return
 	}
@@ -218,16 +237,18 @@ func (h handlers) runProjectCI(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Branch            string            `json:"branch"`
-		Commit            string            `json:"commit"`
-		Parameters        map[string]string `json:"parameters"`
-		DefinitionVersion int               `json:"definition_version"`
+		BuildPlan         *projectci.PlanSelection     `json:"build_plan"`
+		Dockerfile        *projectci.DockerfileRequest `json:"dockerfile"`
+		Branch            string                       `json:"branch"`
+		Commit            string                       `json:"commit"`
+		Parameters        map[string]string            `json:"parameters"`
+		DefinitionVersion int                          `json:"definition_version"`
 	}
 	if decodeCommand(c, &body) != nil {
 		writeError(c, 400, "INVALID_COMMAND", "CI 执行参数无效。")
 		return
 	}
-	op, err := h.projectCICommands.RunProjectCI(c.Request.Context(), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.RunProjectCI{TeamID: p.TeamID, ProjectID: p.ID, Branch: body.Branch, Commit: body.Commit, Parameters: body.Parameters, DefinitionVersion: body.DefinitionVersion})
+	op, err := h.projectCICommands.RunProjectCI(c.Request.Context(), command.Actor{UserID: sessionFrom(c).User.ID, Scope: scopeFrom(c)}, idempotencyKeyFrom(c), command.RunProjectCI{TeamID: p.TeamID, ProjectID: p.ID, Branch: body.Branch, Commit: body.Commit, Parameters: body.Parameters, DefinitionVersion: body.DefinitionVersion, Dockerfile: body.Dockerfile, BuildPlan: body.BuildPlan})
 	if ciError(c, err) {
 		return
 	}
@@ -408,14 +429,31 @@ func (h handlers) projectCILogs(c *gin.Context) {
 		writeError(c, 503, "CI_UNAVAILABLE", "项目集成日志暂不可用。")
 		return
 	}
+	var opts projectci.LogOptions
+	q := c.Request.URL.Query()
+	for k, values := range q {
+		if run.Configuration.Dockerfile == nil || (k != "step" && k != "tail") || len(values) != 1 {
+			writeError(c, 400, "INVALID_LOG_OPTIONS", "不支持此日志查询条件。")
+			return
+		}
+	}
+	opts.Step = q.Get("step")
+	if q.Has("tail") {
+		opts.Tail, _ = strconv.Atoi(q.Get("tail"))
+	}
+	if !opts.Valid() || (q.Has("tail") && opts.Tail == 0) {
+		writeError(c, 400, "INVALID_LOG_OPTIONS", "请选择构建或推送步骤和有效的日志行数。")
+		return
+	}
 	in, err := h.projectCIAccess.LoadProjectCIInput(c.Request.Context(), run.ID)
 	defer clear(in.Token)
 	if ciError(c, err) {
 		return
 	}
+	in.LogOptions = opts
 	text, err := h.ciLogReader.Logs(c.Request.Context(), in)
 	if ciError(c, err) {
 		return
 	}
-	writeSuccess(c, 200, map[string]any{"content": text})
+	writeSuccess(c, 200, gin.H{"content": text, "status": in.Run.Status, "steps": in.Run.Steps})
 }

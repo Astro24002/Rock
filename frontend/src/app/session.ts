@@ -9,6 +9,7 @@ interface Team extends Membership { team_id: string; name: string; is_default?: 
 interface User {
   id: string; display_name: string; email: string; platform_admin: boolean
   native_resources?: boolean
+  platform_version?: string
 }
 export interface Project {
   id: string; name: string; slug: string; project_number: string; repository_url: string

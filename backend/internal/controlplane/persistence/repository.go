@@ -12,12 +12,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"rock/internal/controlplane/bootstrap"
 	"rock/internal/controlplane/credential"
 	"rock/internal/controlplane/delivery"
 	"rock/internal/controlplane/identity"
+	"rock/internal/controlplane/objectstore"
 	"rock/internal/controlplane/operation"
 	"rock/internal/controlplane/outbox"
 	"rock/internal/controlplane/project"
@@ -29,6 +31,8 @@ import (
 
 type Repository struct {
 	db                   *gorm.DB
+	SnapshotObjects      objectstore.Store
+	CITransfers          *objectstore.Transfers
 	VerificationPolicies verification.Policies
 }
 
@@ -39,7 +43,18 @@ var bootstrapProcessLock sync.Mutex
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
 
+func postgresError(err error, code string) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == code
+}
+
 func AutoMigrateForTest(db *gorm.DB) error {
+	if err := MigrateGitSnapshotsForTest(db); err != nil {
+		return err
+	}
+	if err := db.AutoMigrate(&BuildPlan{}); err != nil {
+		return err
+	}
 	if err := db.AutoMigrate(&platformRegistry{}, &platformGrant{}, &platformCopy{}, &platformRegistryImage{}); err != nil {
 		return err
 	}
@@ -282,6 +297,11 @@ func (r *Repository) ApplyBootstrap(ctx context.Context, seed bootstrap.Seed) (b
 
 	apply := func(db *gorm.DB) error {
 		return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if tx.Dialector.Name() == "postgres" {
+				if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", bootstrapLockName).Error; err != nil {
+					return err
+				}
+			}
 			empty, err := identitySchemaEmpty(tx)
 			if err != nil {
 				return err
@@ -464,8 +484,8 @@ func (r *Repository) CreateProject(ctx context.Context, value project.Project) e
 }
 
 func (r *Repository) insertNumberedProject(ctx context.Context, value project.Project) error {
-	// Schema 69 only stores Git sources. Do not lose the source kind on a round trip.
-	if value.SourceKind() != project.SourceGit {
+	// An empty URL represents an unbound project, not an archive upload.
+	if value.SourceKind() != project.SourceGit && value.SourceKind() != project.SourceNone {
 		return errors.New("project source is not supported by this schema")
 	}
 	number, err := r.allocateProjectNumber(ctx, value.TeamID, value.CreatedAt)
@@ -480,7 +500,12 @@ func (r *Repository) insertNumberedProject(ctx context.Context, value project.Pr
 	if err := value.Validate(); err != nil {
 		return err
 	}
-	hash := sha256.Sum256([]byte(value.RepositoryURL))
+	// Only real repositories share a uniqueness key within a team.
+	repositoryKey := value.RepositoryURL
+	if value.SourceKind() == project.SourceNone {
+		repositoryKey = "unbound:" + value.ID.String()
+	}
+	hash := sha256.Sum256([]byte(repositoryKey))
 	row := projectRow{
 		ProjectNumber: number,
 		ID:            value.ID.String(), TeamID: value.TeamID.String(), Slug: value.Slug, Name: value.Name,
@@ -728,7 +753,7 @@ func (r *Repository) FindActiveMembership(ctx context.Context, userID, teamID uu
 func (r *Repository) FindActiveMembershipForUpdate(ctx context.Context, userID, teamID uuid.UUID) (team.Membership, error) {
 	var row membershipRow
 	query := r.db.WithContext(ctx).Where("user_id = ? AND team_id = ? AND status = ?", userID.String(), teamID.String(), string(team.MembershipStatusActive))
-	if r.db.Dialector.Name() == "mysql" {
+	if r.db.Dialector.Name() != "sqlite" {
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	if err := query.First(&row).Error; err != nil {
@@ -1058,6 +1083,9 @@ func mapProject(row projectRow) (project.Project, error) {
 		ID:     id, TeamID: teamID, Slug: row.Slug, Name: row.Name, Description: row.Description,
 		RepositoryURL: row.RepositoryURL, DefaultBranch: row.DefaultBranch, Status: project.Status(row.Status),
 		CreatedAt: row.CreatedAt.UTC(), UpdatedAt: row.UpdatedAt.UTC(), ConfigVersion: row.ConfigVersion,
+	}
+	if row.RepositoryURL == "" {
+		value.Source = project.SourceNone
 	}
 	value.DefaultEnvironmentVersionID, err = storedOptionalUUID(row.DefaultEnvironmentVersionID)
 	if err != nil {

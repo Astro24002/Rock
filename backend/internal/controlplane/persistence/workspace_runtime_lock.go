@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"github.com/google/uuid"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+	"gorm.io/gorm"
 	"rock/internal/controlplane/workspaceruntime"
 )
 
@@ -20,6 +21,14 @@ func (r *Repository) WithWorkspaceRuntimeLock(ctx context.Context, claim workspa
 }
 
 func (r *Repository) WithWorkspaceExecutionLock(ctx context.Context, id uuid.UUID, run func() error) error {
+	if r.db.Dialector.Name() == "postgres" {
+		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "rock-workspace-"+id.String()).Error; err != nil {
+				return err
+			}
+			return run()
+		})
+	}
 	if r.db.Dialector.Name() == "mysql" {
 		db, err := r.db.DB()
 		if err != nil {

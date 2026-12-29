@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"rock/internal/controlplane/delivery"
+	"rock/internal/controlplane/projectci"
 	"rock/internal/controlplane/team"
 )
 
@@ -142,6 +143,10 @@ func (c *CreateProject) Normalize() error {
 	if c.Name == "" {
 		c.Name = c.Slug
 	}
+	c.RepositoryURL = strings.TrimSpace(c.RepositoryURL)
+	if c.RepositoryURL == "" {
+		return c.Validate()
+	}
 	if c.DefaultBranch == "" {
 		c.DefaultBranch = "main"
 	}
@@ -155,7 +160,8 @@ func (c *CreateProject) Normalize() error {
 
 func (c CreateProject) Validate() error {
 	if c.TeamID == uuid.Nil || (c.Slug != "" && !slugPattern.MatchString(c.Slug)) || c.Name == "" || len(c.Name) > 200 ||
-		len(c.Description) > 500 || len(c.RepositoryURL) > 2048 || !validDefaultBranch(c.DefaultBranch) {
+		len(c.Description) > 500 || len(c.RepositoryURL) > 2048 ||
+		(c.RepositoryURL == "" && c.DefaultBranch != "") || (c.RepositoryURL != "" && !validDefaultBranch(c.DefaultBranch)) {
 		return errors.New("invalid create project command")
 	}
 	return nil
@@ -252,8 +258,12 @@ func CanonicalPayload(value any) ([]byte, error) {
 		value, commandType = typed, "system.argo.configure"
 	case ConfigureProjectCI:
 		value, commandType = typed, "project.ci.configure"
+	case SaveBuildPlan:
+		value, commandType = typed, "project.ci.plan.save"
 	case RunProjectCI:
 		value, commandType = typed, "project.ci.run"
+	case projectci.BuildBatch:
+		value, commandType = typed, "project.ci.batch"
 	case VerifyArtifact:
 		value, commandType = typed, "artifact.verify"
 	case VerifyDeployment:

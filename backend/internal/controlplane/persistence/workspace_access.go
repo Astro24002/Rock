@@ -62,7 +62,7 @@ func (r *Repository) ExchangeWorkspaceTicket(ctx context.Context, hash string, w
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row workspaceTicketRow
 		query := tx.Where("hash = ? AND workspace_id = ? AND expires_at > ? AND session_expires_at > ?", hash, workspaceID.String(), now, now)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.First(&row).Error; err != nil {

@@ -1,14 +1,14 @@
-#telemetry-content{margin-top:18px;font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#telemetry-content{margin-top:18px;font-size:var(--text-body);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #telemetry-content a{color:var(--blue)}
 #telemetry-content a:hover{text-decoration:underline}
-#telemetry-content :is(small,time,.tm-window){color:var(--muted);font-size:12px}
-#telemetry-content :is(.badge,.button){font-size:12px}
+#telemetry-content :is(small,time,.tm-window){color:var(--muted);font-size:var(--text-meta)}
+#telemetry-content .badge{font-size:var(--text-meta)}
 #telemetry-content section{margin-top:22px}
 #telemetry-content h2{font-size:15px}
 #telemetry-content header,.tm-controls,.tm-window{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap}
 #telemetry-content header{padding-bottom:10px;border-bottom:1px solid var(--line)}
 #telemetry-content header .button:first-of-type,#telemetry-content header :not(.tm-release)+:is(.tm-release,.tm-alert){margin-left:auto}
-.tm-controls select{flex:0 1 390px;max-width:100%;font-size:13px;text-overflow:ellipsis}
+.tm-controls select{flex:0 1 390px;max-width:100%;font-size:var(--text-small);text-overflow:ellipsis}
 .tm-controls .tm-refresh{display:grid;place-items:center;padding:0;width:36px;height:36px}
 .tm-range{display:flex;margin-left:auto}
 .tm-range button{min-width:74px;height:36px;color:var(--muted);background:var(--surface);border:1px solid var(--line);margin-left:-1px}
@@ -29,7 +29,7 @@
 .tm-scroll{max-height:360px;overflow:auto}
 .tm-scroll table{width:100%;table-layout:fixed;border-spacing:0;text-align:left}
 .tm-scroll th,.tm-scroll td{padding:8px 12px;border-bottom:1px solid var(--line)}
-.tm-scroll th{position:sticky;top:0;z-index:1;background:var(--canvas);color:var(--muted);font-size:12px;font-weight:500}
+.tm-scroll th{position:sticky;top:0;z-index:1;background:var(--canvas);color:var(--muted);font-size:var(--text-body);font-weight:500}
 .tm-scroll tr:hover{background:var(--canvas)}
 .tm-topology th:nth-child(2){width:48%}
 .tm-topology td small,.tm-topology .tm-node{display:block}
@@ -37,7 +37,7 @@
 .tm-calls th:first-child{width:165px}
 .tm-calls th:nth-child(4){width:110px}
 .tm-calls th:last-child{width:32%}
-.tm-calls code{font:12px/1.5 var(--font-code)}
+.tm-calls code{font:var(--text-meta)/1.5 var(--font-code)}
 .tm-node{border:0;background:transparent;padding:2px 0;text-align:left;color:var(--blue);font-weight:600;max-width:100%;overflow-wrap:anywhere}
 .tm-node:hover{text-decoration:underline}
 .tm-note,.tm-warn{padding:10px 0;color:var(--muted)}
@@ -61,7 +61,7 @@ small:is(.tm-release,.tm-alert){border-left:2px solid var(--marker);padding-left
 .tm-logs{scroll-margin-top:calc(var(--bar) + 10px)}
 .tm-lines{max-height:360px;overflow:auto;padding:8px 14px;background:var(--canvas)}
 .tm-lines>div{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px;padding:4px 0}
-.tm-lines code{font:12px/1.6 var(--font-code);white-space:pre-wrap}
+.tm-lines code{font:var(--text-meta)/1.6 var(--font-code);white-space:pre-wrap}
 @media(max-width:1100px){
   .tm-controls select{flex:1 1 235px}
   .tm-metric{grid-template-columns:70px 105px minmax(0,1fr) 82px;gap:10px}
@@ -71,7 +71,7 @@ small:is(.tm-release,.tm-alert){border-left:2px solid var(--marker);padding-left
   .tm-search input,.tm-search select{min-height:44px;flex:1}
   .tm-search select{width:0}
   .tm-hits:empty{display:none}
-  .tm-scroll{max-height:75vh}
+  .tm-scroll{max-height:75dvh}
   .tm-scroll table,.tm-scroll tbody,.tm-scroll tr{display:block}
   .tm-scroll thead{display:none}
   .tm-scroll tr{padding:6px 0;border-bottom:1px solid var(--line)}

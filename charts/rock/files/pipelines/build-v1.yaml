@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: rock-build-v1
+  annotations: {rock.dev/kind: component, rock.dev/version: '1'}
+spec:
+  templates:
+    - name: build
+      metadata:
+        labels: {rock.dev/step: build}
+      inputs:
+        parameters: [{name: builder}, {name: digest}]
+      container:
+        image: '{{inputs.parameters.builder}}'
+        command: [/busybox/sh, -ec]
+        env: [{name: CONTEXT_SHA256, value: '{{inputs.parameters.digest}}'}]
+        args:
+          - |
+            actual=$(/busybox/sha256sum /source/part00)
+            test "${actual%% *}" = "$CONTEXT_SHA256"
+            set -- --dockerfile=Dockerfile --context=tar:///source/part00 --no-push --destination=rock-local:ci --tar-path=/output/image.tar --ignore-path=/source --ignore-path=/output
+            if [ -f /kaniko/build ]; then exec /busybox/sh /kaniko/build "$@"; fi
+            exec /kaniko/executor "$@"
+        securityContext: {allowPrivilegeEscalation: false}
+        resources: {limits: {cpu: '2', memory: 2Gi, ephemeral-storage: 4Gi}}
+        volumeMounts:
+          - {name: source, mountPath: /source, readOnly: true}
+          - {name: output, mountPath: /output}

@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: rock-publish-v1
+  annotations: {rock.dev/kind: component, rock.dev/version: '1'}
+spec:
+  templates:
+    - name: publish
+      inputs:
+        parameters: [{name: helper}, {name: registry}, {name: target}]
+      outputs:
+        parameters:
+          - {name: artifact_reference, globalName: artifact_reference, valueFrom: {path: /tmp/reference}}
+          - {name: artifact_digest, globalName: artifact_digest, valueFrom: {path: /tmp/digest}}
+      volumes:
+        - name: auth
+          secret: {secretName: '{{workflow.name}}-push'}
+        - {name: tmp, emptyDir: {}}
+      container:
+        image: '{{inputs.parameters.helper}}'
+        command: [/rock-server, ci-publish]
+        env:
+          - {name: REGISTRY, value: '{{inputs.parameters.registry}}'}
+          - {name: TARGET, value: '{{inputs.parameters.target}}'}
+        securityContext: {runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts:
+          - {name: auth, mountPath: /auth, readOnly: true}
+          - {name: output, mountPath: /output, readOnly: true}
+          - {name: tmp, mountPath: /tmp}

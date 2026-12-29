@@ -9,6 +9,8 @@ import (
 	"rock/internal/controlplane/task"
 )
 
+var ErrTransfer = errors.New("CI context transfer unavailable")
+
 type Store interface {
 	ClaimProjectCI(context.Context, time.Time) (Claim, error)
 	LoadProjectCIInput(context.Context, uuid.UUID) (Input, error)
@@ -26,11 +28,15 @@ type LogReader interface {
 }
 
 type Controller struct {
-	Store  Store
-	Client BuildExecutor
+	Dockerfile Native
+	Store      Store
+	Client     BuildExecutor
 }
 
 func (c *Controller) reconcile(ctx context.Context, in Input) (Result, error) {
+	if in.Run.Configuration.Dockerfile != nil {
+		return c.Dockerfile.Reconcile(ctx, in)
+	}
 	uid := in.Run.WorkflowUID
 	if !in.Run.CancelRequested && uid == "" {
 		if in.CanDispatch != nil && !in.CanDispatch(ctx) {
@@ -92,6 +98,10 @@ func (c *Controller) Once(ctx context.Context) error {
 		result.ErrorCode = "ARGO_UNAVAILABLE"
 		result.ErrorMessage = ""
 		delay = 30 * time.Second
+		if errors.Is(err, ErrTransfer) {
+			result.ErrorCode = "CI_CONTEXT_UNAVAILABLE"
+			result.ErrorMessage = "构建上下文上传失败，请检查 CI 对象存储。"
+		}
 		if errors.Is(err, ErrRemoteDenied) || errors.Is(err, ErrCredential) {
 			result.ErrorCode = "CI_CREDENTIAL_UNAVAILABLE"
 		}

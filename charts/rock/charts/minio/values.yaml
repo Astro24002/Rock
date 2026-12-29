@@ -1,0 +1,39 @@
+## @section Image parameters
+## @param image.registry Registry host (including port if required)
+## @param image.repository Repository containing the reviewed MinIO server build
+## @param image.digest Immutable sha256 digest; floating tags are not accepted
+## @param image.pullPolicy Kubernetes image pull policy
+## @param image.pullSecrets Existing registry Secret names
+image:
+  registry: ""
+  repository: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+## @section Authentication and service parameters
+## @param auth.existingSecret Existing administrator Secret with root-user and root-password
+auth:
+  existingSecret: ""
+## @param region S3 signing region
+region: us-east-1
+## @param service.ports.api Internal S3 service port
+service:
+  ports:
+    api: 9000
+
+## @section Persistence parameters
+## @param persistence.storageClass StorageClass name; empty selects the cluster default
+## @param persistence.size Size of the dedicated ReadWriteOnce claim
+## @param persistence.existingClaim Existing dedicated PVC; overrides storageClass and size
+persistence:
+  storageClass: ""
+  size: 10Gi
+  existingClaim: ""
+
+## @section Workload parameters
+## @param resources Resource requests and limits for the server container
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi

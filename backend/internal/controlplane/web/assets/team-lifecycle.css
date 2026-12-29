@@ -7,15 +7,15 @@
 .team-overview .section-heading,.team-overview .admin-actions,.team-identity,.team-config{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .team-identity{min-width:0}
 .team-identity h2{margin:0}
-.team-overview h3{margin:20px 0 10px;font-size:13px}
-.team-slug,.team-note,.team-stats,.team-config{color:var(--muted);font-size:13px}
+.team-overview h3{margin:20px 0 10px;font-size:var(--text-small)}
+.team-slug,.team-note,.team-stats,.team-config{color:var(--muted);font-size:var(--text-small)}
 .team-note{margin:8px 0 0;white-space:pre-wrap}
 .team-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:8px 24px}
 .team-stats>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
 .team-stats strong{font-size:16px;font-variant-numeric:tabular-nums;color:var(--ink)}
 .team-config{gap:12px 22px;font-variant-numeric:tabular-nums}
 #team-lifecycle-dialog{overflow-wrap:anywhere}
-#team-lifecycle-dialog p{margin:0;font-size:14px;line-height:1.65}
+#team-lifecycle-dialog p{margin:0;font-size:var(--text-body);line-height:1.65}
 #team-lifecycle-dialog .field{min-width:0}
 #team-lifecycle-dialog .dialog-actions{flex-wrap:wrap}
 @media(max-width:600px){

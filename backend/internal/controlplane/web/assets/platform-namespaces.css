@@ -1,10 +1,10 @@
-#platform-namespaces { container-type:inline-size; font-size:14px; }
+#platform-namespaces { container-type:inline-size; font-size:var(--text-body); }
 #platform-namespaces [hidden] { display:none; }
-#platform-namespaces :is(.button,input,select,.inline-feedback,.empty-content) { font-size:13px; }
+#platform-namespaces :is(.button,input,select,.inline-feedback,.empty-content) { font-size:var(--text-body); }
 #namespace-refresh, #platform-namespaces [data-icon] { display:inline-flex; align-items:center; justify-content:center; }
 #namespace-refresh { width:34px; padding:0; min-height:34px; }
 #namespace-refresh svg, #platform-namespaces svg { flex:none; width:16px; height:16px; }
-.namespace-refresh-group { display:flex; align-items:center; gap:12px; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.namespace-refresh-group { display:flex; align-items:center; gap:12px; font-size:var(--text-meta); color:var(--muted); font-variant-numeric:tabular-nums; }
 #namespace-discovery { background:var(--amber-soft); color:var(--amber); border-color:transparent; }
 .namespace-toolbar, .namespace-filters, .namespace-query, .namespace-filters button, .namespace-action, .namespace-name,
 .namespace-owner, .namespace-owner span, .namespace-grants, .namespace-status, .namespace-team-row { display:flex; align-items:center; }
@@ -12,7 +12,7 @@
 .namespace-toolbar button, .namespace-table button, .namespace-action { background:none; color:inherit; border:0; padding:0; font:inherit; }
 .namespace-filters { gap:24px; }
 .namespace-filters button { height:52px; gap:7px; color:#52626d; font-weight:600; border-bottom:3px solid transparent; padding-top:3px; }
-.namespace-filters button span, #namespace-grant-count { color:#52626d; background:#edf1f4; border-radius:5px; font-size:12px; padding:2px 6px; font-variant-numeric:tabular-nums; }
+.namespace-filters button span, #namespace-grant-count { color:#52626d; background:#edf1f4; border-radius:5px; font-size:var(--text-meta); padding:2px 6px; font-variant-numeric:tabular-nums; }
 .namespace-filters button[aria-pressed=true] { border-color:var(--accent); color:var(--accent); }
 .namespace-filters button[aria-pressed=true] span { background:#d9f3ea; color:#026154; }
 .namespace-filters button:hover, .namespace-filters select.selected, .namespace-name:hover strong { color:var(--accent); }
@@ -23,7 +23,7 @@
 .namespace-query button { width:32px; height:32px; flex:none; }
 .namespace-query input::-webkit-search-cancel-button { display:none; }
 #platform-namespaces .namespace-query input { padding:0; height:30px; min-height:0; flex:1; min-width:0; border:none; outline:none; box-shadow:none; }
-.namespace-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:13px; text-align:left; border-top:1px solid var(--line); }
+.namespace-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:var(--text-body); text-align:left; border-top:1px solid var(--line); }
 .namespace-table :is(td,th) { padding:8px 14px; border-bottom:1px solid #e5eaed; vertical-align:middle; }
 .namespace-table th { height:41px; font-weight:600; color:#52626d; background:#f4f7f8; white-space:nowrap; }
 .namespace-table td { height:53px; }
@@ -34,9 +34,9 @@
 .namespace-table :is(td,th):last-child { width:118px; text-align:right; padding-right:20px; }
 .namespace-table .namespace-name { gap:10px; max-width:100%; min-height:32px; text-align:left; }
 .namespace-name svg { color:#789099; }
-.namespace-name strong { font:600 14px var(--font-code); color:#20343d; }
+.namespace-name strong { font:600 var(--text-body) var(--font-code); color:#20343d; }
 .namespace-name strong, .namespace-grants span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.namespace-status { width:max-content; gap:6px; padding:4px 9px; border-radius:12px; font-size:12px; line-height:17px; font-weight:500; color:#526270; background:#eef1f4; white-space:nowrap; }
+.namespace-status { width:max-content; gap:6px; padding:4px 9px; border-radius:12px; font-size:var(--text-meta); line-height:17px; font-weight:500; color:#526270; background:#eef1f4; white-space:nowrap; }
 .namespace-status::before { content:""; width:6px; height:6px; background:currentColor; border-radius:50%; }
 .namespace-status[data-status=assigned] { color:#096947; background:#dff6e9; }
 .namespace-status[data-status=managed] { color:#245ba6; background:#e4efff; }
@@ -48,31 +48,31 @@
 .namespace-empty { color:#a6b3bc; }
 .namespace-owner, .namespace-grants { gap:6px; min-width:0; }
 .namespace-owner { flex-wrap:wrap; }
-.namespace-owner span, .namespace-grants span, .namespace-table .namespace-more { padding:4px 8px; border-radius:4px; line-height:17px; font-size:12px; overflow-wrap:anywhere; gap:5px; }
+.namespace-owner span, .namespace-grants span, .namespace-table .namespace-more { padding:4px 8px; border-radius:4px; line-height:17px; font-size:var(--text-meta); overflow-wrap:anywhere; gap:5px; }
 .namespace-team, .namespace-grants span, .namespace-team-row strong { color:#274fa1; background:#e8f0ff; font-weight:500; }
 .namespace-environment { color:#066452; background:#d9f5eb; font-weight:500; }
 #platform-namespaces .namespace-owner svg { width:14px; height:14px; }
 .namespace-table .namespace-more { background:#f0f3f5; color:#334b59; }
 .namespace-table .namespace-more:hover { background:#dfe9ed; }
-.namespace-table .namespace-action, #namespace-panel .namespace-action { color:var(--accent); font-size:13px; font-weight:600; gap:3px; min-height:32px; margin-left:auto; white-space:nowrap; }
+.namespace-table .namespace-action, #namespace-panel .namespace-action { color:var(--accent); font-size:var(--text-small); font-weight:600; gap:3px; min-height:32px; margin-left:auto; white-space:nowrap; }
 .namespace-table .readonly { color:#607381; font-weight:400; }
 .namespace-action:hover { text-decoration:underline; text-underline-offset:4px; }
 #namespace-panel { position:fixed; inset:0 0 0 auto; margin:0; width:min(450px,100%); max-width:none; height:100dvh; max-height:none; border:0; padding:0; color:var(--ink); box-shadow:-6px 0 32px #182f331a; }
 #namespace-panel::backdrop { background:#122d3544; }
 #namespace-panel header { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:24px; border-bottom:1px solid var(--line); }
-#namespace-panel :is(p,small) { color:var(--muted); font-size:13px; }
+#namespace-panel :is(p,small) { color:var(--muted); font-size:var(--text-small); }
 #namespace-panel h2 { margin:4px 0 0; font:600 19px var(--font-code); overflow-wrap:anywhere; }
 #namespace-panel h3 { font-size:15px; margin:26px 0 10px; }
 #namespace-panel header button { width:32px; min-height:32px; padding:0; flex:none; }
 .namespace-panel-body { padding:20px 24px; }
 #namespace-meta { display:flex; flex-wrap:wrap; gap:12px; }
-.namespace-uid { width:100%; display:flex; align-items:center; flex-wrap:wrap; gap:6px; font:12px var(--font-code); color:var(--muted); }
+.namespace-uid { width:100%; display:flex; align-items:center; flex-wrap:wrap; gap:6px; font:var(--text-meta) var(--font-code); color:var(--muted); }
 .namespace-uid code { overflow-wrap:anywhere; user-select:all; }
 .namespace-uid button { display:grid; place-items:center; width:28px; height:28px; border:0; border-radius:4px; color:var(--accent); background:#eef6f4; }
 #namespace-current p, #namespace-candidates p { padding:12px 0; }
 #namespace-add input { width:100%; margin-bottom:6px; }
 .namespace-team-row { gap:10px; min-height:48px; border-bottom:1px solid var(--line); }
-.namespace-team-row strong { overflow-wrap:anywhere; padding:4px 8px; border-radius:4px; margin-right:auto; font-size:13px; }
+.namespace-team-row strong { overflow-wrap:anywhere; padding:4px 8px; border-radius:4px; margin-right:auto; font-size:var(--text-small); }
 .namespace-team-row > :last-child { flex:none; }
 .namespace-team-row svg { color:#69828b; }
 #platform-namespaces .project-form { grid-template-columns:minmax(0,1fr); }

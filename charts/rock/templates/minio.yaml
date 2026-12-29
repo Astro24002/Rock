@@ -1,0 +1,70 @@
+{{- $s3 := .Values.objectStorage }}
+{{- $minio := .Values.minio }}
+{{- $ci := .Values.ciStorage }}
+{{- if $ci.enabled }}
+  {{- if or (not .Values.dockerfilePilot) (not $ci.existingSecret) (eq $ci.existingSecret .Values.existingSecret) (eq $ci.existingSecret $s3.existingSecret) (and $s3.enabled (eq $s3.bucket $ci.bucket)) }}
+    {{- fail "ciStorage requires dockerfilePilot and a dedicated bucket and existingSecret" }}
+  {{- end }}
+  {{- if and $minio.enabled (or $ci.endpoint (ne $ci.region $minio.region) (eq $ci.existingSecret $minio.auth.existingSecret)) }}
+    {{- fail "bundled MinIO requires a separate CI Secret, matching region and empty ciStorage.endpoint" }}
+  {{- end }}
+{{- end }}
+{{- if $s3.enabled }}
+  {{- if or (not .Values.sourceSnapshots.enabled) .Values.sourceSnapshots.existingClaim }}
+    {{- fail "objectStorage requires enabled sourceSnapshots without existingClaim; migrate existing snapshots before switching" }}
+  {{- end }}
+  {{- if not $s3.existingSecret }}{{ fail "set objectStorage.existingSecret for the Rock S3 account" }}{{ end }}
+{{- end }}
+{{- if $minio.enabled }}
+{{- if or $s3.endpoint (ne $s3.region $minio.region) (eq $minio.auth.existingSecret $s3.existingSecret) (eq $minio.auth.existingSecret .Values.existingSecret) }}
+  {{- fail "bundled MinIO requires separate administrator and client Secrets, matching regions and empty objectStorage.endpoint" }}
+{{- end }}
+{{- $name := include "rock.minio.fullname" .Subcharts.minio }}
+{{- $claim := default (printf "data-%s-0" $name) $minio.persistence.existingClaim }}
+{{- if eq $claim (include "rock.sourceClaim" .) }}{{ fail "MinIO data must use a dedicated claim" }}{{ end }}
+{{- if .Values.mariadb.enabled }}
+  {{- $db := .Subcharts.mariadb }}
+  {{- $dbClaim := default (printf "data-%s-0" (include "mariadb.primary.fullname" $db)) $db.Values.primary.persistence.existingClaim }}
+  {{- if eq $claim (tpl $dbClaim $db) }}{{ fail "MinIO and MariaDB must not share a claim" }}{{ end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "rock.minio.labels" .Subcharts.minio | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "rock.minio.selectorLabels" .Subcharts.minio | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "rock.serverLabels" . | nindent 14 }}
+        {{- if $ci.enabled }}
+        - podSelector:
+            matchLabels:
+              rock.dev/step: build
+              rock.dev/project-id: {{ .Values.dockerfilePilot.project | quote }}
+        {{- end }}
+      ports: [{protocol: TCP, port: 9000}]
+{{- if $ci.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-ci
+  namespace: {{ .Release.Namespace | quote }}
+spec:
+  podSelector:
+    matchLabels:
+      rock.dev/step: build
+      rock.dev/project-id: {{ .Values.dockerfilePilot.project | quote }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{- include "rock.minio.selectorLabels" .Subcharts.minio | nindent 14 }}
+      ports: [{protocol: TCP, port: 9000}]
+{{- end }}
+{{- end }}

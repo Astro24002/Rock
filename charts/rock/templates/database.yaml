@@ -1,4 +1,4 @@
-{{- if not .Values.mariadb.enabled }}
+{{- if not (or .Values.mariadb.enabled .Values.postgresql.enabled) }}
 {{- range $action := list "migrate" "bootstrap" }}
 {{- $migrate := eq $action "migrate" }}
 {{- if or (and $migrate $.Values.migrations.enabled) (and (not $migrate) $.Release.IsInstall $.Values.bootstrap.enabled) }}
@@ -30,7 +30,7 @@ spec:
           {{- include "rock.container" $ | nindent 10 }}
           {{- if $migrate }}
           command: ["/migrate"]
-          args: ["-path", "/migrations", "-database", "$(MIGRATION_URL)", "up"]
+          args: ["-path", {{ include "rock.migrationPath" $ | quote }}, "-database", "$(MIGRATION_URL)", "up"]
           env:
             {{- include "rock.databaseEnv" (list $ true) | nindent 12 }}
           {{- else }}

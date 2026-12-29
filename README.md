@@ -1,5 +1,7 @@
 # Rock
 
+**Preview:** [v0.6.0-rc.1](docs/rock/releases/v0.6.0-rc.1.md) introduces Git snapshots and project pipelines. Back up before upgrading to schema 72. The stable release remains v0.5.0.
+
 **English** | [简体中文](README.zh-CN.md)
 
 Rock is a web console for teams to build, deliver, and operate applications. Follow a Git commit through CI and verification to the exact image running in Kubernetes, or start with an unhealthy instance and trace it back to the release that changed it.

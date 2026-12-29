@@ -8,17 +8,62 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPublishTarRedirectedBlobProbe(t *testing.T) {
+	var probes, redirects, writes atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirects.Add(1) }))
+	defer other.Close()
+	reg := testRegistry(t, "publisher", func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "HEAD" && strings.HasPrefix(r.URL.Path, "/v2/team/app/blobs/sha256:") {
+			probes.Add(1)
+			http.Redirect(w, r, other.URL+"/private", 307)
+			return true
+		}
+		if r.Method == "HEAD" && r.URL.Path == "/v2/team/app/manifests/redirect" {
+			http.Redirect(w, r, other.URL, 307)
+			return true
+		}
+		if r.Method == "PUT" && strings.Contains(r.URL.Path, "/manifests/") {
+			writes.Add(1)
+			if r.Header.Get("If-None-Match") != "*" {
+				t.Error("missing manifest guard")
+			}
+		}
+		return false
+	})
+	image, err := random.Image(1024, 1)
+	require.NoError(t, err)
+	file := filepath.Join(t.TempDir(), "image.tar")
+	require.NoError(t, tarball.WriteToFile(file, name.MustParseReference("example.org/local/image:test"), image))
+	target := testRef(reg, "team/app:v1")
+	_, err = reg.PublishTar(t.Context(), target, file)
+	require.NoError(t, err)
+	require.Positive(t, probes.Load())
+	_, err = reg.PublishTar(t.Context(), target, file)
+	require.ErrorIs(t, err, ErrOverwrite)
+	_, err = reg.PublishTar(t.Context(), testRef(reg, "team/app:redirect"), file)
+	require.ErrorIs(t, err, ErrRegistry)
+	reason, method, status := RegistryRefusal(err)
+	require.Equal(t, "redirect", reason)
+	require.Equal(t, "HEAD", method)
+	require.Equal(t, 307, status)
+	require.Zero(t, redirects.Load())
+	require.EqualValues(t, 1, writes.Load())
+}
 
 func tlsEndpoint(t *testing.T, h http.Handler) string {
 	t.Helper()

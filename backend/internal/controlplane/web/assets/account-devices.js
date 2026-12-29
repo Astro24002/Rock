@@ -114,6 +114,7 @@
     selected = result.payload.data;
     const active = selected.status === 'active';
     $('#account-detail-name').textContent = selected.display_name;
+    RockNavigation.detailTitle(detailPath, selected.display_name || selected.email);
     $('#account-detail-email').textContent = selected.email;
     $('#account-edit-name').value = selected.display_name;
     $('#account-edit-role').value = selected.platform_admin ? 'platform_admin' : 'user';
@@ -186,6 +187,7 @@
   });
 
   function reset() {
+    RockNavigation.detailTitle(detailPath, null);
     generation++;
     selected = null;
     devices.hidden = detail.hidden = true;

@@ -40,12 +40,14 @@ type argoParameter struct {
 	Value string `json:"value"`
 }
 type argoNode struct {
-	ID          string     `json:"id"`
-	DisplayName string     `json:"displayName"`
-	Type        string     `json:"type"`
-	Phase       string     `json:"phase"`
-	StartedAt   *time.Time `json:"startedAt"`
-	FinishedAt  *time.Time `json:"finishedAt"`
+	Inputs      json.RawMessage `json:"inputs"`
+	Outputs     json.RawMessage `json:"outputs"`
+	ID          string          `json:"id"`
+	DisplayName string          `json:"displayName"`
+	Type        string          `json:"type"`
+	Phase       string          `json:"phase"`
+	StartedAt   *time.Time      `json:"startedAt"`
+	FinishedAt  *time.Time      `json:"finishedAt"`
 }
 type argoWorkflow struct {
 	APIVersion string                     `json:"apiVersion"`
@@ -629,7 +631,16 @@ func decodeWorkflow(data []byte, run Run) (Result, error) {
 		return Result{}, ErrRemote
 	}
 	for id, n := range workflow.Status.Nodes {
-		result.Steps = append(result.Steps, Step{ID: id, Name: n.DisplayName, Type: n.Type, Status: phase(n.Phase), StartedAt: validTime(n.StartedAt), FinishedAt: validTime(n.FinishedAt)})
+		step := Step{ID: id, Name: n.DisplayName, Type: n.Type, Status: phase(n.Phase), StartedAt: validTime(n.StartedAt), FinishedAt: validTime(n.FinishedAt)}
+		if d := run.Configuration.Dockerfile; d != nil && d.PipelineTemplate == ContainerPipeline && n.Type == "Pod" {
+			if n.DisplayName == "check" || n.DisplayName == "build" {
+				step.InputContextDigest = contextDigest(n.Inputs)
+			}
+			if step.Status == "succeeded" && (n.DisplayName == "prepare" || n.DisplayName == "check") {
+				step.OutputContextDigest = contextDigest(n.Outputs)
+			}
+		}
+		result.Steps = append(result.Steps, step)
 	}
 	sort.Slice(result.Steps, func(i, j int) bool {
 		a, b := result.Steps[i], result.Steps[j]
@@ -691,6 +702,9 @@ func (a *ArgoClient) Cancel(ctx context.Context, in Input) (Result, error) {
 }
 
 func (a *ArgoClient) Logs(ctx context.Context, in Input) (string, error) {
+	if in.Run.Configuration.Dockerfile != nil {
+		return nativeLogs(ctx, in.Run, in.LogOptions)
+	}
 	if _, err := a.Observe(ctx, in); err != nil {
 		return "", err
 	}

@@ -150,9 +150,9 @@ func (e *engine) inspect(ctx context.Context, a Access, branch string) (Overview
 		}
 		return false
 	}
-	result.MainBranch = a.Project.DefaultBranch
+	result.MainBranch = result.DefaultBranch
 	if !containsBranch(result.MainBranch) {
-		result.MainBranch = result.DefaultBranch
+		result.MainBranch = a.Project.DefaultBranch
 	}
 	if !containsBranch(result.MainBranch) {
 		result.MainBranch = result.Branches[0].Name
@@ -251,6 +251,11 @@ func (e *engine) branchUpdates(ctx context.Context, repo *git.Repository, auth t
 		}
 		b.UpdatedAt = c.Committer.When.UTC()
 	}
+	result.sortBranches()
+	return nil
+}
+
+func (result *Overview) sortBranches() {
 	sort.Slice(result.Branches, func(i, j int) bool {
 		a, b := result.Branches[i], result.Branches[j]
 		if (a.Name == result.MainBranch) != (b.Name == result.MainBranch) {
@@ -261,7 +266,6 @@ func (e *engine) branchUpdates(ctx context.Context, repo *git.Repository, auth t
 		}
 		return a.Name < b.Name
 	})
-	return nil
 }
 func commitSummary(c *object.Commit) Commit {
 	message := strings.SplitN(c.Message, "\n", 2)[0]

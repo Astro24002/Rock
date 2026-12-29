@@ -4,8 +4,8 @@
   const form = $('#catalog-filter'), select = $('#team-select');
   const reasons = {
     POLICY_REQUIRED:'未配置验证策略', POLICY_CHANGED:'验证策略已变更', VERIFICATION_EXPIRED:'验证已过期',ACCESS_CHANGED:'授权或配置已变更',
-    VERIFY_FAILED:'验证未通过', MISSING_EVIDENCE:'缺少有效验证证据', WORKFLOW_ERROR:'工作流出错',ARGO_REJECTED:'工作流请求或证据被拒绝',
-    VERIFY_TIMEOUT:'验证超时',ARGO_UNAVAILABLE:'等待 Argo 连接恢复',
+    VERIFY_FAILED:'验证未通过', MISSING_EVIDENCE:'缺少有效验证证据', WORKFLOW_ERROR:'验证执行出错',ARGO_REJECTED:'验证请求或证据被拒绝',
+    VERIFY_TIMEOUT:'验证超时',ARGO_UNAVAILABLE:'等待验证服务恢复',
     CHECK_REQUIRED:'等待仓库核验', VERIFICATION_REQUIRED:'等待项目验证', REGISTRY_CHANGED:'仓库配置已变更',
     REGISTRY_DENIED:'仓库拒绝访问', REGISTRY_ACCESS_FAILED:'无法读取仓库配置', INVALID_REFERENCE:'镜像引用无效',
     REGISTRY_UNREACHABLE:'仓库连接超时或不可达', REGISTRY_ERROR:'仓库响应异常', MANIFEST_MISSING:'仓库中找不到镜像',
@@ -29,6 +29,20 @@
     el.href = href;
     return el;
   }
+  function checkBadge(check) {
+    return node('span',checks[check]||'未知','badge '+(check==='available'?'success':check==='pending'?'warning':'error'));
+  }
+  function renderRunChecks(box, origin, team) {
+    const checksLine=node('div','','ci-artifact-checks');
+    checksLine.append('仓库核验',checkBadge(origin.availability));
+    if(origin.checked_at)checksLine.append(node('time',date(origin.checked_at)));
+    const params=new URLSearchParams({team,project:origin.project_id,view:'verification',run:origin.run_id});
+    const verifyLine=node('div','','ci-artifact-checks');
+    verifyLine.append(link('项目验证','/projects/detail?'+params),node('strong',verdicts[origin.verification_status]||'未验证'));
+    if(origin.release_blocker)verifyLine.append(node('span',blocker(origin)));
+    box.replaceChildren(checksLine,verifyLine);
+  }
+  window.RockArtifactCatalog={renderRunChecks};
   function table(labels) {
     const el = node('table', '');
     const row = el.createTHead().insertRow();
@@ -43,6 +57,7 @@
     row.insertCell().textContent = date(image.created_at);
   }
   function renderHeader(image, team) {
+    RockNavigation.detailTitle('/artifacts',image.registry_host+'/'+image.repository,url({team}));
     const line = node('div','','catalog-digest'), copy = node('button','复制摘要','button');
     copy.type = 'button';
     copy.onclick = async () => {
@@ -60,9 +75,9 @@
     sha.title = origin.commit_sha;
     revision.append(sha,node('small',origin.branch));
     const params = new URLSearchParams({team,project:origin.project_id,view:'integration',run:origin.run_id});
-    run.append(link('#'+origin.run_id.slice(0,8),'/projects/detail?'+params),node('small',origin.workflow_template+' / v'+origin.definition_version));
-    const check = origin.availability;
-    row.insertCell().append(node('span',checks[check]||'未知','badge '+(check==='available'?'success':check==='pending'?'warning':'error')),node('small',date(origin.checked_at)));
+    const sourceLabel=origin.workflow_template?.startsWith('team/')?origin.workflow_template.slice(5)+' / v'+origin.definition_version:'Rock 流水线';
+    run.append(link('#'+origin.run_id.slice(0,8),'/projects/detail?'+params),node('small',sourceLabel));
+    row.insertCell().append(checkBadge(origin.availability),node('small',date(origin.checked_at)));
     const result = row.insertCell();
     params.set('view','verification');
     result.append(link(verdicts[origin.verification_status]||'未验证','/projects/detail?'+params),node('small',blocker(origin)));
@@ -74,6 +89,7 @@
     const catalog = view==='catalog';
     const next = [location.pathname,location.search,team,state.user?.id,state.authKey].join('|');
     if (!force && next===key) return;
+    RockNavigation.detailTitle('/artifacts',null);
     key = next;
     const serial = ++revision;
     root.hidden = !catalog;
@@ -123,7 +139,7 @@
       if (!body) {
         if (imageID) renderHeader(data,team);
         if (!rows.length) {status.textContent=filters.size?'没有匹配的制品或来源。':'当前团队暂无已登记制品。';return;}
-        body=table(imageID?['工程 / 仓库','Commit / 分支','CI 运行 / 工作流','仓库核验','项目验证']:['镜像 / 仓库','摘要','首次登记时间']);
+        body=table(imageID?['工程 / 仓库','提交 / 分支','运行记录','仓库核验','项目验证']:['镜像 / 仓库','摘要','首次登记时间']);
       }
       for (const item of rows) (imageID?renderOrigin:renderImage)(body,item,team);
       if (data.next_cursor) {
@@ -153,7 +169,7 @@
     const details=node('details','');
     details.append(node('summary','验证证据 · #'+v.id.slice(0,8)));
     const fields=node('dl','','ci-inputs');
-    for(const [label,value] of [['目标镜像',v.image],['策略版本','v'+v.policy_version],['策略摘要',v.policy_hash],['验证器',v.verifier],['Workflow',v.namespace+'/'+v.workflow_name],['Workflow UID',v.workflow_uid],['verify 步骤',v.step],['受理时间',date(v.created_at)],['结束时间',date(v.finished_at)],['有效期至',date(v.expires_at)],['原因',reasons[v.reason]]]){
+    for(const [label,value] of [['目标镜像',v.image],['策略版本','v'+v.policy_version],['策略摘要',v.policy_hash],['验证器',v.verifier],['验证步骤',v.step],['受理时间',date(v.created_at)],['结束时间',date(v.finished_at)],['有效期至',date(v.expires_at)],['原因',reasons[v.reason]]]){
       if(!value)continue;
       const group=node('div','');group.append(node('dt',label),node('dd',value));fields.append(group);
     }

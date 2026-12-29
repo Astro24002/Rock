@@ -1,0 +1,15 @@
+{{- if and .Values.sourceSnapshots.enabled (not .Values.objectStorage.enabled) (not .Values.sourceSnapshots.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "rock.sourceClaim" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "rock.serverLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.sourceSnapshots.size | quote }}
+{{- end }}

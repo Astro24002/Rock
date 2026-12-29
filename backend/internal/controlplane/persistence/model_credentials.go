@@ -29,7 +29,7 @@ func (s *ModelCredentials) load(ctx context.Context, lease func(*Repository) *go
 	err = s.repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		r := NewRepository(tx)
 		q := lease(r)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		var event outboxRow
@@ -50,7 +50,7 @@ func (s *ModelCredentials) load(ctx context.Context, lease func(*Repository) *go
 		}
 		var row credentialRow
 		q = tx.Where("id = ? AND status = 'active'", m.ID.String())
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if e = q.First(&row).Error; e != nil {

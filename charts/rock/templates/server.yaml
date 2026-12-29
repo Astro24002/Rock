@@ -41,7 +41,7 @@ kind: Deployment
 metadata:
   name: {{ include "rock.serverName" . }}
   annotations:
-    rock.dev/database-mode: {{ ternary "bundled" "external" .Values.mariadb.enabled | quote }}
+    rock.dev/database-mode: {{ include "rock.databaseMode" . | quote }}
   namespace: {{ .Release.Namespace | quote }}
   labels: {{- include "rock.serverLabels" . | nindent 4 }}
     {{- include "rock.versionLabels" . | nindent 4 }}
@@ -64,8 +64,8 @@ spec:
       serviceAccountName: {{ $account | quote }}
       serviceAccount: {{ $account | quote }}
       automountServiceAccountToken: false
-      {{- $bootstrap := and .Values.mariadb.enabled .Release.IsInstall .Values.bootstrap.enabled }}
-      {{- if .Values.mariadb.enabled }}
+      {{- $bootstrap := and .Release.IsInstall .Values.bootstrap.enabled }}
+      {{- if or .Values.mariadb.enabled .Values.postgresql.enabled }}
       # Pre-install hooks cannot reach a database installed by the same release.
       initContainers:
         - name: wait-database
@@ -78,7 +78,7 @@ spec:
         - name: migrate
           {{- include "rock.container" . | nindent 10 }}
           command: ["/migrate"]
-          args: ["-path", "/migrations", "-database", "$(MIGRATION_URL)", "up"]
+          args: ["-path", {{ include "rock.migrationPath" . | quote }}, "-database", "$(MIGRATION_URL)", "up"]
           env:
             {{- include "rock.databaseEnv" (list . true) | nindent 12 }}
         {{- end }}
@@ -101,6 +101,61 @@ spec:
             {{- include "rock.databaseEnv" (list . false) | nindent 12 }}
             - name: ROCK_POD_NAMESPACE
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            {{- if .Values.sourceSnapshots.enabled }}
+            - name: ROCK_SOURCE_ROOT
+              value: /var/lib/rock/sources
+            {{- if .Values.objectStorage.enabled }}
+            - name: ROCK_S3_ENDPOINT
+              value: {{ include "rock.s3Endpoint" . | quote }}
+            - name: ROCK_S3_REGION
+              value: {{ .Values.objectStorage.region | quote }}
+            - name: ROCK_S3_BUCKET
+              value: {{ .Values.objectStorage.bucket | quote }}
+            {{- range $key := list "access-key" "secret-key" }}
+            - name: ROCK_S3_{{ $key | replace "-" "_" | upper }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.objectStorage.existingSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.ciStorage.enabled }}
+            - name: ROCK_CI_S3_ENDPOINT
+              {{- if .Values.minio.enabled }}
+              value: {{ include "rock.s3Endpoint" . | quote }}
+              {{- else }}
+              value: {{ required "set ciStorage.endpoint for external S3" .Values.ciStorage.endpoint | quote }}
+              {{- end }}
+            - name: ROCK_CI_S3_REGION
+              value: {{ .Values.ciStorage.region | quote }}
+            - name: ROCK_CI_S3_BUCKET
+              value: {{ .Values.ciStorage.bucket | quote }}
+            {{- range $key := list "access-key" "secret-key" }}
+            - name: ROCK_CI_S3_{{ $key | replace "-" "_" | upper }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.ciStorage.existingSecret | quote }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.pipelineTemplates.enabled }}
+            {{- $templates := dict }}
+            {{- range $path, $_ := .Files.Glob "files/pipelines/*.yaml" }}
+            {{- $manifest := $.Files.Get $path | fromYaml }}
+            {{- $_ := set $templates $manifest.metadata.name ($manifest.spec | mustToJson | sha256sum) }}
+            {{- end }}
+            - name: ROCK_CI_TEMPLATE_HASHES
+              value: {{ $templates | mustToJson | quote }}
+            {{- end }}
+            {{- with .Values.dockerfilePilot }}
+            - name: ROCK_CI_PROJECT
+              value: {{ .project | quote }}
+            - name: ROCK_CI_BUILDER
+              value: {{ .builder | quote }}
+            - name: ROCK_CI_PUBLISHER
+              value: {{ printf "%s@%s" $.Values.image.repository $.Values.image.digest | quote }}
+            {{- end }}
             - name: ROCK_POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
             - name: ROCK_POD_UID
@@ -151,7 +206,21 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.sourceSnapshots.enabled }}
+            - name: source-snapshots
+              mountPath: /var/lib/rock/sources
+            {{- end }}
       volumes:
+        {{- if .Values.sourceSnapshots.enabled }}
+        - name: source-snapshots
+          {{- if .Values.objectStorage.enabled }}
+          emptyDir:
+            sizeLimit: {{ .Values.sourceSnapshots.size | quote }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ include "rock.sourceClaim" . | quote }}
+          {{- end }}
+        {{- end }}
         - name: kubernetes-api
           projected:
             defaultMode: 0440

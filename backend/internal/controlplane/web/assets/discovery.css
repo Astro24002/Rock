@@ -1,6 +1,6 @@
 #discovery-content {
   margin-top: 20px;
-  font-size: 13px;
+  font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
 #discovery-content > h2 {
@@ -13,7 +13,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--text-meta);
   min-height: 36px;
 }
 #discovery-content .button[aria-label] { width: 36px; padding: 0; }
@@ -21,7 +21,7 @@
 #discovery-content a { color: var(--blue); }
 #discovery-content small, #discovery-content code {
   display: block;
-  font-size: 12px;
+  font-size: var(--text-meta);
   margin-top: 3px;
 }
 #discovery-content small, .discovery-note { color: var(--muted); }
@@ -36,7 +36,7 @@
   margin: 16px 0;
 }
 #discovery-content .field { grid-template-columns: minmax(0, 1fr); }
-#discovery-content select { font-size: 13px; }
+#discovery-content select { font-size: var(--text-small); }
 #discovery-content dialog :is(.field, p) { margin-top: 16px; }
 .discovery-confirm { display: flex; gap: 8px; align-items: center; margin: 16px 0; cursor: pointer; }
 .discovery-confirm input { flex: none; width: 16px; min-height: 16px; margin: 0; }
@@ -46,7 +46,7 @@
   gap: 4px 20px;
   padding: 10px 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--text-meta);
 }
 #discovery-content summary { color: var(--blue); cursor: pointer; }
 #discovery-content table {
@@ -64,7 +64,7 @@
   background: var(--canvas);
   color: var(--muted);
   font-weight: 500;
-  font-size: 12px;
+  font-size: var(--text-meta);
 }
 #discovery-content th:last-child { width: 124px; }
 #discovery-content .discovery-resources th:first-child { width: 28%; }
@@ -81,7 +81,7 @@
   border-block: 1px solid var(--line);
 }
 .discovery-handover dt { color: var(--muted); }
-.discovery-handover dd { margin: 0; font: 12px/1.65 var(--font-code); }
+.discovery-handover dd { margin: 0; font: var(--text-meta)/1.65 var(--font-code); }
 .discovery-origin { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .discovery-change {
   margin: 16px 0;

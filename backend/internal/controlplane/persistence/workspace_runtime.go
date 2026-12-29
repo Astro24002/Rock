@@ -27,7 +27,7 @@ func (r *Repository) ClaimWorkspaceRuntime(ctx context.Context, now time.Time, l
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row outboxRow
 		query := tx.Where("event_type IN ? AND aggregate_type = ?", []outbox.EventType{outbox.EventWorkspaceRequested, outbox.EventWorkspacePauseRequested, outbox.EventWorkspaceResumeRequested, outbox.EventWorkspaceRecycleRequested}, outbox.AggregateTypeWorkspace).Scopes(runtimeAvailable(now)).Order("created_at ASC, id ASC")
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}
 		if err := query.First(&row).Error; err != nil {
@@ -158,7 +158,7 @@ func (r *Repository) writeRuntime(ctx context.Context, claim workspaceruntime.Cl
 		// Lock and fence every observation against the lease, including its expiry.
 		var row outboxRow
 		query := NewRepository(tx).runtimeLease(ctx, claim, now)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.First(&row).Error; err != nil {

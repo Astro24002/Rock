@@ -29,7 +29,11 @@
 
 ## v0.6.0 研发中心
 
+[RC.1 发布范围](releases/v0.6.0-rc.1.md)：Git 快照、模板化流水线和制品追溯预览。公开包升级检查与安装版端到端构建验收分别记录，不提前关闭 R8-10。
+
 [产品流程与接口设计](v0.6-design.md) · [R8 源码快照与构建方案](r8-source-ci.md)。以开发人员从源码独立获得可核验的镜像为验收终点。不自动解冻 D6、D7、D8。
+
+存储前置工作：[自维护 Chart 约定](chart-conventions.md)。PostgreSQL 已完成内置与外部配置、Schema 71 基线、离线导入和[隔离演练](evidence/R8-postgresql-local.md)。[开发环境切换](evidence/R8-storage-k3s.md)已将 `rock-dev` 迁至 PostgreSQL 18，保留旧 MariaDB 卷与原始快照卷，不改变新装默认值。[开发集群双方案验收](evidence/R8-ci-minio.md)已使用独立 CI 桶传输受控上下文，完成 Harbor 推送及制品核验。默认启用前继续验证取消、控制面重启、并发重放、过期和对象对账回收。
 
 | 批次 | 任务 | 交付结果 |
 | --- | --- | --- |
@@ -40,6 +44,12 @@
 | E | R8-10 | 安装版双来源、多方案、跨团队、升级与恢复实测，候选版公开包复测 |
 
 R8 实施期间每次最多并行四项，数据库迁移、入口路由和 Chart 版本指定单一修改方。开发回归使用 rock-dev，公开 RC 手动在 rock-rc 验收。未取得证据不得把设计、开发测试或候选版记作正式完成。
+
+开发环境顺序（2026-12-28）：版本化构建方案 → Git 快照 → 批量构建与预检 → 执行详情与日志 → 制品验证与追溯 → Helm 执行器与隔离 → 压缩包与模板 → 真实用户全流程。[双方案与快照复用](evidence/R8-04-local.md)、[真实 Argo 推送](evidence/R8-06-local.md)、[PostgreSQL 批量运行](evidence/R8-ci-minio.md#postgresql-批量运行)及[节点日志读取](evidence/R8-ci-minio.md#执行详情与节点日志)已在开发环境验证。[制品核验与来源追溯](evidence/R8-ci-minio.md#制品核验与来源追溯)已接入执行详情，样板项目尚未运行项目验证。待补验真实授权撤销、部分失败后单独重跑及浏览器登录后的完整提交。
+
+[nano-app 模板化流水线](evidence/R8-ci-minio.md#nano-app-模板化流水线)：开发版已跑通四个组件、两条流水线、独立步骤日志、Harbor 摘要及清单回查。当前由 Helm 交付受控模板。平台管理员的组件与模板管理、版本发布和团队授权仍待实现；不计入安装版验收。
+
+R8-09 项目工作区（2026-12-29）：[五个项目导航](r8-source-ci.md#研发中心)、按流水线查看运行、批次折叠、独立运行详情、按项目追溯构建产物已接入开发版。浏览器模拟检查见 `check-project-overview.cjs`、`check-source-draft.cjs`、`check-project-outputs.cjs`。真实用户从项目概览发起批量构建、失败重跑及交付仍需单独验收。
 
 ## 历史里程碑：v0.3.0 至 v0.4.0
 

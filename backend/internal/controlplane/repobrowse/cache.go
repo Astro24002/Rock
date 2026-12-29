@@ -110,6 +110,13 @@ func (s *Service) Read(ctx context.Context, actor, team, id uuid.UUID, branch st
 	if result.Empty {
 		return result, nil
 	}
+	// Older caches pinned MainBranch to the project creation default even
+	// when Git advertised a different HEAD. Never reorder shared cache slices.
+	if remote := result.DefaultBranch; remote != "" && remote != result.MainBranch && len(value.Histories[remote].Commits) > 0 {
+		result.MainBranch = remote
+		result.Branches = append([]Branch(nil), result.Branches...)
+		result.sortBranches()
+	}
 	if branch == "" {
 		branch = result.MainBranch
 	}

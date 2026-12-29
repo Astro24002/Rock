@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  Activity, ArrowLeft, Box, Building2, ChevronDown, ChevronRight, Cloud, CodeXml, Database,
+  Activity, ArrowLeft, Box, Building2, ChevronDown, ChevronRight, Clock3, Cloud, CodeXml, Database,
   FolderGit2, HeartPulse, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Menu, Monitor, Package,
   PanelLeftClose, PanelLeftOpen,
   Rocket, Search, Server, Settings2, ShieldCheck, Terminal, UserRound, Users, Workflow, X,
@@ -13,7 +13,7 @@ import { useSession } from './session'
 import { brand, useAnnouncement } from '../branding'
 import TeamPicker from './TeamPicker.vue'
 
-const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Cloud, Database, FolderGit2,
+const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Clock3, Cloud, Database, FolderGit2,
   HeartPulse, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Settings2, Terminal, Users, Workflow}
 const session = useSession()
 const { announcement, dismiss } = useAnnouncement(() => session.user?.id)
@@ -127,10 +127,21 @@ watch([() => route.path, collapsed, sidebar], () => {
     <header class="topbar">
       <span v-if="session.noTeams" class="brand" :title="brand.name"><img v-if="brand.logo_url" :src="brand.logo_url" alt="" @error="brand.logo_url = undefined"><Layers v-else /><strong>{{ brand.name }}</strong></span>
       <template v-else>
-        <RouterLink class="brand" to="/workbench" :title="brand.name"><img v-if="brand.logo_url" :src="brand.logo_url" alt="" @error="brand.logo_url = undefined"><Layers v-else /><strong>{{ brand.name }}</strong></RouterLink>
+        <RouterLink class="brand" to="/workbench" :title="brand.name">
+          <img v-if="brand.logo_url" :src="brand.logo_url" alt="" @error="brand.logo_url = undefined"><Layers v-else />
+          <strong>{{ brand.name }}</strong>
+        </RouterLink>
         <TeamPicker @pick="pick" />
         <button id="sidebar-toggle" aria-label="切换导航" title="切换导航" aria-controls="sidebar" :aria-expanded="sidebar" @click="sidebar = !sidebar"><Menu /></button>
-        <button id="global-search" aria-haspopup="dialog" aria-label="全局搜索" title="全局搜索" @click="showSearch"><Search /><span>全局搜索</span></button>
+        <nav class="breadcrumb" aria-label="当前位置">
+          <template v-if="route.path !== '/runtime/resources'">
+            <template v-if="route.meta.group"><span id="page-group">{{ route.meta.group }}</span><ChevronRight /></template>
+            <span id="page-title" aria-current="page">{{ route.meta.label || route.meta.title }}</span>
+          </template>
+        </nav>
+        <div class="search-slot">
+          <button id="global-search" aria-haspopup="dialog" aria-label="全局搜索" title="全局搜索" @click="showSearch"><Search /><span>全局搜索</span></button>
+        </div>
       </template>
       <details ref="account" id="account-menu" class="account-menu" @keydown.esc="closeAccount">
         <summary id="account-menu-toggle"><span id="account-avatar" class="account-avatar" aria-hidden="true">{{ session.user?.display_name?.[0] || 'R' }}</span>
@@ -178,15 +189,9 @@ watch([() => route.path, collapsed, sidebar], () => {
           <span>{{ announcement.text }}</span>
           <button v-if="announcement.dismissible" type="button" aria-label="关闭公告" title="关闭公告" @click="dismiss"><X :size="18" /></button>
         </div>
-        <nav v-if="!session.noTeams" class="breadcrumb" aria-label="当前位置">
-          <template v-if="route.path !== '/runtime/resources'">
-            <span id="page-group">{{ route.meta.group || 'Rock' }}</span><ChevronRight /><span id="page-title" aria-current="page">{{ route.meta.title }}</span>
-          </template>
-        </nav>
         <div v-if="session.error || session.denied" id="auth-error" class="inline-feedback error" role="alert">{{ session.error || '链接中的团队不可用，请重新选择。' }}</div>
         <RouterView v-if="session.user && (!route.meta.access || session.admin)" :key="session.generation" @pick="pick" />
       </main>
-      <footer class="app-footer"><span>{{ brand.name }} Control Plane</span><span>邮箱账号 / 团队协作</span></footer>
     </div>
   </div>
 </template>

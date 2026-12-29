@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"rock/internal/controlplane/account"
@@ -29,7 +27,9 @@ import (
 	"rock/internal/controlplane/environmentbuild"
 	"rock/internal/controlplane/httpapi"
 	"rock/internal/controlplane/identity"
+	"rock/internal/controlplane/objectstore"
 	"rock/internal/controlplane/persistence"
+	oci "rock/internal/controlplane/platformartifact"
 	"rock/internal/controlplane/projectci"
 	"rock/internal/controlplane/repobrowse"
 	"rock/internal/controlplane/resources"
@@ -46,6 +46,36 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "ci-prepare" {
+		if projectci.PrepareContext(context.Background()) != nil {
+			slog.Error("Source download or integrity check failed")
+			os.Exit(1)
+		}
+		slog.Info("Source context downloaded and verified")
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "ci-check" {
+		if projectci.CheckContext() != nil {
+			slog.Error("Invalid source context or missing Dockerfile")
+			os.Exit(1)
+		}
+		slog.Info("Context digest, archive entries and Dockerfile checked")
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "ci-fetch" {
+		if err := projectci.FetchContext(context.Background()); err != nil {
+			// Raw HTTP errors may include a signed URL.
+			slog.Error("CI context download or integrity check failed")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "ci-publish" {
+		if !publishBuild() {
+			os.Exit(1)
+		}
+		return
+	}
 	var level slog.LevelVar
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: &level})).With("service", "rock-server"))
 	if err := run(&level); err != nil {
@@ -53,6 +83,32 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("server stopped")
+}
+
+func publishBuild() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	pass, err := os.ReadFile("/auth/password")
+	if err != nil {
+		return false
+	}
+	defer clear(pass)
+	username, err := os.ReadFile("/auth/username")
+	if err != nil {
+		return false
+	}
+	a := oci.Access{Endpoint: os.Getenv("REGISTRY"), Username: string(username), Password: pass}
+	target := os.Getenv("TARGET")
+	digest, err := a.PublishTar(ctx, target, "/output/image.tar")
+	if err != nil {
+		if reason, method, status := oci.RegistryRefusal(err); reason != "" {
+			slog.Error("CI publish failed", "reason", oci.SafeError(err), "policy", reason, "method", method, "status", status)
+		} else {
+			slog.Error("CI publish failed", "reason", oci.SafeError(err))
+		}
+		return false
+	}
+	return os.WriteFile("/tmp/digest", []byte(digest), 0600) == nil && os.WriteFile("/tmp/reference", []byte(target), 0600) == nil
 }
 
 func run(level *slog.LevelVar) error {
@@ -87,6 +143,14 @@ func run(level *slog.LevelVar) error {
 
 	clock := systemClock{}
 	repository := persistence.NewRepository(db)
+	repository.SnapshotObjects, err = objectstore.Load()
+	if err != nil {
+		return err
+	}
+	repository.CITransfers, err = objectstore.LoadTransfers()
+	if err != nil {
+		return err
+	}
 	repository.VerificationPolicies, err = verification.LoadPolicies(os.Getenv("ROCK_VERIFICATION_POLICIES_FILE"))
 	if err != nil {
 		return fmt.Errorf("load project verification policies: %w", err)
@@ -159,7 +223,8 @@ func startControllers(ctx context.Context, repository *persistence.Repository, b
 	history := resources.History{Reader: resources.NewManaged(repository), Store: repository, Vault: vault}
 	workers.Go(func() { history.Run(ctx, report("history_watch"), report("history_cleanup")) })
 
-	ci := projectci.Controller{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
+	buildStore := persistence.NewProjectCIStore(repository, vault)
+	ci := projectci.Controller{Store: buildStore, Client: projectci.NewArgoClient(nil), Dockerfile: projectci.Native{Store: buildStore, Transfers: repository.CITransfers}}
 	checks := artifact.Controller{Store: persistence.NewProjectCIStore(repository, vault)}
 	verify := projectci.VerificationController{Store: persistence.NewProjectCIStore(repository, vault), Client: projectci.NewArgoClient(nil)}
 	start("project_ci", ci.Run)
@@ -259,7 +324,7 @@ func waitForDatabase(ctx context.Context, ping func(context.Context) error, dela
 }
 
 func openDatabase(cfg config.Database) (*gorm.DB, error) {
-	sqlDB, err := sql.Open("mysql", cfg.DSN)
+	sqlDB, err := cfg.OpenSQL()
 	if err != nil {
 		return nil, errors.New("open control-plane database")
 	}
@@ -269,7 +334,7 @@ func openDatabase(cfg config.Database) (*gorm.DB, error) {
 		sqlDB.Close()
 		return nil, errors.New("connect to control-plane database")
 	}
-	db, err := gorm.Open(mysql.New(mysql.Config{Conn: sqlDB, DSN: cfg.DSN}), &gorm.Config{Logger: databaseLogger{logger.Discard}})
+	db, err := gorm.Open(cfg.Dialector(sqlDB), &gorm.Config{Logger: databaseLogger{logger.Discard}})
 	if err != nil {
 		sqlDB.Close()
 		return nil, errors.New("open control-plane database")

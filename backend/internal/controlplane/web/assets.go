@@ -79,7 +79,7 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/artifact-catalog.js", serve("artifact-catalog.js", "text/javascript; charset=utf-8"))
 	router.GET("/applications.js", serve("applications.js", "text/javascript; charset=utf-8"))
 	router.GET("/runtime.js", serve("runtime.js", "text/javascript; charset=utf-8"))
-	for _, name := range []string{"discovery", "telemetry", "team-lifecycle", "platform-environments", "platform-namespaces", "platform-registries", "platform-settings", "platform-status", "platform-audit"} {
+	for _, name := range []string{"project-overview", "project-outputs", "discovery", "telemetry", "team-lifecycle", "platform-environments", "platform-namespaces", "platform-registries", "platform-settings", "platform-status", "platform-audit"} {
 		router.GET("/"+name+".js", serve(name+".js", "text/javascript; charset=utf-8"))
 		router.GET("/"+name+".css", serve(name+".css", "text/css; charset=utf-8"))
 	}
@@ -91,10 +91,11 @@ func Register(router gin.IRoutes, workspaceFormSources ...string) {
 	router.GET("/history-settings.js", serve("history-settings.js", "text/javascript; charset=utf-8"))
 	router.GET("/environment-registry.js", serve("environment-registry.js", "text/javascript; charset=utf-8"))
 	router.GET("/styles.css", serve("styles.css", "text/css; charset=utf-8"))
-	router.GET("/open-sans-latin.woff2", serve("open-sans-latin.woff2", "font/woff2"))
-	router.GET("/OpenSans-OFL.txt", serve("OpenSans-OFL.txt", "text/plain; charset=utf-8"))
-	router.GET("/jetbrains-mono-latin.woff2", serve("jetbrains-mono-latin.woff2", "font/woff2"))
+	router.GET("/select.js", serve("select.js", "text/javascript; charset=utf-8"))
+	for _, font := range []string{"inter-latin.woff2", "jetbrains-mono-latin.woff2", "noto-sans-sc.woff2"} {
+		router.GET("/"+font, file("assets/"+font, "font/woff2", "public, max-age=86400"))
+	}
+	router.GET("/Inter-OFL.txt", serve("Inter-OFL.txt", "text/plain; charset=utf-8"))
 	router.GET("/JetBrainsMono-OFL.txt", serve("JetBrainsMono-OFL.txt", "text/plain; charset=utf-8"))
-	router.GET("/noto-sans-sc.woff2", serve("noto-sans-sc.woff2", "font/woff2"))
 	router.GET("/NotoSansSC-OFL.txt", serve("NotoSansSC-OFL.txt", "text/plain; charset=utf-8"))
 }

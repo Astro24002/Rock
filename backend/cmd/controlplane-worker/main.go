@@ -10,7 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"rock/internal/controlplane/aimodel"
@@ -84,7 +83,7 @@ func run() error {
 	if cfg.MaxOpenConns < 3 {
 		return errors.New("workspace worker requires at least three database connections for execution locks and lease renewal")
 	}
-	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(cfg.Dialector(nil), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return errors.New("open worker database")
 	}

@@ -98,7 +98,7 @@ type RegistryInput struct {
 
 func registryWriteError(err error) error {
 	var dupe *mysql.MySQLError
-	if errors.Is(err, gorm.ErrDuplicatedKey) || errors.As(err, &dupe) && dupe.Number == 1062 || err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
+	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) || errors.As(err, &dupe) && dupe.Number == 1062 || err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
 		return ErrOCIConflict
 	}
 	return err

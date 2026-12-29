@@ -1,0 +1,21 @@
+# Local drill only. The data directory contains public Docker Hub base layers.
+FROM registry:2 AS mirror
+FROM gcr.io/kaniko-project/executor:v1.23.2-debug
+COPY --from=mirror /bin/registry /kaniko/registry
+COPY data /kaniko/data
+COPY <<'YAML' /kaniko/mirror.yml
+version: 0.1
+storage:
+  filesystem:
+    rootdirectory: /kaniko/data
+  maintenance:
+    readonly:
+      enabled: true
+http:
+  addr: 127.0.0.1:5000
+YAML
+COPY <<'SH' /kaniko/build
+/kaniko/registry serve /kaniko/mirror.yml >/dev/null 2>&1 &
+/busybox/sleep 1
+exec /kaniko/executor --registry-mirror=127.0.0.1:5000 --insecure-registry=127.0.0.1:5000 "$@"
+SH

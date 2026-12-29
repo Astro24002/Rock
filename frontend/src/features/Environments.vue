@@ -81,26 +81,27 @@ function closePolicy(notice?:string) {
 
 <template>
   <section class="content-section" data-page="/team/environments">
-    <div class="section-heading"><h1>环境列表</h1>
-      <div class="team-directory-actions">
+    <div class="section-heading"><h1>环境列表</h1></div>
+    <div class="work-surface">
+      <div class="surface-toolbar">
+        <p id="delivery-env-status" role="status">{{ status }}</p>
         <button class="button" title="刷新环境列表" aria-label="刷新环境列表" :disabled="busy" @click="load()"><RefreshCw :size="15" /></button>
         <button id="delivery-env-add" class="button primary" :disabled="disabled || !types.some(t => !t.occupied)" @click="open()">创建环境</button>
       </div>
-    </div>
-    <p id="delivery-env-status" role="status">{{ status }}</p>
-    <div id="delivery-env-list" class="project-list">
-      <p v-if="catalogue && !catalogue.environments.length" class="empty-content">{{ types.length ? '暂无环境' : '暂无可用环境类型，请联系平台管理员。' }}</p>
-      <article v-for="env in catalogue?.environments" :key="env.id" class="project-row team-directory-entry">
-        <div><strong>{{ types.find(t => t.id === env.type_id)?.name || env.name }}</strong>
-          <p>Namespace · {{ catalogue?.targets.find(t => t.environment_id === env.id)?.namespace || env.name }}</p>
-          <p v-if="env.note">{{ env.note }}</p>
-        </div>
-        <div v-if="env.status === 'active'" class="team-directory-actions">
-          <button v-if="env.access_level === 'approval'" class="button" :disabled="disabled" @click="policy = env">审批授权</button>
-          <button class="button" :disabled="disabled" @click="open(env)">删除</button>
-        </div>
-        <span v-else>{{ env.status === 'legacy' ? '历史环境 · 待核对' : env.status === 'creating' ? '创建中' : '创建异常，请联系平台管理员' }}</span>
-      </article>
+      <div id="delivery-env-list" class="project-list">
+        <p v-if="catalogue && !catalogue.environments.length" class="empty-content">{{ types.length ? '暂无环境' : '暂无可用环境类型，请联系平台管理员。' }}</p>
+        <article v-for="env in catalogue?.environments" :key="env.id" class="project-row team-directory-entry">
+          <div><strong>{{ types.find(t => t.id === env.type_id)?.name || env.name }}</strong>
+            <p>Namespace · {{ catalogue?.targets.find(t => t.environment_id === env.id)?.namespace || env.name }}</p>
+            <p v-if="env.note">{{ env.note }}</p>
+          </div>
+          <div v-if="env.status === 'active'" class="team-directory-actions">
+            <button v-if="env.access_level === 'approval'" class="button" :disabled="disabled" @click="policy = env">审批授权</button>
+            <button class="button" :disabled="disabled" @click="open(env)">删除</button>
+          </div>
+          <span v-else>{{ env.status === 'legacy' ? '历史环境 · 待核对' : env.status === 'creating' ? '创建中' : '创建异常，请联系平台管理员' }}</span>
+        </article>
+      </div>
     </div>
     <dialog ref="dialog" id="delivery-dialog" class="admin-dialog" aria-labelledby="delivery-title" @cancel="busy && $event.preventDefault()" @close="!busy && load()">
       <h2 id="delivery-title">{{ deleting ? '删除环境' : '创建环境' }}</h2>

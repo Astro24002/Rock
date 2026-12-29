@@ -22,10 +22,20 @@ func (r *Repository) ProjectActivity(ctx context.Context, teamID uuid.UUID, proj
 	}
 	db := r.db.WithContext(ctx)
 	var caches []struct {
-		ProjectID, ConfigKey string
-		Branches             []byte
+		ProjectID, ConfigKey, RemoteHead string
+		Branches                         []byte
 	}
-	err := db.Table("repository_caches").Select("project_id, config_key, JSON_EXTRACT(data, '$.overview.branches') AS branches").Where("team_id = ?", teamID.String()).Scan(&caches).Error
+	branchesExpr, deploymentExpr := "JSON_EXTRACT(data, '$.overview.branches')", "JSON_EXTRACT(result,'$.deployment')"
+	headExpr := "JSON_EXTRACT(data, '$.overview.default_branch')"
+	if db.Dialector.Name() == "mysql" {
+		headExpr = "JSON_UNQUOTE(" + headExpr + ")"
+	}
+	if db.Dialector.Name() == "postgres" {
+		headExpr = "convert_from(data, 'UTF8')::json->'overview'->>'default_branch'"
+		branchesExpr = "convert_from(data, 'UTF8')::json->'overview'->'branches'"
+		deploymentExpr = "convert_from(result, 'UTF8')::json->'deployment'"
+	}
+	err := db.Table("repository_caches").Select("project_id, config_key, "+branchesExpr+" AS branches, "+headExpr+" AS remote_head").Where("team_id = ?", teamID.String()).Scan(&caches).Error
 	if err != nil {
 		return nil, err
 	}
@@ -39,16 +49,19 @@ func (r *Repository) ProjectActivity(ctx context.Context, teamID uuid.UUID, proj
 			return nil, err
 		}
 		for _, branch := range branches {
+			if branch.Name == cache.RemoteHead {
+				item.RepositoryDefault = branch.Name
+			}
 			if !branch.UpdatedAt.IsZero() && (item.Code == nil || branch.UpdatedAt.After(item.Code.At)) {
 				item.Code = &project.ActivityEntry{Value: branch.Name, At: branch.UpdatedAt}
 			}
 		}
 	}
 	var runs []struct {
-		ProjectID, Branch string
-		CreatedAt         time.Time
+		ProjectID, Branch, Status string
+		CreatedAt                 time.Time
 	}
-	err = db.Raw(`SELECT r.project_id,r.branch,r.created_at FROM projects p JOIN project_ci_runs r ON r.id=(
+	err = db.Raw(`SELECT r.project_id,r.branch,r.status,r.created_at FROM projects p JOIN project_ci_runs r ON r.id=(
 		SELECT id FROM project_ci_runs WHERE team_id=p.team_id AND project_id=p.id ORDER BY created_at DESC,id DESC LIMIT 1)
 		WHERE p.team_id=?`, teamID.String()).Scan(&runs).Error
 	if err != nil {
@@ -56,15 +69,15 @@ func (r *Repository) ProjectActivity(ctx context.Context, teamID uuid.UUID, proj
 	}
 	for _, run := range runs {
 		if item := activity[run.ProjectID]; item != nil {
-			item.Integration = &project.ActivityEntry{Value: run.Branch, At: run.CreatedAt.UTC()}
+			item.Integration = &project.ActivityEntry{Value: run.Branch, At: run.CreatedAt.UTC(), Status: run.Status}
 		}
 	}
 	var deployments []struct {
 		ProjectID  string
 		Deployment []byte
 	}
-	err = db.Table("project_ci_runs").Select("project_id, JSON_EXTRACT(result,'$.deployment') AS deployment").
-		Where("team_id=? AND status='succeeded' AND JSON_EXTRACT(result,'$.deployment') IS NOT NULL", teamID.String()).Scan(&deployments).Error
+	err = db.Table("project_ci_runs").Select("project_id, "+deploymentExpr+" AS deployment").
+		Where("team_id=? AND status='succeeded' AND "+deploymentExpr+" IS NOT NULL", teamID.String()).Scan(&deployments).Error
 	if err != nil {
 		return nil, err
 	}

@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
   <ResourceBreadcrumb :namespace="namespace" :kind="kind" :item="item" :ancestors="ancestors" :logs="active === 'logs'" />
   <header class="resource-title" :class="{'editing-resource':edit.live}">
     <span class="resource-symbol"><component :is="kind.icon" :size="20" /></span>
-    <h1>{{ item.name }}</h1>
+    <h2>{{ item.name }}</h2>
     <span v-if="workload" class="resource-dot badge" :class="tone(workload.status)">
       <template v-if="!workload.phase || workload.phase !== workload.status">Rock · </template><KubeValue :value="workload.status" />
     </span>

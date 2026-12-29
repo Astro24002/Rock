@@ -173,9 +173,11 @@
     }
     syncGroup.append(sync);
     header.append(syncGroup);
-    form.append(overview,controls,error,list);
-    form.onsubmit = event=>event.preventDefault();
+    const pager = aggregate ? null : tablePager(()=>{list.scrollTop=0;render();});
     let limit = 100;
+    form.append(overview,controls,error,list);
+    if (pager) form.append(pager.bar);
+    form.onsubmit = event=>event.preventDefault();
     function applyFilters() {
       limit = 100;
       list.scrollTop = 0;
@@ -364,18 +366,29 @@
     function render() {
       const query = input.value.trim().toLowerCase();
       const selectedName = nameFilter?.value;
-      const rows = [];
-      let remaining = false;
+      const matches = [];
       repositories: for (const item of scopedItems) {
         if (selectedName && item.imageName!==selectedName) continue;
-        const {repository,namespace,name,tags,pending} = item;
+        const {repository,tags} = item;
         const registry = aggregate?item.registry:r;
         const prefix = item.address+'/'+repository;
         const sourceName = registry.name || registry.registry_key;
         for (const tag of tags) {
           const ref = prefix+':'+tag;
           if (query && !ref.toLowerCase().includes(query) && !(aggregate && sourceName.toLowerCase().includes(query))) continue;
-          if (rows.length===limit) {remaining=true;break repositories;}
+          matches.push({item,tag});
+          if (aggregate && matches.length>limit) break repositories;
+        }
+      }
+      const filterKey=JSON.stringify([query,selectedName,namespaceFilter?.value,subpathFilter?.value,kindFilter.value,sourceFilter.value]);
+      const rows = [];
+      const visible = pager ? pager.slice(matches,filterKey) : matches.slice(0,limit);
+      for (const {item,tag} of visible) {
+          const {repository,namespace,name,pending} = item;
+          const registry = aggregate?item.registry:r;
+          const prefix = item.address+'/'+repository;
+          const ref = prefix+':'+tag;
+          const sourceName = registry.name || registry.registry_key;
           const version = node('div','','oci-tags');
           const tagLabel = node(consumer?'span':'code',tag,'oci-image-tag');
           tagLabel.title = tag;
@@ -397,11 +410,10 @@
             const ns = namespace?node('code',namespace,'oci-image-ns'):'—';
             rows.push([ns,node('code',name,'oci-image-name'),version,operation]);
           }
-        }
       }
       const headers = consumer?['制品种类','制品','操作']:[noun+'命名空间',nameLabel,noun+' Tag',helm?'操作':noun];
       grid(list,headers,rows,items.length?'没有匹配的'+noun+'。':syncing?'正在同步'+noun+'目录…':pendingCount?noun+'标签待同步。':'暂无带 Tag 的'+noun+'。');
-      if (remaining) list.append(action('加载更多'+noun,()=>{limit+=100;render();},'oci-link oci-more'));
+      if (aggregate && matches.length>limit) list.append(action('加载更多制品',()=>{limit+=100;render();},'oci-link oci-more'));
     }
     function showStatus() {
       sync.disabled = syncing;
@@ -448,6 +460,7 @@
         syncedAt = null;
         summarize();
         list.replaceChildren();
+        if (pager) pager.bar.hidden = true;
         status.textContent = '目录读取失败';
         error.replaceChildren(err.message,retry);
       }
@@ -1019,6 +1032,7 @@
       if (!admin) {
         const back = node('a',title,'oci-link');
         back.href = '/artifacts'+teamSearch();
+        RockNavigation.detailTitle('/artifacts',r.name,back.href);
         toolbar.replaceChildren(back,current,header);
       }
       current.innerHTML = ROCK_ICONS.ChevronRight;
@@ -1091,13 +1105,15 @@
       }
       return summary;
     }
+    const registryPager = tablePager(renderDirectory);
+    if (management) directory.after(registryPager.bar);
     function renderDirectory() {
       const title = node('h2',admin?'仓库配置':'平台仓库');
       if (admin) renderCategoryOverview();
       else title.append(node('span',registries.length,'count-badge'));
       toolbar.replaceChildren(title);
       if (admin) toolbar.append(tool('刷新','RefreshCw',refresh),action('新增仓库',()=>edit(),'button primary','Plus'));
-      registryTable(directory,registries,false);
+      registryTable(directory,management ? registryPager.slice(registries,category) : registries,false);
     }
     function registryTable(container,entries,owned) {
       const columns = admin ? ['同步范围','团队 / 命名空间'] : ['命名空间'];

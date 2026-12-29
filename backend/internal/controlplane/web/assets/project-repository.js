@@ -12,7 +12,8 @@
   function controls(){const changed=Boolean(project)&&select.value!==(project.repository_credential_id||'');const needsGrant=changed&&Boolean(select.value);$('#project-repository-grant-field').hidden=!needsGrant;grant.required=needsGrant;save.disabled=busy||!admin()||!changed||(needsGrant&&!grant.checked);refresh.disabled=busy||!project||!state.user;}
   function reset(){generation++;project=null;busy=false;$('#project-repository-form').hidden=!admin();select.replaceChildren(new Option('不绑定凭据',''));select.disabled=true;grant.checked=false;$('#project-repository-current').textContent='尚未选择项目';feedback('');controls();}
   async function load(value){
-    reset();if(!value||!state.user||!admin()||value.team_id!==$('#team-select').value)return;project=value;const serial=generation,context=key();refresh.disabled=false;
+    reset();if(!value?.repository_url){$('#project-repository-form').hidden=true;return;}
+    if(!state.user||!admin()||value.team_id!==$('#team-select').value)return;project=value;const serial=generation,context=key();refresh.disabled=false;
     $('#project-repository-current').textContent=value.repository_credential_id?'当前凭据：'+value.repository_credential_id+' / 配置版本 '+value.config_version:'未绑定凭据 / 配置版本 '+value.config_version;
     const result=await request('项目可用 Git 凭据','GET','/v1/teams/'+encodeURIComponent(value.team_id)+'/credentials',{auth:true,teamID:value.team_id});
     if(serial!==generation||context!==key())return;

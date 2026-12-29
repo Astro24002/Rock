@@ -4,6 +4,7 @@
   const pages = [...document.querySelectorAll('[data-page]')];
   const paths = new Set(pages.map(page => page.dataset.page));
   const imageList = '/admin/registries/images', imageDetail = imageList+'/detail';
+  const parents = {'/projects/detail':'/projects','/admin/users/detail':'/admin/users',[imageList]:'/admin/registries',[imageDetail]:'/admin/registries'};
   const queryPaths = new Set(['/projects/detail','/artifacts','/applications','/runtime','/releases','/workbench','/observability','/admin/users/detail','/admin/audit','/admin/teams',imageList,imageDetail]);
   const isPlatform = path => path === '/admin' || path.startsWith('/admin/');
   const platform = isPlatform(location.pathname);
@@ -116,7 +117,7 @@
 
   const returnParams = new Map([
     ['/runtime/resources', ['namespace','kind','resource_uid','pod_uid','owner_kind','owner_name','owner_uid']],
-    ['/projects/detail', ['project','view','run']],
+    ['/projects/detail', ['project','view','run','pipeline']],
     ['/artifacts', ['view','id','run_id','registry_key','source','digest','cursor']],
     ['/applications', ['project','releases']],
     ['/runtime', ['binding','review']],
@@ -189,8 +190,51 @@
   teamSelect.addEventListener('change', syncAccess);
 
   function groupName(link) {
-    return link.closest('.nav-group')?.querySelector('.nav-group-title').textContent ||
+    return link.dataset.group || link.closest('.nav-group')?.querySelector('.nav-group-title').textContent ||
       link.closest('.admin-tabs')?.getAttribute('aria-label') || (platform ? '平台管理' : 'Rock');
+  }
+
+  // Only show an ancestor link when it has a real destination in this workspace.
+  function setGroup(link) {
+    const group = byID('page-group');
+    const home = link.closest('.workspace-tabs')?.querySelector('a');
+    group.hidden = currentPath === '/admin';
+    group.textContent = group.hidden ? '' : groupName(link);
+    if (home && home.pathname !== currentPath) {
+      const anchor = document.createElement('a');
+      anchor.href = home.pathname;
+      anchor.textContent = group.textContent;
+      group.replaceChildren(anchor);
+    }
+  }
+
+  function setTrail(title, parent, href = parent?.pathname, documentTitle = title, ancestors = []) {
+    const container = byID('page-parent');
+    container.hidden = !parent;
+    if (parent) {
+      const anchor = container.querySelector('a');
+      anchor.textContent = parent.querySelector('.side-label').textContent;
+      anchor.href = href;
+    }
+    const extra = byID('page-ancestors');
+    extra.replaceChildren();
+    for (const item of ancestors) {
+      const link = document.createElement('a');
+      link.href = item.href;
+      link.title = link.textContent = item.name;
+      extra.append(link, container.lastElementChild.cloneNode(true));
+    }
+    byID('page-title').textContent = title;
+    byID('page-title').title = title;
+    document.title = documentTitle + ' · ' + (document.querySelector('.brand strong').textContent || 'Rock');
+  }
+
+  function detailTitle(path, name, parentURL, ancestors = []) {
+    if (path !== currentPath) return;
+    const parent = links.find(link => link.pathname === (parents[path] || path));
+    const fallback = parents[path] && pages.find(page => page.dataset.page === path)?.querySelector('h1')?.textContent;
+    if (name || fallback) setTrail(name || fallback, parent, parentURL, name, ancestors);
+    else setTrail(parent.querySelector('.side-label').textContent);
   }
 
   function updateResults() {
@@ -251,7 +295,6 @@
     const inAdmin = path === '/admin' || path.startsWith('/admin/');
     document.body.classList.toggle('in-admin', inAdmin);
     showCurrentPage(!platform || identityReady);
-    const parents = {'/projects/detail':'/projects','/admin/users/detail':'/admin/users',[imageList]:'/admin/registries',[imageDetail]:'/admin/registries'};
     const activePath = path.startsWith('/admin/settings/') ? '/admin/settings' : parents[path] || path;
     const settings = activePath === '/admin/settings';
     const activeLink = links.find(link => link.pathname === activePath);
@@ -267,10 +310,13 @@
       if (link.pathname === path) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     }
-    const title = settings ? tab.textContent : pages.find(page => page.dataset.page === path)?.querySelector('h1')?.textContent || 'Rock';
-    byID('page-group').textContent = groupName(activeLink || tab);
-    byID('page-title').textContent = title;
+    const page = pages.find(page => page.dataset.page === path);
+    const title = settings ? tab.textContent : page?.querySelector('h1')?.textContent || 'Rock';
+    setGroup(activeLink || tab || page);
     const registryTrail = path === imageList || path === imageDetail;
+    const parent = !registryTrail && activePath !== path ? activeLink : null;
+    const label = activeLink?.querySelector('.side-label').textContent || tab?.textContent;
+    setTrail(parent || registryTrail ? title : label || title, parent, parent?.pathname, title);
     if (registryTrail) {
       const helm = new URLSearchParams(location.search).get('category')==='helm';
       const title = helm?'Helm Chart Registry':'Container Registry（镜像仓库）';
@@ -283,7 +329,6 @@
     byID('registry-list-title').hidden = path !== imageList;
     byID('registry-list-link').hidden = path !== imageDetail;
     byID('registry-current').hidden = path !== imageDetail;
-    document.title = title + ' · Rock';
     document.dispatchEvent(new CustomEvent('rock-navigation', {detail: {path}}));
     if (focus) {
       document.getElementById('main').focus({preventScroll: true});
@@ -337,6 +382,6 @@
   });
   window.addEventListener('popstate', () => restore(true));
   window.addEventListener('hashchange', () => restore(true));
-  window.RockNavigation = {navigate, platform, linkedTeam};
+  window.RockNavigation = {navigate, platform, linkedTeam, detailTitle};
   restore(false);
 })();

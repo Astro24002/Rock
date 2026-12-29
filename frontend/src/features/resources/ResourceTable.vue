@@ -14,9 +14,11 @@ const props = defineProps<ResourceViewProps<T> & {
 }>()
 const { lists, navigate } = useWorkspace()
 const key = `${props.namespace}/${props.kind.path}/${props.scope?.uid || ''}`
-const state = reactive(lists.get(key) || {query:'', status:'', page:1, scroll:0})
+const pageSizes = [10,20,50,100]
+const saved = lists.get(key)
+const state = reactive({query:'', status:'', page:1, scroll:0, ...saved,
+  pageSize:saved?.pageSize && pageSizes.includes(saved.pageSize) ? saved.pageSize : 20})
 const selected = computed(() => props.items.find(item => item.uid === props.focus))
-const pageSize = 20
 const counts = computed(() => {
   const totals = new Map([['', props.items.length]])
   if (props.statusOf) for (const item of props.items) {
@@ -31,9 +33,10 @@ const filtered = computed(() => {
   return props.items.filter(item => (!state.status || props.statusOf?.(item) === state.status) &&
     (!q || item.wide?.some(cell=>cell.value.toLowerCase().includes(q)) || (props.matches ? props.matches(item, q) : item.name.toLowerCase().includes(q))))
 })
-const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length/pageSize)))
-const rows = computed(() => filtered.value.slice((state.page-1)*pageSize, state.page*pageSize))
-watch(() => [state.query, state.status], () => { state.page = 1 })
+const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length/state.pageSize)))
+const offset = computed(() => (state.page-1)*state.pageSize)
+const rows = computed(() => filtered.value.slice(offset.value, offset.value+state.pageSize))
+watch(() => [state.query, state.status, state.pageSize], () => { state.page = 1 })
 watch(pages, n => { state.page = Math.min(state.page, n) }, {immediate:true})
 onBeforeUnmount(() => {
   if (!selected.value) lists.set(key, {...state, scroll:window.scrollY})
@@ -83,11 +86,12 @@ onMounted(() => {
           </tr>
         </tbody>
       </table>
-      <footer class="resource-pager">
-        <span>共 {{ filtered.length }} 项</span>
+      <footer class="resource-pager table-pager">
+        <span aria-live="polite"><template v-if="rows.length">第 {{ offset+1 }}–{{ offset+rows.length }} 项，</template>共 {{ filtered.length }} 项</span>
+        <label>每页<select v-model.number="state.pageSize" aria-label="每页条数"><option v-for="n in pageSizes" :key="n" :value="n">{{ n }}</option></select></label>
         <time v-if="observed" :datetime="observed" :title="observed">更新于 {{ new Date(observed).toLocaleTimeString('zh-CN') }}</time>
         <button :disabled="state.page <= 1" title="上一页" aria-label="上一页" @click="state.page--"><ChevronLeft :size="16" /></button>
-        <b>{{ state.page }}<template v-if="pages > 1"> / {{ pages }}</template></b>
+        <b>{{ state.page }} / {{ pages }}</b>
         <button :disabled="state.page >= pages" title="下一页" aria-label="下一页" @click="state.page++"><ChevronRight :size="16" /></button>
       </footer>
     </template>

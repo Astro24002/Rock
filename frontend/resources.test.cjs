@@ -358,7 +358,7 @@ test('manifest editor checks target, invalidates a changed plan and hides writes
   assert.deepEqual(writes,['dev','dev','dev','qa'].map(ns=>`/v1/teams/a/resources/namespaces/${ns}/preflight`))
   assert.deepEqual(errors,[])
   await page.goto('/runtime/resources?team=b&kind=deployments&create=1')
-  await page.locator('.resource-heading h1').filter({hasText:'Deployments'}).waitFor()
+  await page.locator('.resource-heading h2').filter({hasText:'Deployments'}).waitFor()
   assert.equal(await page.locator('.resource-add,.resource-create').count(),0)
 })
 
@@ -622,7 +622,7 @@ test('editing stays on Details, submits only changed fields and requires a reloa
   assert.equal(posts[1].acknowledge_overwrite,undefined)
   assert.deepEqual(posts[2],{resourceVersion:'10',changes:[{section:'port:0',values:{targetPort:'8082'}}],plan_id:'plan-2',acknowledge_overwrite:true})
   await open('b')
-  await page.locator('.workload-detail h1').waitFor()
+  await page.locator('.resource-title h2').waitFor()
   assert.equal(await button('修改配置').count(),0)
 })
 
@@ -998,7 +998,7 @@ test('wide workload lists keep one line and use the deployment selector and regu
   }
   for (const p of pods) p.wide = wide('NAME|READY|STATUS|RESTARTS|AGE|IP|NODE|NOMINATED NODE|READINESS GATES',
     [p.name,`${p.ready}/${p.desired}`,p.reason||p.status,p.restarts,'20m',p.pod_ip,p.node,'<none>','<none>'])
-  await page.route('**/*', route => {
+  const serveWorkloads = route => {
     const path = new URL(route.request().url()).pathname
     const data = data => route.fulfill({json:{data}})
     if (path === '/v1/me') return data({id:'tester',display_name:'Alex Chen',native_resources:true})
@@ -1008,6 +1008,15 @@ test('wide workload lists keep one line and use the deployment selector and regu
     if (path.endsWith('/pods')) return data({items:pods,observed_at})
     if (path.startsWith('/v1/') || path.endsWith('z')) return data([])
     return assets(route,path)
+  }
+  await page.route('**/*',serveWorkloads)
+  const layout = p => p.evaluate(async () => {
+    await document.fonts.ready
+    return ['#sidebar','.resource-nav','.resource-heading .button','.workload-wide tbody tr'].map(selector => {
+      const node = document.querySelector(selector)
+      const {x,y,width,height} = node.getBoundingClientRect()
+      return [x,y,width,height,getComputedStyle(node).fontSize]
+    })
   })
   for (const kind of ['pods','deployments']) {
     await page.goto(`/runtime/resources?team=a&kind=${kind}&namespace=dev`)
@@ -1021,15 +1030,51 @@ test('wide workload lists keep one line and use the deployment selector and regu
         ['sky-api','2/3','3','2','20m','api,proxy',image+',proxy:1',deployment.selector])
       assert.equal(await table.locator('tbody tr:last-child td:nth-child(7)').getAttribute('title'),deployments[1].containers[0].image)
     }
-    for (const width of [1100,1280,1440,1920]) {
-      await page.setViewportSize({width,height:900})
+    for (const [width,height] of [[1920,1080],[2560,1440],[3840,2160]]) {
+      await page.setViewportSize({width,height})
+      const title=await page.getByRole('heading',{level:1,name:'资源管理',exact:true}).boundingBox()
+      const surface=page.locator('.resource-workspace > .work-surface')
+      const frame=await surface.boundingBox()
+      const directory=await surface.locator('.resource-nav').boundingBox()
+      const content=await surface.locator('.resource-content').boundingBox()
+      assert.equal(title.x,240)
+      assert.equal(title.y,88)
+      assert.equal(frame.x,title.x)
+      assert.equal(frame.y-title.y-title.height,16)
+      assert.equal(width-frame.x-frame.width,32)
+      assert.equal(directory.width,196)
+      assert.equal(directory.x,frame.x+1)
+      assert.equal(directory.y,frame.y+1)
+      assert.equal(content.y,directory.y)
+      assert.equal(content.x,directory.x+directory.width)
+      assert.equal(content.x+content.width,frame.x+frame.width-1)
+      const pager=await surface.locator('.resource-pager').boundingBox()
+      assert.equal(Math.round(frame.y+frame.height),height-32)
+      assert.equal(Math.round(pager.y+pager.height),height-32-21)
+      assert.equal(await surface.locator('.resource-pager span').innerText(),'第 1–2 项，共 2 项')
+      assert.equal(await table.locator('tbody td').first().evaluate(el=>getComputedStyle(el).fontSize),'13px')
+      assert.ok(await page.locator('.resource-heading .button').evaluateAll(buttons=>buttons.every(el=>el.scrollWidth<=el.clientWidth)))
+      const trail=await page.locator('.topbar .breadcrumb').boundingBox()
+      assert.ok(trail.y>=0 && trail.y+trail.height<=64)
+      assert.ok(trail.x+trail.width<=(await page.locator('#global-search').boundingBox()).x)
+      if (kind==='pods' && width===1920) {
+        const hidpi = await browser.newPage({viewport:{width,height},deviceScaleFactor:2})
+        await hidpi.route('**/*',serveWorkloads)
+        await hidpi.goto(page.url())
+        await hidpi.locator('.list-pods tbody tr').first().waitFor()
+        assert.equal(await hidpi.evaluate(()=>devicePixelRatio),2)
+        assert.deepEqual(await layout(hidpi),await layout(page))
+        await hidpi.evaluate(()=>document.documentElement.style.fontSize='20px')
+        assert.equal(await hidpi.locator('.side-link').first().evaluate(el=>getComputedStyle(el).fontSize),'17.5px')
+        await hidpi.close()
+      }
       if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-${width}.png`})
       const bounds = await table.evaluate(el=>({width:el.offsetWidth, viewport:el.parentElement.clientWidth,
         columns:[...el.rows[0].cells].map(c=>c.offsetWidth), heights:[...el.tBodies[0].rows].map(r=>r.offsetHeight),
-        overflow:document.documentElement.scrollWidth-innerWidth}))
+        overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth}))
       assert.equal(bounds.overflow,0)
-      assert.ok(bounds.heights.every(h=>h<48),JSON.stringify(bounds))
-      if (width>=1280) assert.ok(bounds.width<=bounds.viewport+1,JSON.stringify(bounds))
+      assert.ok(bounds.heights.every(h=>Math.abs(h-44)<=1),JSON.stringify(bounds))
+      assert.ok(Math.abs(bounds.width-bounds.viewport)<=1,JSON.stringify(bounds))
       if (kind==='pods') assert.ok(bounds.columns[2]<160 && bounds.columns[0]>bounds.columns[2],JSON.stringify(bounds))
     }
     if (kind==='deployments') {
@@ -1090,8 +1135,12 @@ test('standalone resource details preserve scoped lists and link controllers to 
   const search = page.getByLabel('搜索资源')
   await search.fill('sky')
   await page.getByRole('button',{name:/未就绪/}).click()
+  await page.getByLabel('每页条数').selectOption('10')
+  assert.match(await page.locator('.resource-pager span').innerText(),/^第 1–10 项/)
+  await page.getByLabel('每页条数').selectOption('20')
   await click('下一页')
   const row = page.getByRole('button',{name:'sky-api-38',exact:true})
+  assert.match(await page.locator('.resource-pager span').innerText(),/^第 21–40 项/)
   await row.scrollIntoViewIfNeeded()
   const scroll = await page.evaluate(() => scrollY)
   assert.ok(scroll > 0)
@@ -1146,11 +1195,12 @@ test('standalone resource details preserve scoped lists and link controllers to 
   const detail = page.locator('.workload-detail')
   await detail.evaluate(async root => {
     await document.fonts.ready
-    for (const [selector, family] of [['.resource-section-toggle','Open Sans'], ['dt [lang=en]','JetBrains Mono'], ['dd','JetBrains Mono'], ['.kube-value','JetBrains Mono']]) {
+    for (const [selector, family] of [['.resource-section-toggle','Inter'], ['dt [lang=en]','JetBrains Mono'], ['dd','JetBrains Mono'], ['.kube-value','JetBrains Mono']]) {
       const first = getComputedStyle(root.querySelector(selector)).fontFamily.split(',')[0].replaceAll('"','')
       if (first !== family || !(await document.fonts.load(`14px "${family}"`, 'Il1')).length) throw new Error(`${selector} requires ${family}`)
     }
   })
+  assert.equal(await detail.evaluate(async () => (await document.fonts.load('600 14px "Rock Sans"', '状态'))[0]?.weight), '100 900')
   assert.deepEqual((await detail.locator('.probe-list td').allTextContents()).slice(2,5), ['0s','10s','3s'])
   assert.equal(await detail.locator('.resource-section-toggle:not([aria-expanded=true])').count(),0)
   const status = detail.getByRole('button',{name:/^Status（状态）/})
@@ -1215,6 +1265,24 @@ test('standalone resource details preserve scoped lists and link controllers to 
   await page.getByText('log api').waitFor()
   assert.deepEqual(logs,['migrate','api'])
   await parent('sky-api-38').waitFor()
+  const originalViewport=page.viewportSize()
+  const labels=['#account-display-name','#team-switch-name','.resource-switch-trigger[aria-current] span']
+  const originalLabels=await page.evaluate(selectors=>selectors.map(selector=>document.querySelector(selector).textContent),labels)
+  const setLabels=values=>page.evaluate(([selectors,values])=>selectors.forEach((s,i)=>{document.querySelector(s).textContent=values[i]}),[labels,values])
+  await setLabels(['用户'.repeat(16),'研发'.repeat(16),'sky-api-'.repeat(26)])
+  for(const width of [960,1201,1280,1440,1920]){
+    await page.setViewportSize({width,height:900})
+    assert.equal(await page.locator('#global-search').isVisible(),false)
+    assert.ok(await trail.evaluate(el=>el.scrollWidth<=el.clientWidth+1),`resource trail overflow at ${width}`)
+    const last=await trail.locator('.resource-switch-trigger').last().boundingBox()
+    assert.ok(last.x+last.width<=(await page.locator('#account-menu').boundingBox()).x)
+  }
+  await page.click('#account-menu-toggle')
+  await page.locator('#identity-link').click({trial:true})
+  await page.click('#account-menu-toggle')
+  await setLabels(originalLabels)
+  await page.locator('#global-search').waitFor()
+  await page.setViewportSize(originalViewport)
   await trail.getByRole('button',{name:/切换 Pod/}).click()
   await trail.getByRole('button',{name:sibling.name}).waitFor()
   assert.equal(await trail.getByText(unrelated.name).count(),0)
@@ -1235,7 +1303,7 @@ test('standalone resource details preserve scoped lists and link controllers to 
   await click('sky-api-0')
   await page.waitForURL(/resource_uid=deploy-0/)
   await page.reload()
-  await page.locator('.workload-detail h1').filter({hasText:'sky-api-0'}).waitFor()
+  await page.locator('.resource-title h2').filter({hasText:'sky-api-0'}).waitFor()
   await click('查看异常 Pod')
   await page.waitForURL(/pod_uid=pod-1/)
   await page.reload()
@@ -1411,14 +1479,14 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   assert.deepEqual(await page.locator('.resource-nav h2').allTextContents(), ['工作负载','网络','配置','存储','诊断'])
   assert.deepEqual(await page.locator('.resource-nav button').evaluateAll(nodes => nodes.map(n => n.ariaLabel)),
     ['概览','资源全景图','Pods','Deployments','StatefulSets','DaemonSets','Jobs','CronJobs','Services','Ingresses','ConfigMaps','Secrets','PersistentVolumeClaims','Events'])
-  for (const [width,height] of [[1280,720],[1366,768],[1440,900],[1920,1080]]) {
+  for (const [width,height] of [[1920,1080],[2560,1440],[3840,2160]]) {
     await page.setViewportSize({width,height})
     for (const expanded of [true,false]) {
       assert.equal(await page.getAttribute('#nav-collapse','aria-expanded'), String(expanded))
       assert.ok(await page.evaluate(() => {
         const rect = sel => document.querySelector(sel).getBoundingClientRect()
         return rect('#sidebar').right <= rect('.resource-nav').left && rect('.resource-nav').right <= rect('.resource-content').left &&
-          rect('[data-kind="events"]').bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth
+          rect('[data-kind="events"]').bottom <= innerHeight && document.documentElement.scrollWidth <= document.documentElement.clientWidth
       }), `${width} / ${expanded}`)
       await page.click('#nav-collapse')
     }
@@ -1529,6 +1597,15 @@ test('native workspace uses scoped lists, event UIDs and observed delivery links
   await page.getByLabel('放大日志').click()
   await page.getByRole('dialog',{name:'Pod 日志'}).waitFor()
   assert.ok(await pre.evaluate(el => el.clientHeight>innerHeight*0.72 && el.scrollTop===0))
+  const initialViewport = page.viewportSize()
+  for (const width of [1920,2560,3840]) {
+    const height = width*9/16
+    await page.setViewportSize({width,height})
+    const dialog = await page.locator('.log-dialog').boundingBox()
+    assert.ok(Math.abs(dialog.width-width*0.98)<1 && Math.abs(dialog.height-height*0.98)<1)
+    assert.ok(dialog.x>0 && dialog.y>0 && dialog.x+dialog.width<width && dialog.y+dialog.height<height)
+  }
+  await page.setViewportSize(initialViewport)
   await resume.click()
   await pre.filter({hasText:logs}).waitFor()
   await shot('logs')

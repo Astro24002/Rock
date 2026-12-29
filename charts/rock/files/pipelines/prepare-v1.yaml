@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: rock-prepare-v1
+  annotations: {rock.dev/kind: component, rock.dev/version: '1'}
+spec:
+  templates:
+    - name: prepare
+      inputs:
+        parameters: [{name: helper}, {name: project}]
+      outputs:
+        parameters:
+          - name: digest
+            valueFrom: {path: /source/context.sha256}
+      metadata:
+        labels:
+          rock.dev/step: build
+          rock.dev/project-id: '{{inputs.parameters.project}}'
+      volumes:
+        - name: transfer
+          secret: {secretName: '{{workflow.name}}-context'}
+      container:
+        image: '{{inputs.parameters.helper}}'
+        command: [/rock-server, ci-prepare]
+        securityContext: {runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts:
+          - {name: source, mountPath: /source}
+          - {name: transfer, mountPath: /transfer, readOnly: true}

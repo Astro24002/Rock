@@ -118,7 +118,7 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
   await button(workspace ? 'Deployments' : 'Deployment').click()
   await button('rock-fault').click()
   await detail.waitFor()
-  const standalone = await detail.locator('h1').count()
+  const standalone = await detail.locator('.resource-title').count()
   if (workspace) {
     if (standalone) {
       await detail.getByRole('table', {name:'关联 Pods'}).getByRole('button',{name:pod.name, exact:true}).click()
@@ -158,7 +158,7 @@ async function diagnose(page, get, ns, pod, deployment, replica, workspace) {
       await detail.getByLabel('查看 demo 日志').click()
       await detail.locator('pre').filter({hasText:marker}).waitFor()
       await page.goBack()
-      await detail.locator('h1').filter({hasText:'rock-fault'}).waitFor()
+      await detail.locator('.resource-title').filter({hasText:'rock-fault'}).waitFor()
     } else await button('查看关联应用').click()
     await detail.locator('.resource-delivery').getByText(/暂无可确认/).waitFor()
   }
@@ -410,7 +410,7 @@ export async function checkResources(page, me, origin, team, ns) {
     await page.getByRole('button', {name:workspace ? 'Deployments' : 'Deployment', exact:true}).click()
     await page.getByRole('button', {name:'external-demo'}).click()
     await page.locator('.workload-detail').getByText(/^example\.invalid\/demo(:v1)?$/).first().waitFor()
-    const standalone = await page.locator('.workload-detail h1').count()
+    const standalone = await page.locator('.workload-detail .resource-title').count()
     if (standalone) {
       const link=page.locator('.breadcrumb').getByRole('link',{name:'Deployments',exact:true})
       if (await link.count()) await link.click()
@@ -456,7 +456,7 @@ export async function checkResources(page, me, origin, team, ns) {
         if (process.env.ROCK_DRILL_SCREENSHOTS) await page.screenshot({path:`${process.env.ROCK_DRILL_SCREENSHOTS}/${kind}-list.png`})
       }
       await page.getByRole('button', {name, exact:true}).click()
-      if (standalone) await page.locator('.workload-detail h1').filter({hasText:name}).waitFor()
+      if (standalone) await page.locator('.workload-detail .resource-title').filter({hasText:name}).waitFor()
       else await page.getByRole('button', {name, exact:true, expanded:true}).waitFor()
       if (configData && kind==='configmaps') await page.getByText('private-drill-config-value',{exact:true}).waitFor()
       if (configData && kind==='secrets') {
@@ -527,7 +527,7 @@ export async function checkResources(page, me, origin, team, ns) {
         await dialog.getByRole('button',{name:'确认保存'}).click()
         await dialog.waitFor({state:'hidden'})
         await page.getByRole('button',{name:'修改配置'}).waitFor()
-        await page.locator('.workload-detail h1').filter({hasText:name}).waitFor()
+        await page.locator('.workload-detail .resource-title').filter({hasText:name}).waitFor()
         console.log(`Edit: ${kind} preflight, compare and apply OK`)
       }
       if (process.env.ROCK_DRILL_HISTORY==='1' && ['configmaps','secrets'].includes(kind)) {

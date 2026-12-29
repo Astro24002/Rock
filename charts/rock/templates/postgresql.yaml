@@ -1,0 +1,29 @@
+{{- if .Values.postgresql.enabled }}
+{{- $pg := .Values.postgresql }}
+{{- $name := include "rock.postgresql.fullname" .Subcharts.postgresql }}
+{{- $claim := default (printf "data-%s-0" $name) $pg.persistence.existingClaim }}
+{{- if or (eq $claim (include "rock.sourceClaim" .)) (eq $pg.auth.existingSecret .Values.existingSecret) (eq $pg.auth.existingSecret .Values.objectStorage.existingSecret) }}
+  {{- fail "PostgreSQL requires a dedicated PVC and authentication Secret" }}
+{{- end }}
+{{- if .Values.minio.enabled }}
+  {{- $minio := include "rock.minio.fullname" .Subcharts.minio }}
+  {{- if or (eq $claim (default (printf "data-%s-0" $minio) .Values.minio.persistence.existingClaim)) (eq $pg.auth.existingSecret .Values.minio.auth.existingSecret) }}
+    {{- fail "MinIO and PostgreSQL must not share storage or credentials" }}
+  {{- end }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "rock.postgresql.labels" .Subcharts.postgresql | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "rock.postgresql.selectorLabels" .Subcharts.postgresql | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- include "rock.serverLabels" . | nindent 14 }}
+      ports: [{protocol: TCP, port: 5432}]
+{{- end }}

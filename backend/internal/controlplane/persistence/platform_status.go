@@ -48,10 +48,17 @@ func (r *Repository) PlatformActions(ctx context.Context, actor uuid.UUID, now t
 
 func (r *Repository) runtimeCounts(ctx context.Context, now time.Time) (*int64, *int64) {
 	// Stream only health fields; don't materialize instance lists or old generations.
-	rows, err := r.db.WithContext(ctx).Raw(`SELECT JSON_EXTRACT(o.sample,'$.health'), JSON_EXTRACT(o.sample,'$.last_success_at')
+	query := `SELECT JSON_EXTRACT(o.sample,'$.health'), JSON_EXTRACT(o.sample,'$.last_success_at')
 		FROM application_bindings b JOIN deployments d ON d.binding_id=b.id AND d.team_id=b.team_id AND d.generation=b.generation
 		LEFT JOIN runtime_observations o ON o.binding_id=b.id AND o.team_id=b.team_id AND o.generation=b.generation
-			AND o.failures=0 AND JSON_EXTRACT(o.sample,'$.error') IS NULL`).Rows()
+			AND o.failures=0 AND JSON_EXTRACT(o.sample,'$.error') IS NULL`
+	if r.db.Dialector.Name() == "postgres" {
+		query = `SELECT o.sample->>'health', o.sample->>'last_success_at'
+			FROM application_bindings b JOIN deployments d ON d.binding_id=b.id AND d.team_id=b.team_id AND d.generation=b.generation
+			LEFT JOIN runtime_observations o ON o.binding_id=b.id AND o.team_id=b.team_id AND o.generation=b.generation
+			AND o.failures=0 AND o.sample->'error' IS NULL`
+	}
+	rows, err := r.db.WithContext(ctx).Raw(query).Rows()
 	if err != nil {
 		return nil, nil
 	}
@@ -91,7 +98,7 @@ func (r *Repository) runtimeCounts(ctx context.Context, now time.Time) (*int64, 
 func (r *Repository) PlatformSchema(ctx context.Context) (int64, bool, error) {
 	var version int64
 	var dirty bool
-	err := r.db.WithContext(ctx).Raw(`SELECT MAX(version), MAX(dirty) FROM schema_migrations HAVING COUNT(*) = 1`).Row().Scan(&version, &dirty)
+	err := r.db.WithContext(ctx).Raw(`SELECT version, dirty FROM schema_migrations WHERE (SELECT COUNT(*) FROM schema_migrations) = 1`).Row().Scan(&version, &dirty)
 	if err != nil || version < 0 {
 		return 0, false, errors.New("schema unavailable")
 	}

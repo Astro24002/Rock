@@ -29,12 +29,14 @@ type ConfigureProjectCI struct {
 	Enabled         bool              `json:"enabled"`
 }
 type RunProjectCI struct {
-	Parameters        map[string]string `json:"parameters,omitempty"`
-	DefinitionVersion int               `json:"definition_version,omitempty"`
-	TeamID            uuid.UUID         `json:"team_id"`
-	ProjectID         uuid.UUID         `json:"project_id"`
-	Branch            string            `json:"branch"`
-	Commit            string            `json:"commit"`
+	BuildPlan         *projectci.PlanSelection     `json:"build_plan,omitempty"`
+	Dockerfile        *projectci.DockerfileRequest `json:"dockerfile,omitempty"`
+	Parameters        map[string]string            `json:"parameters,omitempty"`
+	DefinitionVersion int                          `json:"definition_version,omitempty"`
+	TeamID            uuid.UUID                    `json:"team_id"`
+	ProjectID         uuid.UUID                    `json:"project_id"`
+	Branch            string                       `json:"branch"`
+	Commit            string                       `json:"commit"`
 }
 type CancelProjectCI struct {
 	TeamID    uuid.UUID `json:"team_id"`
@@ -69,6 +71,9 @@ func prepareProjectCI(ctx context.Context, tx persistence.CommandStore, actor Ac
 	p, err := store.FindProject(ctx, projectID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (p.TeamID != teamID || p.Status != project.StatusActive)) {
 		return nil, p, false, expected(CodeProjectNotFound, ErrProjectNotFound)
+	}
+	if err == nil && p.SourceKind() != project.SourceGit {
+		return nil, p, false, ErrInvalidCommand
 	}
 	return store, p, admin, err
 }
@@ -146,6 +151,55 @@ func (s *Service) ConfigureProjectCI(ctx context.Context, actor Actor, key strin
 	})
 }
 
+type SaveBuildPlan struct {
+	projectci.PlanFields
+	TeamID          uuid.UUID `json:"team_id"`
+	ProjectID       uuid.UUID `json:"project_id"`
+	PlanID          uuid.UUID `json:"plan_id"`
+	ExpectedVersion int       `json:"expected_version"`
+}
+
+func (s *Service) SaveBuildPlan(ctx context.Context, actor Actor, key string, input SaveBuildPlan) (operation.Operation, error) {
+	if requireKey(key) != nil {
+		return operation.Operation{}, ErrIdempotencyKeyRequired
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if input.TeamID == uuid.Nil || !projectci.BuildEnabled(input.ProjectID) || !input.Valid() || input.ExpectedVersion < 0 || (input.PlanID == uuid.Nil) != (input.ExpectedVersion == 0) {
+		return operation.Operation{}, ErrInvalidCommand
+	}
+	if err := s.authorizeEnvironmentCommand(ctx, actor, input.TeamID); err != nil {
+		return operation.Operation{}, err
+	}
+	payload, hash, err := payloadAndHash(input)
+	if err != nil {
+		return operation.Operation{}, ErrInvalidCommand
+	}
+	now := s.clock.Now().UTC()
+	op := newOperation(actor, operation.TypeProjectCIConfigure, key, payload, hash, nil, nil, now)
+	var p project.Project
+	return s.store.RunCommand(ctx, op, func(tx persistence.CommandStore) error {
+		_, p, _, err = prepareProjectCI(ctx, tx, actor, input.TeamID, input.ProjectID, op.ID, now)
+		if err != nil {
+			return err
+		}
+		if actor.Scope.MembershipRole == nil || !actor.Scope.MembershipRole.CanDevelop() {
+			return authorization.ErrTeamDeveloperRequired
+		}
+		return nil
+	}, func(tx persistence.CommandStore) error {
+		store, ok := tx.(interface {
+			SaveBuildPlan(context.Context, project.Project, uuid.UUID, uuid.UUID, int, projectci.PlanFields, time.Time) error
+		})
+		if !ok {
+			return projectci.ErrNotConfigured
+		}
+		if err := store.SaveBuildPlan(ctx, p, input.PlanID, op.ID, input.ExpectedVersion, input.PlanFields, now); err != nil {
+			return err
+		}
+		return tx.UpdateOperationStatus(ctx, op.ID, operation.StatusSucceeded, "", now)
+	})
+}
+
 func (s *Service) RunProjectCI(ctx context.Context, actor Actor, key string, input RunProjectCI) (operation.Operation, error) {
 	if requireKey(key) != nil {
 		return operation.Operation{}, ErrIdempotencyKeyRequired
@@ -167,6 +221,36 @@ func (s *Service) RunProjectCI(ctx context.Context, actor Actor, key string, inp
 		store, p, _, err := prepareProjectCI(ctx, tx, actor, input.TeamID, input.ProjectID, op.ID, now)
 		if err != nil {
 			return err
+		}
+		if input.Dockerfile != nil || input.BuildPlan != nil {
+			if (input.Dockerfile != nil && input.BuildPlan != nil) || actor.Scope.MembershipRole == nil || !actor.Scope.MembershipRole.CanDevelop() || input.DefinitionVersion != 0 || len(input.Parameters) != 0 || !projectci.BuildEnabled(p.ID) {
+				return ErrInvalidCommand
+			}
+			resolved := input.Commit
+			if input.BuildPlan == nil || input.BuildPlan.SnapshotID == "" {
+				resolved, err = store.ResolveLocalRepositoryCommit(ctx, p, input.Branch, input.Commit)
+				if err != nil || resolved != input.Commit {
+					return expected("CI_COMMIT_NOT_SYNCED", projectci.ErrInvalid)
+				}
+			}
+			builder, ok := tx.(interface {
+				DockerfileConfig(context.Context, project.Project, uuid.UUID, string, projectci.DockerfileRequest) (projectci.Config, error)
+				PlanConfig(context.Context, project.Project, uuid.UUID, string, string, projectci.PlanSelection) (projectci.Config, error)
+			})
+			if !ok {
+				return projectci.ErrNotConfigured
+			}
+			var cfg projectci.Config
+			if input.BuildPlan != nil {
+				cfg, err = builder.PlanConfig(ctx, p, op.ID, input.Branch, resolved, *input.BuildPlan)
+			} else {
+				cfg, err = builder.DockerfileConfig(ctx, p, op.ID, resolved, *input.Dockerfile)
+			}
+			if err != nil {
+				return err
+			}
+			run = projectci.Run{ID: op.ID, TeamID: p.TeamID, ProjectID: p.ID, RequestedBy: actor.UserID, RepositoryURL: p.RepositoryURL, Branch: input.Branch, Commit: resolved, Configuration: cfg, WorkflowName: projectci.WorkflowName(op.ID), CreatedAt: now, UpdatedAt: now, Result: projectci.Result{Status: "pending", Steps: []projectci.Step{}}}
+			return nil
 		}
 		config, err := store.FindProjectCIConfig(ctx, p.ID)
 		if err != nil {

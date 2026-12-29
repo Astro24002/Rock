@@ -76,6 +76,45 @@ func (r *historyRecorder) ReadHistory(_ context.Context, _ Grant, _, _ string, _
 	return HistoryResult{Versions: r.rows[1:]}, nil
 }
 
+func TestHistoryEmptyMetadataList(t *testing.T) {
+	const header = `{"apiVersion":"meta.k8s.io/v1","kind":"PartialObjectMetadataList","metadata":{"resourceVersion":"42"}`
+	for _, tc := range []struct {
+		name, kind, response string
+		ok                   bool
+	}{
+		{"empty pods", "pods", header + `,"items":null}`, true},
+		{"empty secrets", "secrets", header + `,"items":null}`, true},
+		{"omitted", "pods", header + `}`, false},
+		{"ordinary list", "configmaps", header + `,"items":null}`, false},
+		{"missing version", "pods", `{"kind":"PartialObjectMetadataList","apiVersion":"meta.k8s.io/v1","items":null}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := testAPIReader(t, func(w http.ResponseWriter, req *http.Request) {
+				switch {
+				case req.URL.Path == nsPath:
+					io.WriteString(w, activeNS)
+				case req.URL.Query().Get("watch") == "true":
+					assert.Equal(t, "42", req.URL.Query().Get("resourceVersion"))
+				default:
+					io.WriteString(w, tc.response)
+				}
+			})
+			store := &historyRecorder{}
+			w := historyStream{History: &History{Store: store, Reader: r}, grant: Grant{Namespace: "dev", Team: testTeam, UID: uuid.MustParse(nsUID)}, kind: tc.kind, path: nsPath + "/" + tc.kind}
+			err := w.cycle(t.Context())
+			if tc.ok {
+				require.NoError(t, err)
+				require.NotNil(t, store.seen)
+				require.Empty(t, store.seen)
+				require.Equal(t, "42", w.rv)
+			} else {
+				require.ErrorIs(t, err, ErrChanged)
+				require.Nil(t, store.seen)
+			}
+		})
+	}
+}
+
 func TestHistoryWatch(t *testing.T) {
 	g := Grant{Namespace: "dev", Team: testTeam, UID: uuid.MustParse(nsUID)}
 	obj := func(rv, value string) string {

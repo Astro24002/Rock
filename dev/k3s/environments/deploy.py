@@ -93,19 +93,19 @@ def smoke(ns, version, base=None):
     assets = set()
     pages = ['/login', '/workbench', '/runtime', '/projects']
     private = ['/v1/me']
-    if version.startswith('0.5.') or version == '0.6.0-dev.1':
+    schema = r5_schema(version)
+    if schema is not None:
         pages.extend(['/admin/environment-types', '/admin/reclaims', '/runtime/resources'])
         private.append('/v1/admin/environment-types')
         if version != '0.5.0-rc.1':
             pages.append('/admin/namespaces')
             private.append('/v1/admin/namespaces')
-        schema = r5_schema(version)
-        if schema in (66, 67, 68, 69):
+        if schema >= 66:
             pages.append('/admin/registries')
             private.append('/v1/admin/platform-registries')
         if schema == 66:
             pages.append('/admin/artifacts')
-        if version in ('0.5.0-rc.4', '0.5.0', '0.6.0-dev.1'):
+        if version in ('0.5.0-rc.4', '0.5.0', '0.6.0-dev.1', '0.6.0-dev.2', '0.6.0-dev.3', '0.6.0-rc.1'):
             pages.extend(['/admin/settings', '/admin/settings/security',
                           '/admin/settings/retention', '/admin/settings/integrations'])
             private.append('/v1/admin/settings/security')
@@ -136,6 +136,10 @@ def smoke(ns, version, base=None):
 
 
 def r5_schema(version):
+    if version in ('0.6.0-dev.3', '0.6.0-rc.1'):
+        return 72
+    if version == '0.6.0-dev.2':
+        return 71
     if version == '0.6.0-dev.1':
         return 69  # Source contracts only, still uses the RC.4 database.
     if not re.fullmatch(r'0\.5\.\d+(-(dev|rc)\.[1-9]\d*)?', version):
@@ -169,7 +173,7 @@ def chart_settings(ns, row, chart, expected_version=None):
         values = json.loads(output('helm', '-n', ns, 'get', 'values', 'rock', '--revision',
                                    str(row['revision']), '-o', 'json')) or {}
     approval = os.environ.get('ROCK_R5_PREFLIGHT', '')
-    if schema in (64, 65, 66, 67, 68, 69):
+    if schema >= 64:
         if approval:
             check(0 <= time.time() - int(os.environ.get('ROCK_R5_CHECKED_AT', '0')) < 1800,
                   'Expired R5 preflight; review and resubmit')
@@ -179,6 +183,8 @@ def chart_settings(ns, row, chart, expected_version=None):
             check(approval == f'{ns}:fresh', 'R5 needs an empty-volume check via run.sh')
         else:
             check(row['status'] == 'deployed', 'Inspect failed/pending release and DB before R5 retry')
+            check(not values.get('sourceSnapshots', {}).get('enabled'),
+                  'Review sourceSnapshots before reset; upgrade with the matching source claim')
             check(not values.get('serviceAccountName') and not values.get('serviceAccount') and
                   not values.get('headlamp') and not values.get('rbac', {}).get('create'),
                   'Review custom SA, RBAC or Headlamp before R5 reset')
@@ -199,7 +205,7 @@ def chart_settings(ns, row, chart, expected_version=None):
         return ['--set', f'localAcceptanceSchema={schema}']
 
     check((not approval or (not row and approval == f'{ns}:fresh')) and 'localAcceptanceSchema' not in values and
-          not (row and row['app_version'].startswith('0.5.')), 'Refusing stale R5 approval or downgrade')
+          not (row and r5_schema(row['app_version']) is not None), 'Refusing stale R5 approval or downgrade')
     if schema < 55:
         return ['--set', 'resourcePolicyConfigMap=rock-resources']
     if values.get('resourcePolicyConfigMap') and not (

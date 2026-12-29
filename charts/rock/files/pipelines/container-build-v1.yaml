@@ -1,0 +1,62 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: rock-container-build-v1
+  annotations: {rock.dev/kind: pipeline-template, rock.dev/version: '1'}
+spec:
+  entrypoint: pipeline
+  serviceAccountName: rock-workflow-executor
+  executor: {serviceAccountName: rock-workflow-executor}
+  automountServiceAccountToken: false
+  activeDeadlineSeconds: 1200
+  ttlStrategy: {secondsAfterCompletion: 3600}
+  volumeClaimGC: {strategy: OnWorkflowCompletion}
+  volumeClaimTemplates:
+    - metadata: {name: source}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 128Mi}}}
+    - metadata: {name: output}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 2Gi}}}
+  arguments:
+    parameters:
+      - {name: commit}
+      - {name: branch}
+      - {name: repository}
+      - {name: run_id}
+      - {name: target}
+      - {name: tree}
+      - {name: project}
+      - {name: helper}
+      - {name: builder}
+      - {name: registry}
+  templates:
+    - name: pipeline
+      dag:
+        tasks:
+          - name: prepare
+            templateRef: {name: rock-prepare-v1, template: prepare}
+            arguments:
+              parameters:
+                - {name: helper, value: '{{workflow.parameters.helper}}'}
+                - {name: project, value: '{{workflow.parameters.project}}'}
+          - name: check
+            dependencies: [prepare]
+            templateRef: {name: rock-check-v1, template: check}
+            arguments:
+              parameters:
+                - {name: helper, value: '{{workflow.parameters.helper}}'}
+                - {name: digest, value: '{{tasks.prepare.outputs.parameters.digest}}'}
+          - name: build
+            dependencies: [check]
+            templateRef: {name: rock-build-v1, template: build}
+            arguments:
+              parameters:
+                - {name: builder, value: '{{workflow.parameters.builder}}'}
+                - {name: digest, value: '{{tasks.check.outputs.parameters.digest}}'}
+          - name: publish
+            dependencies: [build]
+            templateRef: {name: rock-publish-v1, template: publish}
+            arguments:
+              parameters:
+                - {name: helper, value: '{{workflow.parameters.helper}}'}
+                - {name: registry, value: '{{workflow.parameters.registry}}'}
+                - {name: target, value: '{{workflow.parameters.target}}'}

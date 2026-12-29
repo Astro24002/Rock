@@ -1,0 +1,9 @@
+apiVersion: v2
+name: minio
+type: application
+version: 0.1.0
+appVersion: RELEASE.2025-10-15T17-29-55Z
+description: Rock-maintained standalone MinIO storage for a single Rock installation
+home: https://github.com/Astro24002/Rock
+sources:
+  - https://github.com/minio/minio

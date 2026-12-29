@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -86,7 +87,36 @@ func (r *Repository) ProjectOrigins(ctx context.Context, q artifact.Query) (arti
 	if q.ProjectID == uuid.Nil {
 		return artifact.Detail{}, projectci.ErrInvalid
 	}
-	return r.originPage(ctx, q, artifact.Detail{Origins: []artifact.Origin{}})
+	page, err := r.originPage(ctx, q, artifact.Detail{Origins: []artifact.Origin{}})
+	if err != nil || len(page.Origins) == 0 {
+		return page, err
+	}
+	// A template can serve several pipelines. Resolve their names from the
+	// original run, never from the current plan or the container directory.
+	ids := make([]string, 0, len(page.Origins))
+	for _, origin := range page.Origins {
+		ids = append(ids, origin.RunID)
+	}
+	var rows []projectCIRunRow
+	if err = r.db.WithContext(ctx).Select("id", "configuration").
+		Where("team_id = ? AND project_id = ? AND id IN ?", q.TeamID.String(), q.ProjectID.String(), ids).
+		Find(&rows).Error; err != nil {
+		return artifact.Detail{}, err
+	}
+	builds := make(map[string]*projectci.DockerfileBuild, len(rows))
+	for _, row := range rows {
+		var config projectci.Config
+		if json.Unmarshal(row.Configuration, &config) == nil && config.Dockerfile != nil && config.Dockerfile.PlanID != "" {
+			builds[row.ID] = config.Dockerfile
+		}
+	}
+	for i := range page.Origins {
+		o := &page.Origins[i]
+		if build := builds[o.RunID]; build != nil {
+			o.PlanName, o.PlanVersion = build.PlanName, build.PlanVersion
+		}
+	}
+	return page, nil
 }
 
 func (r *Repository) originPage(ctx context.Context, q artifact.Query, page artifact.Detail) (artifact.Detail, error) {
@@ -99,7 +129,9 @@ func (r *Repository) originPage(ctx context.Context, q artifact.Query, page arti
 	if err != nil {
 		return page, err
 	}
-	if err = rows.Select("artifact_origins.*, (SELECT p.name FROM projects p WHERE p.team_id=artifact_origins.team_id AND p.id=artifact_origins.project_id) AS project_name").Find(&page.Origins).Error; err != nil {
+	if err = rows.Select(`artifact_origins.*,
+		(SELECT p.name FROM projects p WHERE p.team_id=artifact_origins.team_id AND p.id=artifact_origins.project_id) AS project_name,
+		(SELECT a.digest FROM artifacts a WHERE a.team_id=artifact_origins.team_id AND a.id=artifact_origins.artifact_id) AS digest`).Find(&page.Origins).Error; err != nil {
 		return page, err
 	}
 	if len(page.Origins) > q.Limit {

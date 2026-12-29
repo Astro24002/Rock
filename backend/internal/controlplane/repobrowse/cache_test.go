@@ -77,6 +77,40 @@ func advanceRemote(t *testing.T, root string) {
 	gitCommand(t, filepath.Join(root, "source"), "push", filepath.Join(root, "private.git"), "main")
 }
 
+func TestRemoteDefaultChangesWhileMainStillExists(t *testing.T) {
+	s, source, root, _ := browserFixture(t)
+	store := &testLocalStore{testSource: source}
+	s.source = store
+	ctx := context.Background()
+	actor, team, id := uuid.New(), source.access.Project.TeamID, source.access.Project.ID
+	initial, err := s.Read(ctx, actor, team, id, "", false)
+	require.NoError(t, err)
+	require.Equal(t, "main", initial.Branch)
+	repo := filepath.Join(root, "private.git")
+	gitCommand(t, repo, "branch", "dev", "main~1")
+	gitCommand(t, repo, "symbolic-ref", "HEAD", "refs/heads/dev")
+	fresh, err := s.Read(ctx, actor, team, id, "", true)
+	require.NoError(t, err)
+	require.Equal(t, "dev", fresh.DefaultBranch)
+	require.Equal(t, "dev", fresh.MainBranch)
+	require.Equal(t, "dev", fresh.Branch)
+	require.Equal(t, "dev", fresh.Branches[0].Name)
+	require.NotEqual(t, initial.Commit.SHA, fresh.Commit.SHA)
+	// Simulate a pre-fix persisted cache, with no working network transport.
+	store.value.Overview.MainBranch = "main"
+	store.value.Overview.sortBranches()
+	restarted := New(store)
+	cached, err := restarted.Read(ctx, actor, team, id, "", false)
+	require.NoError(t, err)
+	require.Equal(t, "dev", cached.Branches[0].Name)
+	require.Equal(t, fresh.Commit.SHA, cached.Commit.SHA)
+	require.Equal(t, "main", store.value.Overview.Branches[0].Name)
+	explicit, err := restarted.Read(ctx, actor, team, id, "main", false)
+	require.NoError(t, err)
+	require.Equal(t, "dev", explicit.MainBranch)
+	require.Equal(t, initial.Commit.SHA, explicit.Commit.SHA)
+}
+
 func TestLocalReadsAndBranchSwitchesNeverContactGitUntilForced(t *testing.T) {
 	s, source, root, server := browserFixture(t)
 	store := &testLocalStore{testSource: source}

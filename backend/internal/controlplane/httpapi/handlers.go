@@ -73,6 +73,7 @@ type handlers struct {
 }
 
 type userDTO struct {
+	PlatformVersion  string `json:"platform_version,omitempty"`
 	NativeResources  bool   `json:"native_resources,omitempty"`
 	PlatformAdmin    bool   `json:"platform_admin"`
 	ID               string `json:"id"`
@@ -122,7 +123,9 @@ func (h handlers) me(c *gin.Context) {
 		writeError(c, 500, "INTERNAL_ERROR", "internal server error")
 		return
 	}
+	version, _ := platformBuild()["version"].(string)
 	writeSuccess(c, http.StatusOK, userDTO{
+		PlatformVersion: version,
 		NativeResources: h.nativeResources,
 		PlatformAdmin:   admin,
 		ID:              user.ID.String(), Email: user.Email, DisplayName: user.DisplayName, ResourceUsername: user.ResourceUsername, Status: string(user.Status),
@@ -259,6 +262,9 @@ func (h handlers) listProjects(c *gin.Context) {
 	for _, value := range values {
 		item := projectResponse(value)
 		item.Activity = activity[item.ID]
+		if item.Activity != nil && item.Activity.RepositoryDefault != "" {
+			item.DefaultBranch = item.Activity.RepositoryDefault
+		}
 		result = append(result, item)
 	}
 	writeSuccess(c, http.StatusOK, result)

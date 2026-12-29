@@ -229,7 +229,7 @@ func (r *Repository) ClaimModelCheck(ctx context.Context, now time.Time, lease t
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row outboxRow
 		q := tx.Where("event_type = ? AND aggregate_type = ?", outbox.EventModelCheckRequested, outbox.AggregateTypeModelCheck).Scopes(runtimeAvailable(now)).Order("created_at,id")
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}
 		if err := q.First(&row).Error; err != nil {
@@ -310,7 +310,7 @@ func (r *Repository) FinishModelCheck(ctx context.Context, c aimodel.Claim, resu
 func (r *Repository) writeModelCheck(ctx context.Context, c aimodel.Claim, phase string, result *aimodel.Result, code string, now time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := NewRepository(tx).modelCheckLease(ctx, c, now)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		var event outboxRow

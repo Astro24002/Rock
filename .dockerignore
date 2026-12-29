@@ -12,6 +12,7 @@
 !backend/cmd/controlplane*/**
 !backend/internal/**
 !backend/controlplane/migrations/*.sql
+!backend/controlplane/postgresql/*.sql
 backend/internal/controlplane/web/dist
 backend/internal/controlplane/httpapi/ci-review
 **/.env*

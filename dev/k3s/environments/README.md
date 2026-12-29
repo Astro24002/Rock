@@ -95,13 +95,16 @@ an old Workflow. If anything changes, stop and review again.
 
 ## Subsequent runs
 
-Schemas 64 through 69 use reviewed reset values without `headlamp`,
+Schemas 64 through 69, 71 and 72 use reviewed reset values without `headlamp`,
 `serviceAccountName` or `resourcePolicyConfigMap`. The runner requires a
 deployed R5 revision whose numeric `localAcceptanceSchema` Helm value matches
 the installed app version. It accepts the same schema or a forward upgrade
 and writes the target schema marker. Development versions `0.5.0-dev.3`,
 `0.5.0-dev.4`, `0.5.0-dev.5`, `0.5.0-dev.6` and `0.5.0-dev.7` use 65, 66, 67, 68 and 69 respectively.
 RC.1 and RC.2 use schema 64. RC.3, RC.4 and v0.5.0 use schema 69. Back up before crossing that boundary.
+Development `0.6.0-dev.1` uses 69, `0.6.0-dev.2` uses 71 and both `0.6.0-dev.3` and `0.6.0-rc.1` use 72. The reset runner
+rejects enabled source snapshots to avoid detaching a live claim. Review
+the [manual upgrade and restore steps](../../../charts/rock/README.md#开发版源码快照).
 A missing or inconsistent R5 marker, failed revision,
 unknown schema or downgrade blocks deployment. This marker is not a database
 inspection. Do not edit it to bypass a check.
@@ -119,10 +122,14 @@ keys, configuration, chart and image. Helm cannot restore deleted namespaces.
 
 For the disposable [Helm drill](../README.md#packaged-helm-release-drill) only, pass the verified
 baseline chart first and a higher-schema chart second. Set exactly one of
-`ROCK_DRILL_64_DIGEST`, `ROCK_DRILL_65_DIGEST`, `ROCK_DRILL_66_DIGEST` or `ROCK_DRILL_67_DIGEST`
+`ROCK_DRILL_64_DIGEST`, `ROCK_DRILL_65_DIGEST`, `ROCK_DRILL_66_DIGEST`, `ROCK_DRILL_67_DIGEST`,
+`ROCK_DRILL_68_DIGEST` or `ROCK_DRILL_69_DIGEST`
 to the matching baseline registry manifest digest and `ROCK_SERVER_DIGEST` to the distinct
 candidate digest. This path stops the old server before migration, checks the
 schema, grant indexes and operation replay, then cleans up without rollback.
+For the development upgrade use `ROCK_DRILL_69_DIGEST` for dev.1 and
+`ROCK_SERVER_DIGEST` for dev.2 with
+`bash dev/k3s/drill-helm.sh rock-0.6.0-dev.1.tgz rock-0.6.0-dev.2.tgz`.
 The separate `ROCK_DRILL_040_DIGEST` drill restores its schema 58 backup before
 starting the original server.
 

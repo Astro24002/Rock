@@ -1,0 +1,51 @@
+# Test fixture only. drill-storage.sh supplies the dedicated bucket and pinned shell image.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  name: transfer
+  labels: {workflows.argoproj.io/controller-instanceid: rock-ci}
+spec:
+  entrypoint: pipeline
+  activeDeadlineSeconds: 100
+  serviceAccountName: rock-workflow-executor
+  automountServiceAccountToken: false
+  executor: {serviceAccountName: rock-workflow-executor}
+  securityContext: {runAsUser: 65532, runAsNonRoot: true, fsGroup: 65532}
+  templates:
+    - name: pipeline
+      steps:
+        - - name: write
+            template: write
+        - - name: read
+            template: read
+            arguments:
+              artifacts:
+                - {name: input, from: '{{steps.write.outputs.artifacts.payload}}'}
+    - name: write
+      container:
+        image: example.invalid/disabled
+        command: [sh, -ec]
+        args: ['printf rock-transfer > /tmp/payload']
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+      outputs:
+        artifacts:
+          - name: payload
+            path: /tmp/payload
+            archive: {none: {}}
+            s3:
+              endpoint: rock-minio:9000
+              insecure: true
+              region: us-east-1
+              bucket: replace-me
+              key: runs/transfer/payload
+              accessKeySecret: {name: transfer-s3, key: access}
+              secretKeySecret: {name: transfer-s3, key: secret}
+    - name: read
+      inputs:
+        artifacts:
+          - {name: input, path: /tmp/input}
+      container:
+        image: example.invalid/disabled
+        command: [sh, -ec]
+        args: ['test "$(cat /tmp/input)" = rock-transfer']
+        securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}

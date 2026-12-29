@@ -201,8 +201,27 @@ func (r *Repository) FindProjectCIRun(ctx context.Context, id uuid.UUID) (projec
 	return mapProjectCIRun(row)
 }
 func (r *Repository) ListProjectCIRuns(ctx context.Context, teamID, projectID uuid.UUID) ([]projectci.Run, error) {
+	return r.FilteredProjectCIRuns(ctx, teamID, projectID, uuid.Nil, uuid.Nil)
+}
+
+func (r *Repository) FilteredProjectCIRuns(ctx context.Context, teamID, projectID, planID, batchID uuid.UUID) ([]projectci.Run, error) {
+	q := r.db.WithContext(ctx).Where("team_id = ? AND project_id = ?", teamID.String(), projectID.String())
+	// Filter the frozen configuration before limiting, even after a plan is renamed.
+	for key, id := range map[string]uuid.UUID{"plan_id": planID, "batch_id": batchID} {
+		if id == uuid.Nil {
+			continue
+		}
+		switch r.db.Dialector.Name() {
+		case "postgres":
+			q = q.Where("convert_from(configuration, 'UTF8')::json -> 'dockerfile' ->> ? = ?", key, id.String())
+		case "mysql":
+			q = q.Where("JSON_UNQUOTE(JSON_EXTRACT(configuration, ?)) = ?", "$.dockerfile."+key, id.String())
+		default:
+			q = q.Where("json_extract(CAST(configuration AS TEXT), ?) = ?", "$.dockerfile."+key, id.String())
+		}
+	}
 	var rows []projectCIRunRow
-	if err := r.db.WithContext(ctx).Where("team_id = ? AND project_id = ?", teamID.String(), projectID.String()).Order("created_at DESC, id DESC").Limit(50).Find(&rows).Error; err != nil {
+	if err := q.Order("created_at DESC, id DESC").Limit(50).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	values := make([]projectci.Run, 0, len(rows))
@@ -240,7 +259,7 @@ func (r *Repository) claimEvent(ctx context.Context, now time.Time, kind outbox.
 		var event outboxRow
 		query := tx.Where("event_type = ? AND aggregate_type = ?", kind, aggregate).Scopes(runtimeAvailable(now)).Order("available_at, created_at, id")
 		query = dispatchableEvents(query, kind)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}
 		result := query.Limit(1).Find(&event)
@@ -261,7 +280,7 @@ func (r *Repository) ObserveProjectCI(ctx context.Context, c projectci.Claim, re
 		var event outboxRow
 		query := tx.Where("id = ? AND aggregate_id = ? AND status = ? AND lease_token = ? AND lease_until >= ?", c.MessageID.String(), c.RunID.String(), outbox.StatusProcessing, c.Token.String(), now).
 			Where("event_type = ? AND aggregate_type = ? AND operation_id = ?", outbox.EventProjectCIRequested, outbox.AggregateTypeProjectCI, c.RunID.String())
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.First(&event).Error; err != nil {
@@ -319,6 +338,9 @@ func (s *ProjectCIStore) LoadProjectCIInput(ctx context.Context, id uuid.UUID) (
 			return in, projectci.ErrNoWork
 		}
 		in.Run.CancelRequested = false
+	}
+	if run.Configuration.Dockerfile != nil {
+		return in, nil
 	}
 	p, err := s.FindProject(ctx, run.ProjectID)
 	if err != nil || p.TeamID != run.TeamID || p.Status != project.StatusActive {

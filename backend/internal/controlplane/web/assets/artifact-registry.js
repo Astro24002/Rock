@@ -39,13 +39,19 @@
     dialog.showModal();
     $(config ? '#artifact-endpoint' : '#artifact-key').focus();
   }
+  let rows = [];
+  const pager = tablePager(showRows);
+  directory.parentElement.after(pager.bar);
+  function showRows() {
+    directory.tBodies[0].replaceChildren(...pager.slice(rows,activeTeam().team_id));
+  }
   function renderDirectory() {
+    clearInterval(healthTimer);
     const serial = revision;
     const teamID = activeTeam().team_id;
     const probes = [];
-    directory.tBodies[0].replaceChildren();
-    for (const config of teamRegistries) {
-      const row = directory.tBodies[0].insertRow();
+    rows = teamRegistries.map(config => {
+      const row = document.createElement('tr');
       for (const value of [config.registry_key, {image:'Container Registry（镜像仓库）',helm:'Helm Chart Registry',other:'其他'}[config.category], registryAddress(config), config.username || '匿名访问']) {
         const cell = row.insertCell();
         cell.textContent = value;
@@ -98,7 +104,9 @@
       edit.setAttribute('aria-label','编辑仓库 ' + config.registry_key);
       edit.addEventListener('click',()=>openEditor(config));
       row.insertCell().append(check, edit);
-    }
+      return row;
+    });
+    showRows();
     directory.hidden = !teamRegistries.length;
     $('#artifact-admin-status').textContent = teamRegistries.length ? '' : '当前团队暂无仓库。';
     $('#artifact-add').hidden = false;
@@ -118,6 +126,8 @@
     if (dialog.open) dialog.close();
     form.reset();
     teamRegistries = [];
+    rows = [];
+    pager.bar.hidden = true;
     directory.hidden = true;
     directory.tBodies[0].replaceChildren();
     $('#artifact-add').hidden = true;

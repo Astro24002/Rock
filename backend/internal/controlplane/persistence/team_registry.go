@@ -85,7 +85,7 @@ func (s *ProjectCIStore) SaveTeamRegistry(ctx context.Context, c projectci.TeamR
 			Updates(map[string]any{"registry_key": c.RegistryKey, "version": gorm.Expr("version + 1")}).Error
 	})
 	var duplicate *mysql.MySQLError
-	if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
 		return projectci.ErrConflict
 	}
 	return err

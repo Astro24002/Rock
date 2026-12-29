@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBranchTipsSortedByCommitTimeWithConfiguredMainFirst(t *testing.T) {
+func TestBranchTipsSortedByCommitTimeWithRemoteHeadFirst(t *testing.T) {
 	s, source, root, _ := browserFixture(t)
 	repo := filepath.Join(root, "private.git")
 	tree := gitCommand(t, repo, "rev-parse", "main^{tree}")
@@ -45,13 +45,13 @@ func TestBranchTipsSortedByCommitTimeWithConfiguredMainFirst(t *testing.T) {
 	file, err := s.Blob(ctx, actor, team, id, view.SnapshotID, "README.md")
 	require.NoError(t, err)
 	require.Equal(t, "Current committed version\n", file.Content)
-	// A configured main may differ from the remote HEAD, but must actually exist.
+	// The configured branch is only a fallback, even if it still exists.
 	source.access.Project.DefaultBranch = "a-oldest"
 	view, err = s.Inspect(ctx, actor, team, id, "")
 	require.NoError(t, err)
 	require.Equal(t, "main", view.DefaultBranch)
-	require.Equal(t, "a-oldest", view.MainBranch)
-	require.Equal(t, "a-oldest", view.Branches[0].Name)
+	require.Equal(t, "main", view.MainBranch)
+	require.Equal(t, "main", view.Branches[0].Name)
 	source.access.Project.DefaultBranch = "deleted"
 	view, err = s.Inspect(ctx, actor, team, id, "")
 	require.NoError(t, err)

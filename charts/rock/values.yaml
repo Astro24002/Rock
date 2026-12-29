@@ -14,6 +14,76 @@ imagePullSecrets: []
 existingSecret: rock-secret
 # Keep Rock stopped while importing a logical backup into a new bundled database.
 databaseRestore: false
+# Dedicated server-only storage. Helm keeps a generated claim on uninstall.
+sourceSnapshots:
+  enabled: false
+  existingClaim: "" # same namespace; overrides size
+  size: 5Gi
+## @section Object storage parameters
+## @param objectStorage.enabled Store source snapshots in a provisioned S3 bucket
+## @param objectStorage.endpoint External HTTPS origin; empty for bundled MinIO
+## @param objectStorage.region S3 signing region
+## @param objectStorage.bucket Dedicated bucket for this Rock installation
+## @param objectStorage.existingSecret Rock account Secret with access-key and secret-key
+objectStorage:
+  enabled: false
+  endpoint: ""
+  region: us-east-1
+  bucket: rock
+  existingSecret: ""
+
+## @section Temporary CI context transfers (independent of source snapshots)
+## @param pipelineTemplates.enabled Install the trusted project pipeline and components (requires Argo Workflows, snapshots and ciStorage)
+pipelineTemplates:
+  enabled: false
+
+## @param ciStorage.enabled Use S3 for Dockerfile build contexts instead of Secret chunks
+## @param ciStorage.endpoint External HTTPS origin; empty for bundled MinIO
+## @param ciStorage.region S3 signing region
+## @param ciStorage.bucket Dedicated bucket with expiry on runs/v1/
+## @param ciStorage.existingSecret Dedicated transfer account with access-key and secret-key
+ciStorage:
+  enabled: false
+  endpoint: ""
+  region: us-east-1
+  bucket: rock-ci
+  existingSecret: ""
+
+## @section Bundled MinIO parameters
+## @param minio.enabled Deploy Rock's standalone MinIO subchart
+## @param minio.image.registry Registry host of the reviewed image
+## @param minio.image.repository MinIO server repository
+## @param minio.image.digest Immutable image digest
+## @param minio.auth.existingSecret Separate administrator Secret (root-user and root-password)
+## @param minio.persistence.size Capacity of the dedicated data volume
+minio:
+  enabled: false
+  image:
+    registry: ""
+    repository: ""
+    digest: ""
+  auth:
+    existingSecret: ""
+  persistence:
+    size: 10Gi
+## @section PostgreSQL (development preview)
+## @param postgresql.enabled Bundle PostgreSQL 18; disable mariadb.enabled first
+## @param postgresql.auth.existingSecret Secret with postgres-password and password
+## @param postgresql.auth.username Application account, never postgres
+## @param postgresql.auth.database Dedicated Rock database
+## @param postgresql.persistence.size Size of the PostgreSQL data PVC
+postgresql:
+  enabled: false
+  auth:
+    existingSecret: rock-postgresql-auth
+    username: rock
+    database: rock
+  persistence:
+    size: 8Gi
+## @param externalDatabase.engine Engine for an external database (both subcharts disabled)
+externalDatabase:
+  engine: mariadb
+
 # Set enabled=false for an external database, including pre-0.3.1 upgrades.
 mariadb:
   enabled: true

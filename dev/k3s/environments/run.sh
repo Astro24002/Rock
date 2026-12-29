@@ -39,8 +39,8 @@ preflight() {
     [[ -n $candidate ]] || reject 'missing local chart version'
     if [[ -n $approval ]]; then
       [[ $approval == "$ns:$rev:$candidate:"* ]] || reject "expected approval for $ns:$rev:$candidate"
-    elif [[ $rev != fresh && $candidate == 0.5.* ]]; then
-      jq -e '.[0] | .status=="deployed" and (.app_version|startswith("0.5."))' <<<"$rows" >/dev/null ||
+    elif [[ $rev != fresh && ( $candidate == 0.5.* || $candidate == 0.6.0-dev.[12] ) ]]; then
+      jq -e '.[0] | .status=="deployed" and (.app_version|startswith("0.5.") or .=="0.6.0-dev.1" or .=="0.6.0-dev.2" or .=="0.6.0-dev.3")' <<<"$rows" >/dev/null ||
         reject "review existing release first; R5 approval required for $ns:$rev:$candidate"
     fi
   fi
@@ -67,7 +67,7 @@ preflight() {
     [[ $counts == $'58\t0\t0\t0\t0\t0\t1' ]] ||
       reject 'need clean schema 58, completed import/team review and no legacy grants, environments or targets'
     preflight_value=$approval
-  elif ! jq -e '.[0].app_version|startswith("0.5.")' <<<"$rows" >/dev/null; then
+  elif ! jq -e '.[0].app_version|startswith("0.5.") or .=="0.6.0-dev.1" or .=="0.6.0-dev.2" or .=="0.6.0-dev.3"' <<<"$rows" >/dev/null; then
     # Older staging RCs still use the historical deployment path. The runner
     # checks the selected public chart before allowing a schema transition.
     return 0

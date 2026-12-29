@@ -1,0 +1,137 @@
+# Development only. Uses the installed Argo v4.1.8 CRDs and local image mirror.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rock-ci-submitter}
+rules:
+- apiGroups: [argoproj.io]
+  resources: [workflows]
+  verbs: [get, create, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  verbs: [get, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rock-ci-submitter}
+subjects: [{kind: ServiceAccount, name: rock-server}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rock-ci-submitter}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rock-workflow-controller}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rock-workflow-executor}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: rock-workflow-executor.service-account-token
+  annotations: {kubernetes.io/service-account.name: rock-workflow-executor}
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rock-workflow-executor}
+rules:
+- apiGroups: [argoproj.io]
+  resources: [workflowtaskresults]
+  verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rock-workflow-executor}
+subjects: [{kind: ServiceAccount, name: rock-workflow-executor}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rock-workflow-executor}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rock-workflow-controller}
+rules:
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [get, create, update]
+- apiGroups: ['']
+  resources: [pods]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: ['']
+  resources: [configmaps, serviceaccounts]
+  verbs: [get, list, watch]
+- apiGroups: ['']
+  resources: [persistentvolumeclaims, persistentvolumeclaims/finalizers]
+  verbs: [create, get, update, delete]
+- apiGroups: ['']
+  resources: [events]
+  verbs: [create, patch]
+- apiGroups: ['']
+  resources: [secrets]
+  resourceNames: [rock-workflow-executor.service-account-token]
+  verbs: [get]
+- apiGroups: [argoproj.io]
+  resources: [workflows, workflows/finalizers, workflowtasksets, workflowtasksets/finalizers, workflowartifactgctasks, cronworkflows, cronworkflows/finalizers]
+  verbs: [get, list, watch, update, patch, delete, create]
+- apiGroups: [argoproj.io]
+  resources: [workflowtemplates, workflowtaskresults]
+  verbs: [get, list, watch]
+- apiGroups: [argoproj.io]
+  resources: [workflowtaskresults]
+  verbs: [deletecollection]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rock-workflow-controller}
+subjects: [{kind: ServiceAccount, name: rock-workflow-controller}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rock-workflow-controller}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: rock-workflow-controller}
+data:
+  instanceID: rock-ci
+  parallelism: '2'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rock-workflow-controller}
+spec:
+  selector: {matchLabels: {app: rock-workflow-controller}}
+  template:
+    metadata: {labels: {app: rock-workflow-controller}}
+    spec:
+      serviceAccountName: rock-workflow-controller
+      containers:
+      - name: controller
+        image: localhost:15002/rock-dev/workflow-controller@sha256:ed3832a996b047c2181a7363d27682e6b8ca7adfccbaf4e75c3ddd8c7d233e1f
+        command: [workflow-controller]
+        args: [--namespaced, --configmap, rock-workflow-controller, --executor-image, 'localhost:15002/rock-dev/argoexec@sha256:c7892735c0f5943203e2a5290b0ef7179607e88a2ea5db915e366ea721c5217d']
+        env:
+        - name: LEADER_ELECTION_IDENTITY
+          valueFrom: {fieldRef: {fieldPath: metadata.name}}
+        securityContext:
+          runAsNonRoot: true
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: rock-ci-build}
+spec:
+  podSelector: {matchLabels: {rock.dev/step: build}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+  # Replace with this cluster's single Kubernetes EndpointSlice address and port.
+  - to: [{ipBlock: {cidr: 192.168.100.99/32}}]
+    ports: [{protocol: TCP, port: 6443}]
+  - to:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+      podSelector: {matchLabels: {k8s-app: kube-dns}}
+    ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+    ports: [{protocol: TCP, port: 443}]

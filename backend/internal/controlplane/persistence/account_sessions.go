@@ -104,7 +104,7 @@ func (r *Repository) RotatePassword(ctx context.Context, next account.Session, h
 
 type AccountDevice struct {
 	ID           string    `json:"id"`
-	Current      bool      `json:"current"`
+	Current      bool      `json:"current" gorm:"column:is_current"`
 	Device       string    `json:"device"`
 	IP           string    `json:"ip"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -114,7 +114,7 @@ type AccountDevice struct {
 
 func (r *Repository) AccountDevices(ctx context.Context, id uuid.UUID, hash [32]byte, now time.Time) ([]AccountDevice, error) {
 	result := []AccountDevice{}
-	err := r.db.WithContext(ctx).Table("browser_sessions s").Select("s.id,s.device,s.ip,s.created_at,s.last_active_at,s.expires_at,s.token_hash = ? AS `current`", hash[:]).
+	err := r.db.WithContext(ctx).Table("browser_sessions s").Select("s.id,s.device,s.ip,s.created_at,s.last_active_at,s.expires_at,s.token_hash = ? AS is_current", hash[:]).
 		Joins("JOIN login_accounts l ON l.user_id=s.user_id AND l.version=s.credential_version").Where("s.user_id=? AND s.expires_at>?", id.String(), now).Order("s.last_active_at DESC,s.id").Scan(&result).Error
 	if err != nil {
 		return nil, err

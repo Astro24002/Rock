@@ -1,31 +1,31 @@
 .brand img{width:31px;height:31px;object-fit:contain;flex:none}
 .topbar .brand:has(img) svg{display:none}
-.topbar .brand strong,.app-footer span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.topbar .brand{max-width:200px;min-width:0}
+.topbar .brand strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.topbar .brand{max-width:var(--side);min-width:0}
 .login-content .brand strong,.login-content h1{overflow-wrap:anywhere;line-height:1.25}
 .login-content .brand-mark{flex:none}
-.platform-notice{display:flex;align-items:center;gap:16px;margin:0 0 16px;padding:6px 8px 6px 14px;border-left:3px solid currentColor;background:var(--blue-soft);color:var(--blue);font-size:13px;min-height:42px}
+.platform-notice{display:flex;align-items:center;gap:16px;margin:0 0 16px;padding:6px 8px 6px 14px;border-left:3px solid currentColor;background:var(--blue-soft);color:var(--blue);font-size:var(--text-small);min-height:42px}
 .platform-notice.warning{color:var(--amber);background:var(--amber-soft)}
 .platform-notice.error{color:var(--red);background:var(--red-soft)}
 .platform-notice span{white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;flex:1}
 .platform-notice button{border:0;background:none;display:grid;place-content:center;color:inherit;width:34px;height:34px;flex:none;border-radius:4px}
 .platform-notice button:hover{background:var(--surface)}
-.admin-tabs.ps-links{justify-content:flex-start}
-.ps-links a{font-size:13px}
-#system-config-content .system-argo-section:last-child{margin-bottom:0;border-bottom:0}
-#system-config-content .ps-section + .system-argo-section{padding-top:0}
+.admin-tabs.ps-links{justify-content:flex-start;margin-bottom:20px}
+.ps-links a{font-size:var(--text-small)}
+#system-config-content .system-argo-section:last-child{margin-bottom:0}
 #system-config-content .system-argo-section>h2{margin:0 0 14px}
 .system-argo-form.ps-grid>.button{grid-column:1/-1;justify-self:start}
 .ps-section .section-heading,.ps-section form{max-width:960px}
+[data-settings=security] .ps-section :is(form,.section-heading){max-width:720px}
 .ps-section .section-heading h2{margin:0}
 .ps-section fieldset{display:grid;gap:16px;min-width:0;margin:0;padding:0;border:0}
 .ps-section fieldset>.button{justify-self:start}
-.ps-section h3{font-size:14px;margin:6px 0 -6px;color:var(--ink)}
-.ps-section small{font-size:12px;color:#596775}
+.ps-section h3{font-size:var(--text-body);margin:6px 0 -6px;color:var(--ink)}
+.ps-section small{font-size:var(--text-meta);color:#596775}
 .ps-grid{display:grid;gap:16px 24px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .ps-grid.triple{grid-template-columns:repeat(3,minmax(0,1fr))}
-.ps-section .field{font-size:13px;color:var(--ink)}
-.ps-section input,.ps-section textarea,.ps-section select{width:100%;max-width:100%;font-size:13px}
+.ps-section .field{font-size:var(--text-body);color:var(--ink)}
+.ps-section input,.ps-section textarea,.ps-section select{width:100%;max-width:100%;font-size:var(--text-body)}
 .ps-section .checkbox-field input{width:16px}
 .ps-section input[type=file]{padding:5px 8px;text-overflow:ellipsis;overflow:hidden}
 .ps-section input::file-selector-button{background:var(--canvas);border:1px solid var(--line);color:var(--ink);border-radius:3px;padding:3px 8px;cursor:pointer;margin-right:10px}
@@ -33,7 +33,7 @@
 .ps-image .field{flex:1}
 .ps-image img{object-fit:contain;width:40px;height:40px}
 .ps-flags{flex-wrap:wrap;gap:12px 24px}
-.ps-section [role=status]{margin:10px 0 0;font-size:13px;color:var(--green)}
+.ps-section [role=status]{margin:10px 0 0;font-size:var(--text-small);color:var(--green)}
 .ps-section [role=status]:empty{margin:0}
 .ps-section [role=status].error{color:var(--red)}
 @media(max-width:1060px){

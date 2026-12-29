@@ -23,18 +23,31 @@
     for (const [id, name] of options) el.add(new Option(name, id));
     el.value = current; return el;
   }
-  function list(mount, headers, rows) {
+  function pagedList(mount, headers) {
+    let rows = [], scope;
+    const pager = tablePager(renderPage);
     const table = node('table', null, 'platform-env-table');
     const titles = table.createTHead().insertRow();
     for (const text of headers) titles.append(node('th', text));
     const body = table.createTBody();
-    for (const row of rows) {
-      const tr = body.insertRow();
-      for (const value of row) tr.insertCell().append(value || '－');
+    function renderPage() {
+      body.replaceChildren();
+      for (const row of pager.slice(rows,scope)) {
+        const tr = body.insertRow();
+        for (const value of row) tr.insertCell().append(value || '－');
+      }
     }
-    mount.append(table);
-    if (!rows.length) mount.append(node('div', '暂无记录', 'empty-content'));
+    return (items, key) => {
+      rows = items;
+      scope = key;
+      renderPage();
+      mount.append(table);
+      if (!rows.length) mount.append(node('div', '暂无记录', 'empty-content'));
+      mount.append(pager.bar);
+    };
   }
+  const listTypes = pagedList(catalogue,['环境类型','标识','来源','授权团队','备注','操作']);
+  const listReclaims = pagedList(recycle,['Namespace / UID','原团队','删除人','删除时间','状态','操作']);
   async function api(path, method = 'GET', body) {
     const result = await request('环境管理', method, '/v1/admin' + path, {auth:true, command:method !== 'GET', body, background:true});
     if (!result.ok) throw new Error(result.payload?.error?.message || '操作失败，请刷新核对。');
@@ -110,7 +123,7 @@
     const add = document.getElementById('type-add'); add.disabled = false;
     add.onclick = () => typeDialog(teams);
     catalogue.replaceChildren();
-    list(catalogue, ['环境类型','标识','来源','授权团队','备注','操作'], types.map(t => {
+    listTypes(types.map(t => {
       const actions = node('div', null, 'team-directory-actions');
       const remove = button('删除', () => {
         const {body} = editor('删除环境类型', '确认删除', () => api('/environment-types/'+t.id, 'DELETE', {expected_version:t.version}));
@@ -167,12 +180,12 @@
     const status = select('回收状态',[['','全部状态'],...Object.entries(statusNames)],filterStatus);
     team.onchange = status.onchange = () => {filterTeam = team.value; filterStatus = status.value; refresh();};
     filters.append(team,status); recycle.replaceChildren(filters);
-    list(recycle,['Namespace / UID','原团队','删除人','删除时间','状态','操作'],rows.map(row => {
+    listReclaims(rows.map(row => {
       const identity = node('div'); identity.append(node('strong',row.name),node('small',row.uid));
       const user = node('code',row.deleted_by.slice(0,8)); user.title = row.deleted_by;
       const action = row.status === 'pending' ? button('回收预检',e=>preflight(row,e.currentTarget)) : '';
       return [identity,row.team_name,user,new Date(row.deleted_at).toLocaleString(),statusNames[row.status],action];
-    }));
+    }),filterTeam+'|'+filterStatus);
     if (rows.some(r=>r.status==='reclaiming')) poll = setTimeout(refresh, 5000);
   }
   async function refresh() {

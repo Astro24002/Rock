@@ -612,7 +612,7 @@
       content.replaceChildren();notice.textContent=updated.textContent='';
     }
     refresh.disabled=false;
-    if(location.pathname!=='/runtime')return;
+    if(location.pathname!=='/runtime'||$('#runtime-page').hasAttribute('data-preview'))return;
     if(!team||!state.user||!state.teams.some(t=>t.team_id===team)){notice.textContent='请选择团队。';return;}
     const params=new URLSearchParams(location.search);
     if(params.get('team')&&params.get('team')!==team){notice.textContent='当前团队与链接不匹配。';return;}

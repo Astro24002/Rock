@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -25,9 +26,47 @@ func (r *Repository) ClaimArtifact(ctx context.Context, now time.Time) (artifact
 	return claim, err
 }
 
+func checkPlatformGrant(db *gorm.DB, c artifact.Claim) (platformRegistry, error) {
+	// Both queries must inherit the lock, but not each other's table and predicates.
+	reg, g, err := copyEndpoint(db.Session(&gorm.Session{}), c.TeamID.String(), c.RegistryHost+"/"+c.Repository+"@"+c.Digest, false, strings.TrimPrefix(c.RegistryKey, "platform:"))
+	if err != nil {
+		return reg, err
+	}
+	if c.RegistryKey != "platform:"+g.ID || g.Namespace != c.Namespace || reg.Version != c.RegistryVersion || reg.Endpoint != "https://"+c.RegistryHost {
+		return reg, ErrOCIDenied
+	}
+	return reg, nil
+}
+
+func (s *ProjectCIStore) CheckPlatformArtifact(ctx context.Context, c artifact.Claim) artifact.Outcome {
+	reg, err := checkPlatformGrant(s.db.WithContext(ctx), c)
+	if err != nil && err != ErrOCIDenied {
+		return artifact.Outcome{Availability: "unavailable", Reason: "REGISTRY_ERROR", Retry: true}
+	}
+	if err != nil {
+		return artifact.Outcome{Availability: "rejected", Reason: "REGISTRY_CHANGED"}
+	}
+	a, err := s.platformAccess(reg)
+	defer clear(a.Password)
+	if err != nil || a.VerifyImage(ctx, c.RegistryHost+"/"+c.Repository+"@"+c.Digest, c.Digest) != nil {
+		return artifact.Outcome{Availability: "unavailable", Reason: "REGISTRY_ERROR", Retry: true}
+	}
+	return artifact.Outcome{Availability: "available"}
+}
+
 func (r *Repository) FinishArtifact(ctx context.Context, c artifact.Claim, outcome artifact.Outcome, now time.Time) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if outcome.Availability == "available" {
+		if outcome.Availability == "available" && strings.HasPrefix(c.RegistryKey, "platform:") {
+			reg, err := checkPlatformGrant(tx.Clauses(clause.Locking{Strength: "UPDATE"}), c)
+			if err != nil && err != ErrOCIDenied {
+				return err
+			}
+			if err != nil {
+				outcome = artifact.Outcome{Availability: "rejected", Reason: "REGISTRY_CHANGED"}
+			} else if err = tx.Model(&platformRegistry{}).Where("registry_key=?", reg.Key).Update("sync_due_at", now).Error; err != nil {
+				return err
+			}
+		} else if outcome.Availability == "available" {
 			var cfg teamRegistryRow
 			current := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("team_id=? AND registry_key=?", c.TeamID.String(), c.RegistryKey).Limit(1).Find(&cfg)
 			if current.Error != nil {

@@ -260,8 +260,9 @@ func (w *historyStream) list(ctx context.Context, c *connection) error {
 	var cursor, rv string
 	for {
 		var page struct {
-			Metadata struct{ ResourceVersion, Continue string }
-			Items    []json.RawMessage
+			Kind, APIVersion string
+			Metadata         struct{ ResourceVersion, Continue string }
+			Items            json.RawMessage
 		}
 		q := url.Values{"limit": {limit}}
 		if cursor != "" {
@@ -270,14 +271,21 @@ func (w *historyStream) list(ctx context.Context, c *connection) error {
 		if err := c.get(ctx, w.path+"?"+q.Encode(), accept, &page); err != nil {
 			return err
 		}
-		if page.Items == nil || page.Metadata.ResourceVersion == "" || (rv != "" && rv != page.Metadata.ResourceVersion) {
+		// K3s can serialize an empty PartialObjectMetadataList with explicit
+		// null. A missing items field must never authorize MarkMissing.
+		var items []json.RawMessage
+		emptyMetadata := accept == metadataList && page.Kind == "PartialObjectMetadataList" && page.APIVersion == "meta.k8s.io/v1" && string(page.Items) == "null"
+		if !emptyMetadata && (json.Unmarshal(page.Items, &items) != nil || items == nil) {
+			return ErrChanged
+		}
+		if page.Metadata.ResourceVersion == "" || (rv != "" && rv != page.Metadata.ResourceVersion) {
 			return ErrChanged
 		}
 		rv = page.Metadata.ResourceVersion
 		if err := c.verify(ctx, w.grant.Namespace, w.grant.UID); err != nil {
 			return err
 		}
-		for _, raw := range page.Items {
+		for _, raw := range items {
 			s, data, err := snapshot(w.grant, w.kind, "LIST", raw)
 			if err != nil {
 				return err

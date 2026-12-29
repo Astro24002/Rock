@@ -32,7 +32,7 @@ func (s *WorkspaceGitCredentials) Load(ctx context.Context, claim workspacerunti
 		now := time.Now().UTC()
 		var event outboxRow
 		query := r.runtimeLease(ctx, claim, now).Where("event_type = ?", outbox.EventWorkspaceRequested)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.First(&event).Error; err != nil {

@@ -27,6 +27,8 @@ type Origin struct {
 	ProjectName       string               `json:"project_name"`
 	ArtifactID        string               `json:"artifact_id"`
 	RunID             string               `json:"run_id"`
+	PlanName          string               `json:"plan_name,omitempty" gorm:"-"`
+	PlanVersion       int                  `json:"plan_version,omitempty" gorm:"-"`
 	CommitSHA         string               `json:"commit_sha"`
 	Branch            string               `json:"branch"`
 	WorkflowTemplate  string               `json:"workflow_template"`
@@ -34,6 +36,7 @@ type Origin struct {
 	RegistryKey       string               `json:"registry_key"`
 	RegistryVersion   int                  `json:"registry_version"`
 	ImageReference    string               `json:"image_reference"`
+	Digest            string               `json:"digest"`
 	Availability      string               `json:"availability"`
 	Verification      string               `json:"verification_status" gorm:"-"`
 	PolicyVersion     int                  `json:"policy_version" gorm:"-"`

@@ -216,6 +216,7 @@
       if (requested && !rows.has(requested)) feedback($('#teams-feedback'),'团队不存在或已不可用。',true);
     }
     selected = teams.find(team => team.id === id);
+    RockNavigation.detailTitle('/admin/teams', selected?.name);
     if (selected) setRoute(id);
     else if (!id && location.search) history.replaceState(null,'',location.pathname);
     list.hidden = Boolean(selected);
@@ -233,6 +234,7 @@
     document.dispatchEvent(new CustomEvent('team-lifecycle:select',{detail:{teamID:selected?.id||''}}));
   }
   function reset() {
+    RockNavigation.detailTitle('/admin/teams', null);
     generation++;
     restoring = true;
     selected = null;

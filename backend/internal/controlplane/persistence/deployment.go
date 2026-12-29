@@ -15,9 +15,13 @@ import (
 
 func (r *Repository) ListDeployments(ctx context.Context, team, id uuid.UUID) ([]delivery.DeploymentSummary, error) {
 	items := []delivery.DeploymentSummary{}
+	maintenance := "JSON_EXTRACT(snapshot, '$.maintenance')"
+	if r.db.Dialector.Name() == "postgres" {
+		maintenance = "snapshot->>'maintenance'"
+	}
 	err := r.db.WithContext(ctx).Table("deployments").Select(`id, team_id, binding_id, generation, config_version,
 		release_id, actor_id, membership_id, plan_hash, reason, status, created_at, updated_at,
-		restore_from, rollback_safety, exit_plan, JSON_EXTRACT(snapshot, '$.maintenance') AS maintenance`).
+		restore_from, rollback_safety, exit_plan, `+maintenance+` AS maintenance`).
 		Where("team_id=? AND binding_id=?", team, id).Order("generation DESC").Limit(20).Find(&items).Error
 	return items, err
 }

@@ -22,6 +22,16 @@ func (h handlers) browseRepository(action string) gin.HandlerFunc {
 		actor, team := sessionFrom(c).User.ID, *scopeFrom(c).ActiveTeamID
 		var result any
 		switch action {
+		case "candidates":
+			result, err = h.repositoryBrowser.Candidates(c.Request.Context(), actor, team, id, c.Query("branch"), c.Query("commit"))
+			if errors.Is(err, repobrowse.ErrInvalid) {
+				writeError(c, 422, "SOURCE_NOT_SUPPORTED", "请核对分支、完整提交和源码路径。暂不支持链接、子模块或未解析的 LFS 文件。")
+				return
+			}
+			if errors.Is(err, repobrowse.ErrNotFound) {
+				writeError(c, 404, "SOURCE_NOT_FOUND", "未找到工程或指定分支的提交，请刷新仓库后重新选择。")
+				return
+			}
 		case "inspect":
 			refresh := c.Query("refresh")
 			if refresh != "" && refresh != "true" && refresh != "false" {

@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"rock/internal/controlplane/config"
@@ -43,7 +42,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	db, err := gorm.Open(mysql.Open(database.DSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(database.Dialector(nil), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return errors.New("open gateway database")
 	}

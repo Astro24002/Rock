@@ -36,9 +36,18 @@ function appendDeploymentIssue(container,deployment,events){
   panel.append(heading,note);container.append(panel);
 }
 (() => {
+  if ($('[data-page="/applications"][data-preview]')) return;
   const dialog=$('#app-dialog'), form=$('#app-form'), list=$('#apps-list'), notice=$('#apps-notice');
   const version=$('#app-version'), editor=$('#app-components'), error=$('#app-error');
   let revision=0, team='', head=null, components=[], projects=[];
+  let nextDraft=null;
+  const importedPaths=new Map();
+  document.addEventListener('rock-application-draft',({detail})=>{
+    if(detail.team!==$('#team-select').value||!RockRoles.canDevelop(selectedMembership()))return;
+    nextDraft=detail;
+    RockNavigation.navigate('/applications',{search:'?'+new URLSearchParams({team:detail.team,project:detail.project})});
+    nextDraft=null;
+  });
   const member=()=>state.user&&state.teams.find(t=>t.team_id===team);
   const canWrite=()=>RockRoles.canDevelop(member());
   const isAdmin=()=>RockRoles.has(member(),'admin');
@@ -50,9 +59,16 @@ function appendDeploymentIssue(container,deployment,events){
   const blank=()=>({id:idempotencyKey(),key:'',project_id:projects.find(p=>p.id===projectFilter())?.id||projects[0]?.id||'',template:{version:1,port:8080},depends_on:[]});
   const editable=()=>canWrite()&&(!head||(!head.archived&&Number(version.value)===head.version));
 
-  async function load(cursor='') {
+  const cursors=[''];
+  const pager=tablePager(index=>load(index),[]);
+  list.after(pager.bar);
+  async function load(index=0) {
     const serial=++revision;
-    if(!cursor){
+    const draft=nextDraft;
+    const cursor=cursors[index];
+    pager.bar.hidden=true;
+    if(!index){
+      cursors.length=1;
       if(bindingDialog.open)bindingDialog.close();
       if($('#release-dialog').open)$('#release-dialog').close();
       if(dialog.open)dialog.close();
@@ -70,9 +86,10 @@ function appendDeploymentIssue(container,deployment,events){
     if(cursor)filters.set('cursor',cursor);
     const res=await call('GET','/applications'+(filters.size?'?'+filters:''));
     if(serial!==revision)return;
-    if(!res.ok){notice.textContent=message(res);return;}
+    if(!res.ok){notice.textContent=message(res);pager.bar.hidden=!list.childElementCount;return;}
     $('#app-create').hidden=!canWrite();
     const {items,next_cursor}=res.payload.data;
+    list.replaceChildren();
     notice.textContent=items.length?'':'暂无应用。';
     for(const app of items){
       const row=text('div','','app-list-row'), title=text('strong',app.name);
@@ -82,7 +99,9 @@ function appendDeploymentIssue(container,deployment,events){
       row.append(button('环境绑定',()=>bindings(app)));
       list.append(row);
     }
-    if(next_cursor){const more=button('加载更多',()=>{more.remove();load(next_cursor);});list.append(more);}
+    cursors[index+1]=next_cursor;
+    pager.show(index,items.length,!!next_cursor);
+    if(draft&&draft.team===team&&draft.project===projectFilter()&&canWrite())return open(null,undefined,draft);
     const params=new URLSearchParams(location.search);
     if(!cursor&&params.has('releases')&&params.get('team')===team){
       const selected=items.find(app=>app.id===params.get('releases'));
@@ -104,7 +123,7 @@ function appendDeploymentIssue(container,deployment,events){
       key.oninput=()=>{c.key=key.value;for(const label of editor.querySelectorAll('[data-dependency]'))if(label.dataset.dependency===c.id)label.textContent=c.key||'组件 '+(i+1);};
       for(const p of projects)source.add(new Option(p.name,p.id));
       if(c.project_id&&!projects.some(p=>p.id===c.project_id))source.add(new Option(c.project_id,c.project_id));
-      source.value=c.project_id;source.onchange=()=>{c.project_id=source.value;};
+      source.value=c.project_id;source.onchange=()=>{c.project_id=source.value;importedPaths.delete(c.id);render();};
       port.type='number';port.min='1';port.max='65535';port.value=c.template.port;port.oninput=()=>{c.template.port=Number(port.value);};
       const remove=button('移除',()=>{components.splice(i,1);for(const item of components)item.depends_on=item.depends_on.filter(d=>d!==c.id);render();});
       remove.disabled=components.length===1;remove.hidden=!editable();
@@ -117,11 +136,12 @@ function appendDeploymentIssue(container,deployment,events){
         box.onchange=()=>{c.depends_on=box.checked?[...c.depends_on,d.id]:c.depends_on.filter(id=>id!==d.id);};
         label.append(box,name);deps.append(label);
       }
+      if(importedPaths.has(c.id))row.append(text('code',importedPaths.get(c.id),'app-component-file'));
       row.append(fields,deps);editor.append(row);
     }
   }
 
-  async function open(app,selected=app?.version){
+  async function open(app,selected=app?.version,draft=null){
     if(!app&&!canWrite())return;
     const serial=++revision;
     notice.textContent='';error.textContent='';
@@ -129,6 +149,8 @@ function appendDeploymentIssue(container,deployment,events){
     if(serial!==revision)return;
     if(!catalog.ok||detail&&!detail.ok){if(dialog.open)dialog.close();notice.textContent=message(!catalog.ok?catalog:detail);return;}
     projects=catalog.payload.data;
+    const source=draft&&projects.find(p=>p.id===draft.project);
+    if(draft&&(!source||!canWrite())){notice.textContent='来源工程或团队权限已变化，请重新选择。';return;}
     if(!app&&!projects.length){notice.textContent='创建应用前请先登记工程项目。';return;}
     head=app;
     const data=detail?.payload.data;
@@ -137,17 +159,27 @@ function appendDeploymentIssue(container,deployment,events){
     if(app)for(let i=app.version;i>=1;i--)version.add(new Option('定义 v'+i+(i===app.version?'（当前）':''),String(i)));
     version.value=String(selected);
     $('#app-title').textContent=!app?'创建应用':app.archived?'已归档应用':editable()?'编辑应用':'应用详情';
-    $('#app-name').value=data?.name||'';$('#app-name').disabled=!editable();
-    $('#app-slug').value=data?.slug||'';$('#app-slug').disabled=Boolean(app);
+    const origin=$('#app-import-source');
+    origin.hidden=!draft;
+    origin.textContent=draft?`${source.name} · ${draft.branch} · ${draft.commit.slice(0,8)} · 仅创建应用定义，未绑定构建方案或环境`:'';
+    $('#app-name').value=data?.name||source?.name||'';$('#app-name').disabled=!editable();
+    const suggested=source?.name.toLowerCase()||'';
+    $('#app-slug').value=data?.slug||(/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/.test(suggested)?suggested:'');$('#app-slug').disabled=Boolean(app);
     $('#app-save').hidden=$('#component-add').hidden=!editable();
     $('#app-archive').hidden=!app||!editable()||!isAdmin();
-    components=data?.components||[blank()];
+    importedPaths.clear();
+    components=draft?draft.items.map(item=>{
+      const c=blank();c.key=item.key;c.project_id=draft.project;c.template.port=item.port;
+      importedPaths.set(c.id,item.context==='.'?'Dockerfile':item.context+'/Dockerfile');
+      return c;
+    }):data?.components||[blank()];
     for(const c of components)c.initialPort=c.template.port;
     render();if(!dialog.open)dialog.showModal();
   }
 
   async function save(archive){
     if(!editable()||!dialog.open||form.inert||(archive&&(!head||!isAdmin())))return;
+    if(!archive&&new Set(components.map(c=>c.key)).size!==components.length){error.textContent='组件标识不能重复。';return;}
     if(archive&&!window.confirm('归档后将保留历史版本，应用无法继续编辑。确认归档？'))return;
     const serial=revision;
     const body=archive?{archived:true}:{name:$('#app-name').value.trim(),components:components.map(({initialPort,...c})=>({...c,template:{...c.template,version:c.template.version+Number(Boolean(head&&initialPort&&initialPort!==c.template.port))}}))};

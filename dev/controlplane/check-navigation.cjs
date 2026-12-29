@@ -5,15 +5,18 @@ const {chromium} = require(process.env.ROCK_PLAYWRIGHT_MODULE || 'playwright');
 const local = process.env.ROCK_NAV_FIXTURE || path.resolve(__dirname, '../../.local/controlplane-dev');
 const offline = process.argv.includes('--preferences');
 const base = offline ? 'http://nav.test' : process.env.ROCK_CONSOLE_URL || 'http://127.0.0.1:8090';
+const desktops = [1920,2560,3840].map(width=>({width,height:width*9/16}));
+function near(actual,expected) {
+  assert.ok(Math.abs(actual-expected)<1,`${actual} should be within one pixel of ${expected}`);
+}
 let password;
-const routes = ['/workbench', '/releases', '/projects', '/workspaces', '/environments', '/team/members', '/team/environments', '/team/discovery', '/runtime', '/observability', '/settings/models', '/settings/credentials', '/settings/ssh-keys', '/settings/identity', '/admin', '/admin/status', '/admin/users', '/admin/teams', '/admin/settings', '/system/status', '/system/commands', '/system/requests'];
+const routes = ['/workbench', '/applications', '/releases', '/projects', '/workspaces', '/team/members', '/team/environments', '/team/discovery', '/runtime', '/observability', '/settings/models', '/settings/credentials', '/settings/ssh-keys', '/settings/identity', '/admin', '/admin/status', '/admin/users', '/admin/teams', '/admin/settings', '/system/status', '/system/commands', '/system/requests'];
 
 async function assertVisiblePage(page, route) {
   await page.waitForURL(base + route);
-  // The resource section uses display:contents when its directory is present.
   const section = `[data-page="${route}"]`;
-  await page.locator(route === '/runtime/resources' ? `${section} .resource-heading` : `${section}:visible`).first().waitFor();
-  const visible = page.locator('[data-page]:not(.resource-workspace):visible, .resource-workspace:has(.resource-heading:visible)');
+  await page.locator(`${section}:visible`).first().waitFor();
+  const visible = page.locator('[data-page]:visible');
   assert.deepEqual(await visible.evaluateAll(nodes => [...new Set(nodes.map(node => node.dataset.page))]), [route]);
 }
 
@@ -25,22 +28,34 @@ async function assertNav(page, collapsed) {
   assert.equal(await button.getAttribute('aria-controls'), 'main-nav');
   assert.equal(await page.locator('#sidebar-toggle').isVisible(), false);
   const side = await page.locator('#sidebar').boundingBox(), main = await page.locator('#main').boundingBox();
-  assert.equal(side.width, collapsed ? 56 : width <= 1200 ? 195 : 208);
+  const desktop = desktops.find(d=>d.width===width);
+  near(side.width, collapsed ? 56 : width <= 1200 ? 195 : 208);
+  if (desktop) {
+    near(side.y,64);
+    near(side.height,height-64);
+    near(await page.evaluate(()=>document.body.clientWidth),width);
+    assert.equal(await page.locator('.side-link:visible').first().evaluate(el=>getComputedStyle(el).fontSize),'14px');
+    const heading=await page.locator('.topbar .breadcrumb').boundingBox();
+    assert.ok(heading.y>=0 && heading.y+heading.height<=64);
+    assert.ok(heading.x+heading.width<=(await page.locator('#account-menu').boundingBox()).x);
+    assert.equal(await page.locator('.app-footer').count(),0);
+  }
   assert.equal(main.x, side.width);
   assert.equal(main.x + main.width, width);
   const box = await button.boundingBox();
   assert.ok(box.y + box.height <= height && box.y + box.height >= height - 8);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
 }
 
 async function checkDesktop(page) {
   const links = page.locator('.side-link:visible');
   const icons = await links.evaluateAll(nodes => nodes.map(n => n.querySelector('svg[aria-hidden="true"]').innerHTML));
-  assert.equal(icons.length, 20);
+  assert.equal(icons.length, 18);
+  assert.equal(await page.locator('.side-link[href="/environments"]').count(),0);
   assert.equal(new Set(icons).size, icons.length, 'each destination needs a distinct icon');
   const button = page.locator('#nav-collapse');
   let toggles = 0;
-  for (const [width,height] of [[1200,720],[1280,720],[1366,768],[1440,900],[1920,1080]]) {
+  for (const {width,height} of desktops) {
     await page.setViewportSize({width,height});
     for (const collapsed of [false,true]) {
       await assertNav(page, collapsed);
@@ -102,7 +117,7 @@ async function checkPreferences(browser) {
     if (path === '/v1/auth/login') signedIn = true;
     if (path === '/v1/auth/session' && !signedIn) return route.fulfill({status:401, json:{}});
     const data = path === '/v1/auth/session' ? {session_id:'nav'} : path === '/v1/me/teams' ? teams :
-      path === '/v1/me' ? {id, display_name:id, headlamp:id === 'first'} : [];
+      path === '/v1/me' ? {id, display_name:id} : [];
     return route.fulfill({json:{data}});
   });
   await page.addInitScript(() => {
@@ -274,7 +289,7 @@ async function checkPreferences(browser) {
     const chooser=page.locator('.wb-chooser');
     await chooser.waitFor();
     assert.equal((await chooser.boundingBox()).width,(await page.locator('#wb-body').boundingBox()).width);
-    const labels = ['工作台','工程项目','开发空间','开发镜像','制品仓库','应用管理','发布管理','环境总览','资源管理',...(headlamp ? ['Headlamp兼容'] : []),'应用观测','服务状态'];
+    const labels = ['工作台','工程项目','开发空间','制品仓库','应用管理','发布管理','环境总览','资源管理',...(headlamp ? ['Headlamp兼容'] : []),'应用观测','服务状态'];
     assert.deepEqual(await page.locator('.side-nav > .side-link, .side-nav > .nav-group:not(#team-admin-navigation) .side-link').allTextContents(), labels);
     await page.click('.side-link[href="/projects"]');
     await assertPage('/projects');
@@ -336,13 +351,11 @@ async function checkPreferences(browser) {
         await page.screenshot({path:local+'/workbench-local.png'});
         const app=page.locator('.wb-item[href^="/applications?"]').first();
         if(await app.count()){
-          const title=await app.locator('strong').innerText();
           await app.click();
-          await page.locator('#release-title').filter({hasText:title}).waitFor();
-          await page.keyboard.press('Escape');
+          await page.locator('[data-page="/applications"] .workspace-preview').waitFor();
         }
       }
-      if(route==='/releases')await page.locator('#wb-releases .wb-row').waitFor();
+      if(['/applications','/releases','/runtime'].includes(route))await page.getByRole('heading',{name:'功能正在开发中'}).waitFor();
       if(route==='/admin')await page.locator('#overview-update').filter({hasText:'更新于'}).waitFor();
       if(route==='/admin/status'){
         let release,started;const blocked=new Promise(resolve=>release=resolve),first=new Promise(resolve=>started=resolve);let count=0;
@@ -363,7 +376,8 @@ async function checkPreferences(browser) {
     await page.locator('#account-display-name').filter({hasText:user.display_name}).waitFor();
     await page.goto(base + '/#models-section'); await assertPage('/settings/models');
     await page.evaluate(() => { location.hash = 'environments-section'; });
-    await assertPage('/environments');
+    await assertVisiblePage(page,'/environments');
+    assert.equal(await page.locator('.side-link[href="/environments"]').count(),0);
 
     for (const viewport of [{width: 1440, height: 1000}, {width: 1280, height: 800}]) {
       await page.setViewportSize(viewport);
@@ -375,22 +389,21 @@ async function checkPreferences(browser) {
       await page.locator('.side-link[href="/projects"]:visible').click();
       await page.screenshot({path: local + '/navigation-' + (viewport.width === 1280 ? 'compact' : 'desktop') + '.png'});
     }
-    for(const width of [1440,1920,2560]){
-      await page.setViewportSize({width,height:1080});
+    for(const {width,height} of desktops){
+      await page.setViewportSize({width,height});
       const side=await page.locator('#sidebar').boundingBox(),main=await page.locator('#main').boundingBox();
       assert.equal(main.x,side.x+side.width);
       assert.equal(main.x+main.width,width);
-      for(const [route,content,limit] of [['/workbench','.wb-layout',1360],['/releases','#wb-releases .wb-row',1520],['/projects','#projects-section',1360]]){
+      for(const [route,content] of [['/workbench','.wb-layout'],['/releases','[data-page="/releases"] .workspace-preview'],['/projects','#projects-section']]){
         await page.locator(`.side-link[href="${route}"]`).click();
         await assertPage(route);
         await page.locator(content).waitFor();
-        const heading=await page.locator('.breadcrumb').boundingBox();
-        assert.equal(heading.width,Math.min(main.width-56,limit),`${route} content width at ${width}`);
-        assert.equal(heading.x-main.x,width-heading.x-heading.width);
+        const heading=await page.locator('.topbar .breadcrumb').boundingBox();
+        assert.ok(heading.y>=0 && heading.y+heading.height<=64);
         const body=await page.locator(content).boundingBox();
-        assert.equal(body.x,heading.x);
-        assert.equal(body.width,heading.width);
-        assert.equal((await page.locator('.app-footer span').first().boundingBox()).x,heading.x);
+        near(body.x,main.x+32);
+        near(body.width,main.width-64);
+        assert.equal(await page.locator('.app-footer').count(),0);
         if(width===1920){
           await page.mouse.move(400,80);
           await page.screenshot({path:local+(route==='/projects'?'/navigation':route)+'-wide.png'});

@@ -30,6 +30,7 @@ COPY --from=build /out/controlplane /rock-server
 COPY --from=build /out/controlplane-bootstrap /controlplane-bootstrap
 COPY --from=migration /usr/local/bin/migrate /migrate
 COPY backend/controlplane/migrations/ /migrations/
+COPY backend/controlplane/postgresql/ /postgresql/
 USER 65532:65532
 EXPOSE 8090
 ENTRYPOINT ["/rock-server"]

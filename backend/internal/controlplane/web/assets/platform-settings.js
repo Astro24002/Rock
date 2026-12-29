@@ -10,7 +10,6 @@
     if (!result.ok || generation !== brandGeneration) return;
     const data = result.payload.data;
     mark.title = mark.querySelector('strong').textContent = data.name;
-    $('.app-footer span').textContent = `${data.name} Control Plane`;
     title();
     mark.querySelector('img')?.remove();
     if (data.logo_url?.startsWith('/v1/branding/logo?')) {

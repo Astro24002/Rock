@@ -1,5 +1,6 @@
 """Render the candidate and optional historical baselines without cluster access."""
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -21,7 +22,7 @@ def metadata(chart):
     info = yaml.safe_load(subprocess.check_output([HELM, 'show', 'chart', chart], text=True))
     assert info['version'] == info['appVersion']
     version = info['version']
-    if version.startswith('0.5.'):
+    if version.startswith(('0.5.', '0.6.')):
         schema = r5_schema(version)
         assert schema is not None and info['annotations']['rock.dev/database-schema'] == str(schema), (version, schema)
     return info
@@ -38,9 +39,10 @@ def render(path, *values, name='rock', namespace='trial', reject=False):
         assert result.returncode != 0, values
         return result.stderr
     assert not result.returncode, result.stderr
-    current = metadata(path)['version'].startswith('0.5.')
+    current = r5_schema(metadata(path)['version']) is not None
     if current:
-        manifest = result.stdout.lower()
+        # Helm's PVC retention annotation is unrelated to the retired policy volume.
+        manifest = result.stdout.lower().replace('helm.sh/resource-policy: keep', '')
         for retired in ('headlamp', 'rock_resource_policy_file', 'resource-policy', 'namespaces.json'):
             assert retired not in manifest, retired
     objects = {}
@@ -53,7 +55,8 @@ def render(path, *values, name='rock', namespace='trial', reject=False):
             assert doc['metadata']['namespace'] == 'trial'
         if not current:
             assert key[0] != 'ClusterRoleBinding', key
-        keep_metadata = key[0] in ('RoleBinding', 'ClusterRole', 'ClusterRoleBinding', 'ServiceAccount')
+        keep_metadata = key[0] in ('RoleBinding', 'ClusterRole', 'ClusterRoleBinding', 'ServiceAccount',
+                                   'PersistentVolumeClaim')
         objects[key] = doc if keep_metadata else doc.get('spec', {})
     return objects
 
@@ -140,6 +143,145 @@ def check_cluster_binding(objects, release='rock', namespace='trial', server='ro
     assert grants == allowed, {k: (grants.get(k), allowed.get(k)) for k in grants.keys() | allowed.keys()
                                if grants.get(k) != allowed.get(k)}
     return keys
+
+
+def check_source_snapshots(chart, fresh):
+    enabled = 'sourceSnapshots.enabled=true'
+    generated = 'rock-source-snapshots'
+    for options in ([], external):
+        disabled = render(chart, *options) if not options else fresh
+        assert not any(kind == 'PersistentVolumeClaim' for kind, _ in disabled)
+        assert 'ROCK_SOURCE_ROOT' not in str(disabled) and 'source-snapshots' not in str(disabled)
+        for existing in ('', 'restored-source'):
+            objects = render(chart, *options, enabled, 'sourceSnapshots.existingClaim=' + existing)
+            claims = [obj for (kind, _), obj in objects.items() if kind == 'PersistentVolumeClaim']
+            if existing:
+                assert not claims
+            else:
+                claim, = claims
+                assert claim['metadata']['name'] == generated and claim['metadata']['namespace'] == 'trial'
+                assert claim['metadata']['annotations']['helm.sh/resource-policy'] == 'keep'
+                assert claim['spec']['accessModes'] == ['ReadWriteOnce']
+                assert claim['spec']['resources']['requests']['storage'] == '5Gi'
+            deployment = objects['Deployment', 'rock-server']
+            assert deployment['replicas'] == 1 and deployment['strategy'] == {'type': 'Recreate'}
+            pod = deployment['template']['spec']
+            server, = pod['containers']
+            path = '/var/lib/rock/sources'
+            assert {'name': 'ROCK_SOURCE_ROOT', 'value': path} in server['env']
+            assert {'name': 'source-snapshots', 'mountPath': path} in server['volumeMounts']
+            assert {'name': 'source-snapshots', 'persistentVolumeClaim': {
+                'claimName': existing or generated}} in pod['volumes']
+            assert not any(c.get('volumeMounts') for c in pod.get('initContainers', []))
+            for key in disabled:
+                if key[0] in ('Job', 'StatefulSet'):
+                    assert objects[key] == disabled[key]
+    larger = render(chart, enabled, 'sourceSnapshots.size=10Gi')
+    assert larger['PersistentVolumeClaim', generated]['spec']['resources']['requests']['storage'] == '10Gi'
+    for bad in ('sourceSnapshots.size=0Gi', 'sourceSnapshots.existingClaim=bad/name',
+                'sourceSnapshots.existingClaim=data-rock-mariadb-0', 'sourceSnapshots.replicas=2',
+                'databaseRestore=true,bootstrap.enabled=false'):
+        render(chart, enabled, bad, reject=True)
+
+
+def check_postgresql(chart):
+    options = ['mariadb.enabled=false', 'postgresql.enabled=true']
+    pg = render(chart, *options, 'postgresql.service.ports.postgresql=5433')
+    app = pg['Deployment', 'rock-server']['template']['spec']
+    server, = app['containers']
+    wait, migrate, bootstrap = app['initContainers']
+    assert migrate['args'][:2] == ['-path', '/postgresql']
+    assert 'postgres-password' not in str(app)
+    for ctr in (server, wait, migrate, bootstrap):
+        env = {v['name']: v for v in ctr['env']}
+        assert env['PGPASSWORD']['valueFrom']['secretKeyRef'] == {'name': 'rock-postgresql-auth', 'key': 'password'}
+        assert env['MIGRATION_URL' if ctr is migrate else 'ROCK_CONTROL_PLANE_DATABASE_DSN']['value'] == 'postgres://rock@rock-postgresql:5433/rock?sslmode=disable'
+    db = pg['StatefulSet', 'rock-postgresql']
+    assert db['selector'] == pg['NetworkPolicy', 'rock-postgresql']['podSelector']
+    assert not db['template']['spec']['automountServiceAccountToken']
+    assert db['volumeClaimTemplates'][0]['metadata']['annotations']['rock.dev/postgresql-major'] == '18'
+    assert not any(kind == 'Job' for kind, _ in pg)
+    restore = render(chart, *options, 'bootstrap.enabled=false,databaseRestore=true,postgresql.persistence.existingClaim=pg18')
+    assert restore['Deployment', 'rock-server']['replicas'] == 0
+    assert 'volumeClaimTemplates' not in restore['StatefulSet', 'rock-postgresql']
+    ext = render(chart, 'mariadb.enabled=false,externalDatabase.engine=postgresql')
+    assert ext['Job', 'rock-migrate']['template']['spec']['containers'][0]['args'][1] == '/postgresql'
+    assert ('StatefulSet', 'rock-postgresql') not in ext
+    for bad in ('mariadb.enabled=true', 'postgresql.auth.username=postgres', 'postgresql.image.digest=latest',
+                'postgresql.auth.existingSecret=rock-secret', 'postgresql.persistence.existingClaim=rock-source-snapshots'):
+        render(chart, *options, bad, reject=True)
+
+
+def check_object_storage(chart):
+    client = ['sourceSnapshots.enabled=true', 'objectStorage.enabled=true',
+              'objectStorage.existingSecret=rock-client']
+    bundled = ['minio.enabled=true', 'minio.auth.existingSecret=rock-root',
+               'minio.image.registry=registry.example.org', 'minio.image.repository=rock/minio',
+               'minio.image.digest=sha256:' + 'a' * 64, 'minio.service.ports.api=9090']
+    endpoint = 'https://s3.example.org'
+    for options in (bundled, ['objectStorage.endpoint=' + endpoint]):
+        obj = render(chart, *client, *options)
+        pod = obj['Deployment', 'rock-server']['template']['spec']
+        assert 'rock-root' not in str(pod)
+        assert 'ROCK_S3_' not in str(pod.get('initContainers'))
+        assert {'name': 'source-snapshots', 'emptyDir': {'sizeLimit': '5Gi'}} in pod['volumes']
+        assert ('PersistentVolumeClaim', 'rock-source-snapshots') not in obj
+        env = {v['name']: v for v in pod['containers'][0]['env']}
+        assert env['ROCK_S3_ENDPOINT']['value'] == ('http://rock-minio:9090' if options is bundled else endpoint)
+        for key in ('access-key', 'secret-key'):
+            assert env['ROCK_S3_' + key.upper().replace('-', '_')]['valueFrom']['secretKeyRef'] == {
+                'name': 'rock-client', 'key': key}
+        if options is not bundled:
+            assert ('StatefulSet', 'rock-minio') not in obj
+            continue
+        server = obj['StatefulSet', 'rock-minio']
+        assert server['volumeClaimTemplates'][0]['spec']['resources']['requests']['storage'] == '10Gi'
+        assert not server['template']['spec']['automountServiceAccountToken']
+        assert 'rock-root' in str(server) and 'rock-client' not in str(server)
+        assert obj['Service', 'rock-minio']['ports'][0]['port'] == 9090
+        assert obj['NetworkPolicy', 'rock-minio']['podSelector'] == server['selector']
+    ci = ['ciStorage.enabled=true', 'ciStorage.existingSecret=rock-transfer',
+          'dockerfilePilot.project=pilot', 'dockerfilePilot.builder=example.org/ci']
+    obj = render(chart, *bundled, *ci, 'sourceSnapshots.enabled=true')
+    assert ('PersistentVolumeClaim', 'rock-source-snapshots') in obj
+    pod = obj['Deployment', 'rock-server']['template']['spec']
+    assert 'rock-transfer' not in str(pod['initContainers'])
+    env = {v['name']: v for v in pod['containers'][0]['env']}
+    assert 'ROCK_S3_ENDPOINT' not in env
+    assert env['ROCK_CI_S3_ENDPOINT']['value'] == 'http://rock-minio:9090'
+    assert env['ROCK_CI_S3_ACCESS_KEY']['valueFrom']['secretKeyRef']['name'] == 'rock-transfer'
+    assert obj['NetworkPolicy', 'rock-minio-ci']['podSelector']['matchLabels'] == {'rock.dev/step':'build','rock.dev/project-id':'pilot'}
+    if 'pipelineTemplates' in defaults:
+        assert not any(kind == 'WorkflowTemplate' for kind, name in obj)
+        render(chart, 'pipelineTemplates.enabled=true', reject=True)
+        installed = render(chart, *bundled, *ci, 'sourceSnapshots.enabled=true', 'pipelineTemplates.enabled=true')
+        server = installed['Deployment', 'rock-server']['template']['spec']['containers'][0]
+        pins = json.loads(next(e['value'] for e in server['env'] if e['name'] == 'ROCK_CI_TEMPLATE_HASHES'))
+        assert len(pins) == 5
+        for name, digest in pins.items():
+            spec = installed['WorkflowTemplate', name]
+            assert hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(',', ':')).encode()).hexdigest() == digest
+        pipeline = installed['WorkflowTemplate', 'rock-container-build-v1']
+        assert pipeline['serviceAccountName'] == 'rock-workflow-executor' and not pipeline['automountServiceAccountToken']
+        tasks = pipeline['templates'][0]['dag']['tasks']
+        assert [t['name'] for t in tasks] == ['prepare', 'check', 'build', 'publish']
+        for i, task in enumerate(tasks):
+            ref = task['templateRef']
+            component = installed['WorkflowTemplate', ref['name']]['templates'][0]
+            assert ref['template'] == component['name'] == task['name']
+            assert task.get('dependencies', []) == ([tasks[i-1]['name']] if i else [])
+            secrets = [v['secret']['secretName'] for v in component.get('volumes', []) if 'secret' in v]
+            assert secrets == {0: ['{{workflow.name}}-context'], 3: ['{{workflow.name}}-push']}.get(i, [])
+    render(chart, *ci, 'ciStorage.endpoint=' + endpoint)
+    for bad in ('ciStorage.bucket=rock', 'ciStorage.existingSecret=rock-root', 'ciStorage.existingSecret=rock-client', 'ciStorage.existingSecret='):
+        render(chart, *client, *bundled, *ci, bad, reject=True)
+    restored = render(chart, *bundled, 'minio.persistence.existingClaim=restored-minio')
+    assert 'volumeClaimTemplates' not in restored['StatefulSet', 'rock-minio']
+    for bad in ('minio.image.digest=latest', 'minio.auth.existingSecret=rock-client',
+                'minio.persistence.existingClaim=data-rock-mariadb-0', 'objectStorage.endpoint=' + endpoint,
+                'sourceSnapshots.existingClaim=old', 'objectStorage.existingSecret='):
+        render(chart, *client, *bundled, bad, reject=True)
+    render(chart, *client, reject=True)
 
 
 def check_r5(chart, fresh, defaults):
@@ -291,7 +433,7 @@ def check_resource_policy(chart, defaults):
 chart = sys.argv[1]
 meta = metadata(chart)
 candidate = meta['version']
-r5 = candidate.startswith('0.5.')
+r5 = r5_schema(candidate) is not None
 builtin = candidate not in ('0.2.0', '0.3.0', '0.3.1', '0.3.2-rc.1', '0.3.2-rc.2')
 defaults = yaml.safe_load(subprocess.check_output([HELM, 'show', 'values', chart], text=True))
 managed_rbac = not chart.endswith('.tgz') or 'rbac' in defaults
@@ -308,6 +450,12 @@ repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astr
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
 fresh = render(chart, *external)
+if r5_schema(candidate) in (71, 72):
+    check_source_snapshots(chart, fresh)
+if 'objectStorage' in defaults:
+    check_object_storage(chart)
+if 'postgresql' in defaults:
+    check_postgresql(chart)
 optional_origin = r5 or not chart.endswith('.tgz') or (candidate.startswith('0.4.') and candidate not in ('0.4.0-rc.1', '0.4.0-rc.2'))
 if optional_origin:
     for objects in (fresh, render(chart, 'publicOrigin='), render(chart, 'publicOrigin=null'),
@@ -460,7 +608,7 @@ for bad in ('nginx.enabled=false', 'service.port=0', 'service.port=65536',
     render(chart, bad, reject=True)
 for baseline in sys.argv[2:]:
     previous = metadata(baseline)['version']
-    if r5 and (previous in ('0.4.0', '0.4.1') or previous.startswith('0.5.')):
+    if r5 and (previous in ('0.4.0', '0.4.1') or r5_schema(previous) is not None):
         legacy_proxy = previous.startswith('0.4.')
         if not legacy_proxy:
             assert r5_schema(previous) <= r5_schema(candidate), 'Refusing R5 schema downgrade'

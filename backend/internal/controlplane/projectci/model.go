@@ -41,6 +41,7 @@ func TemplateErrorMessage(err error) string {
 }
 
 type Config struct {
+	Dockerfile        *DockerfileBuild  `json:"dockerfile,omitempty"`
 	DefinitionVersion int               `json:"definition_version,omitempty"`
 	Parameters        map[string]string `json:"parameters,omitempty"`
 	Manifest          string            `json:"-"`
@@ -138,12 +139,14 @@ func ValidTemplate(value string) bool { return len(value) <= 63 && resourceName.
 func ValidCommit(value string) bool { return commitHash.MatchString(value) }
 
 type Step struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Type       string     `json:"type"`
-	Status     string     `json:"status"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	InputContextDigest  string     `json:"input_context_digest,omitempty"`
+	OutputContextDigest string     `json:"output_context_digest,omitempty"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	Type                string     `json:"type"`
+	Status              string     `json:"status"`
+	StartedAt           *time.Time `json:"started_at,omitempty"`
+	FinishedAt          *time.Time `json:"finished_at,omitempty"`
 }
 
 type Result struct {
@@ -188,6 +191,7 @@ func WorkflowName(id uuid.UUID) string { return "rock-ci-" + strings.ReplaceAll(
 
 type Claim struct{ MessageID, RunID, Token uuid.UUID }
 type Input struct {
+	LogOptions  LogOptions                 `json:"-"`
 	CanDispatch func(context.Context) bool `json:"-"`
 	Run         Run
 	Token       []byte

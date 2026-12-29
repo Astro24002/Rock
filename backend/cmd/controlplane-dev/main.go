@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"rock/internal/controlplane/account"
@@ -106,7 +105,7 @@ func configureDevelopmentAdmin(dir string) error {
 	if err != nil {
 		return err
 	}
-	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(cfg.Dialector(nil), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return errors.New("open development database")
 	}
@@ -435,7 +434,7 @@ func seedDatabase(dir string) error {
 	if err != nil {
 		return err
 	}
-	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(cfg.Dialector(nil), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return errors.New("open development database")
 	}

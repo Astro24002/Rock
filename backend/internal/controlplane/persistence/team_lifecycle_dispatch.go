@@ -50,6 +50,9 @@ func dispatchableEvents(q *gorm.DB, kind outbox.EventType) *gorm.DB {
 		table = "deployments"
 	case outbox.EventProjectCIRequested:
 		condition = "(" + dispatchEnabled + ") OR JSON_EXTRACT(w.result,'$.workflow_uid') IS NOT NULL"
+		if q.Dialector.Name() == "postgres" {
+			condition = "(" + dispatchEnabled + ") OR convert_from(w.result, 'UTF8')::json->'workflow_uid' IS NOT NULL"
+		}
 	}
 	return q.Where(`EXISTS (SELECT 1 FROM ` + table + ` w JOIN teams t ON t.id=w.team_id
 		LEFT JOIN team_dispatch_holds h ON h.operation_id=w.id

@@ -2,6 +2,7 @@ package persistence
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -359,6 +360,23 @@ func TestArtifactCatalog(t *testing.T) {
 	require.Empty(t, d.Next)
 	require.Equal(t, run.String(), d.Origins[0].RunID)
 	require.Equal(t, strings.Repeat("a", 40), d.Origins[0].CommitSHA)
+	projectQuery := artifact.Query{TeamID: teamID, ProjectID: uuid.MustParse(d.Origins[0].ProjectID), RunID: run, Limit: 1}
+	config, err := json.Marshal(projectci.Config{Dockerfile: &projectci.DockerfileBuild{
+		PlanID: uuid.NewString(), PlanName: "app-server", PlanVersion: 2,
+	}})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&projectCIRunRow{}).Where("id = ?", run.String()).Update("configuration", config).Error)
+	origins, err := repo.ProjectOrigins(ctx, projectQuery)
+	require.NoError(t, err)
+	require.Len(t, origins.Origins, 1)
+	require.Equal(t, "app-server", origins.Origins[0].PlanName)
+	require.Equal(t, 2, origins.Origins[0].PlanVersion)
+	require.NotEmpty(t, d.Digest)
+	require.Equal(t, d.Digest, origins.Origins[0].Digest)
+	projectQuery.TeamID = uuid.New()
+	origins, err = repo.ProjectOrigins(ctx, projectQuery)
+	require.NoError(t, err)
+	require.Empty(t, origins.Origins)
 	q.RunID = uuid.Nil
 	d, err = repo.ArtifactDetail(ctx, q)
 	require.NoError(t, err)

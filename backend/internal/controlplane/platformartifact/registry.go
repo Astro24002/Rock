@@ -140,8 +140,26 @@ func (a Access) registry() (name.Registry, error) {
 // This guard sits below authentication, so it also covers token exchanges,
 // localhost HTTP fallback, pagination and registry-supplied upload URLs.
 type registryTransport struct {
-	origin     string
-	createOnly string
+	origin          string
+	createOnly      string
+	localBlobPrefix string
+}
+
+// Do not put registry-supplied URLs, upload state or headers in diagnostics.
+type registryRefusal struct {
+	reason, method string
+	status         int
+}
+
+func (r *registryRefusal) Error() string { return r.reason }
+func (r *registryRefusal) Unwrap() error { return ErrRegistry }
+
+func RegistryRefusal(err error) (reason, method string, status int) {
+	var refusal *registryRefusal
+	if errors.As(err, &refusal) {
+		return refusal.reason, refusal.method, refusal.status
+	}
+	return "", "", 0
 }
 
 func (t registryTransport) allowed(u *url.URL) bool {
@@ -153,7 +171,7 @@ func (t registryTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		if req.Body != nil {
 			req.Body.Close()
 		}
-		return nil, ErrRegistry
+		return nil, &registryRefusal{"request_origin", req.Method, 0}
 	}
 	if req.Method == http.MethodPut && req.URL.Path == t.createOnly {
 		req = req.Clone(req.Context())
@@ -165,7 +183,15 @@ func (t registryTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		resp.Body.Close()
-		return nil, ErrRegistry
+		// A registry backed by object storage may redirect blob HEADs. For a
+		// local CI tar only, decline deduplication and upload to the original
+		// registry instead. Never change manifest checks or follow Location.
+		if req.Method == http.MethodHead && resp.StatusCode == http.StatusTemporaryRedirect && t.localBlobPrefix != "" {
+			if digest, ok := strings.CutPrefix(req.URL.EscapedPath(), t.localBlobPrefix); ok && validDigest(digest) {
+				return &http.Response{Request: req, StatusCode: http.StatusNotFound, Status: "404 Not Found", Header: make(http.Header), Body: http.NoBody}, nil
+			}
+		}
+		return nil, &registryRefusal{"redirect", req.Method, resp.StatusCode}
 	}
 	// Check the advertised realm before the library normalizes its scheme.
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -174,7 +200,7 @@ func (t registryTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 				realm, err := url.Parse(c.Parameters["realm"])
 				if err != nil || !t.allowed(realm) {
 					resp.Body.Close()
-					return nil, ErrRegistry
+					return nil, &registryRefusal{"token_realm", req.Method, resp.StatusCode}
 				}
 			}
 		}
@@ -183,18 +209,22 @@ func (t registryTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 		u, err := req.URL.Parse(loc)
 		if err != nil || !t.allowed(u) {
 			resp.Body.Close()
-			return nil, ErrRegistry
+			return nil, &registryRefusal{"location_origin", req.Method, resp.StatusCode}
 		}
 	}
 	return resp, nil
 }
 
 func (a Access) authenticated(ctx context.Context, reg name.Registry, createOnly string, scopes ...string) (http.RoundTripper, error) {
+	return a.authenticateTransport(ctx, reg, registryTransport{origin: a.Endpoint, createOnly: createOnly}, scopes...)
+}
+
+func (a Access) authenticateTransport(ctx context.Context, reg name.Registry, tr registryTransport, scopes ...string) (http.RoundTripper, error) {
 	auth := authn.Anonymous
 	if a.Username != "" {
 		auth = &authn.Basic{Username: a.Username, Password: string(a.Password)}
 	}
-	return transport.NewWithContext(ctx, reg, auth, registryTransport{a.Endpoint, createOnly}, scopes)
+	return transport.NewWithContext(ctx, reg, auth, tr, scopes)
 }
 
 func Check(ctx context.Context, reg Access) error {

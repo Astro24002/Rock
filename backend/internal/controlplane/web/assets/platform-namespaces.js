@@ -115,6 +115,8 @@
     return group;
   }
 
+  const pager = tablePager(render);
+  list.after(pager.bar);
   function render() {
     const query = input.value.trim().toLowerCase();
     reset.hidden = !query && !status && !name;
@@ -127,7 +129,7 @@
       tab.lastChild.textContent = key ? matches.filter(item=>item.status === key).length : matches.length;
     }
     filter.classList.toggle('selected', !!filter.value);
-    const rows = matches.filter(item => !status || item.status === status);
+    const rows = pager.slice(matches.filter(item => !status || item.status === status),JSON.stringify([query,status,name]));
     if (!rows.length) {
       list.replaceChildren(node('p', query || status ? '没有匹配的命名空间' : '暂无命名空间记录', 'empty-content'));
       return;
@@ -279,6 +281,7 @@
     panel.close();
     document.getElementById('namespace-time').textContent = '';
     items = null;
+    pager.bar.hidden = true;
     list.replaceChildren();
     discovery.hidden = true;
     result.hidden = !message;

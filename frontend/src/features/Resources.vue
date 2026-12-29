@@ -150,70 +150,71 @@ onBeforeUnmount(() => { revision++; session.resourceView = undefined })
 </script>
 
 <template>
-  <section data-page="/runtime/resources" class="resource-workspace wide-page">
+  <section data-page="/runtime/resources" class="content-section fill-workspace resource-workspace">
     <ResourceBreadcrumb v-if="!focus" :namespace="namespace" :kind="namespace && !error ? kind : undefined" :creating="creating" :ancestors="ancestors" />
-    <nav v-if="session.team" aria-label="资源类型" class="resource-nav">
-      <div class="namespace-nav">
-        <button v-for="v in views" :key="v.path" :aria-current="kind === v ? 'page' : undefined"
-          :aria-label="v.label" :data-kind="v.path" :disabled="!namespace || loading === 'namespaces'" @click="navigate(v.path, namespace)">
-          <component :is="v.icon" :size="16" aria-hidden="true" />{{ v.label }}
-        </button>
+    <div class="section-heading"><h1>资源管理</h1></div>
+    <div class="work-surface resource-layout">
+      <nav v-if="session.team" aria-label="资源类型" class="resource-nav">
+        <div class="namespace-nav">
+          <button v-for="v in views" :key="v.path" :aria-current="kind === v ? 'page' : undefined"
+            :aria-label="v.label" :data-kind="v.path" :disabled="!namespace || loading === 'namespaces'" @click="navigate(v.path, namespace)">
+            <component :is="v.icon" :size="16" aria-hidden="true" />{{ v.label }}
+          </button>
+        </div>
+        <div v-for="g in visibleGroups" :key="g.name" role="group" :aria-label="g.name">
+          <h2>{{ g.name }}</h2>
+          <button v-for="k in g.kinds" :key="k.path" :aria-current="kind === k ? 'page' : undefined"
+            :aria-label="menuLabel(k)" :title="menuLabel(k)" :data-kind="k.path"
+            :disabled="!namespace || loading === 'namespaces'" @click="navigate(k.path, namespace)">
+            <component :is="k.icon" :size="16" aria-hidden="true" />{{ k.label === 'PVC' ? 'PVC' : menuLabel(k) }}
+          </button>
+        </div>
+      </nav>
+      <div class="resource-content">
+        <ResourceCreate v-if="creating && namespace && !error" :key="`${namespace}/${kind.path}`"
+          :namespaces="namespaces" :namespace="namespace" :kind="kind" @locate="navigate" />
+        <template v-else>
+          <header v-if="!focus && session.team" class="resource-heading">
+            <h2>{{ namespace ? title : 'Namespace' }} <small v-if="snapshot">{{ snapshot.items.length }}</small></h2>
+            <label v-if="namespaces.length">Namespace
+              <select :value="namespace" :disabled="loading === 'namespaces'" @change="navigate(kind.path, ($event.target as HTMLSelectElement).value)">
+                <option v-if="!namespace" disabled value="">请选择 Namespace</option>
+                <option v-for="name in namespaces" :key="name">{{ name }}</option>
+              </select>
+            </label>
+            <time v-if="observed && (panorama || kind.path === 'events')" :datetime="observed" :title="observed">
+              更新于 {{ new Date(observed).toLocaleTimeString('zh-CN') }}
+            </time>
+            <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="!!loading" @click="load(true)"><RefreshCw :size="16" /></button>
+            <RouterLink v-if="session.canCreateResources && namespace && example" class="button primary resource-add"
+              :to="{query:{team:session.team.team_id, namespace, kind:kind.path, create:'1', example:'1'}}"><Plus :size="16" />新增 {{ kind.label }}</RouterLink>
+            <button v-else-if="session.canCreateResources && namespace" class="button primary resource-add" :disabled="!!loading"
+              @click="router.push({query:{team:session.team.team_id, namespace, kind:kind.path, create:'1'}})"><Plus :size="16" />新增资源</button>
+          </header>
+          <div v-if="!session.team" class="wb-chooser">
+            <h2>{{ session.teams.length ? '选择团队' : '暂无可用团队' }}</h2>
+            <button v-for="t in session.teams" :key="t.team_id" class="wb-choice" @click="$emit('pick', t.team_id)">
+              <span class="wb-icon"><Users /></span>{{ t.name }}<small>{{ roleText(t) }}</small><span class="wb-icon"><ChevronRight /></span>
+            </button>
+          </div>
+          <template v-else>
+            <div v-if="error" class="resource-state" role="alert">
+              <span>{{ error }}</span><button class="button primary" @click="load(true)">重试</button>
+            </div>
+            <p v-else-if="loading" class="resource-state" role="status">正在读取 {{ loading === 'namespaces' ? 'Namespace' : kind.label }}…</p>
+            <div v-else-if="!namespace" class="resource-state resource-grants" role="status">
+              <strong>当前团队暂无已授权的 Namespace。</strong>
+              <span>请联系平台管理员，在「平台管理后台 → 命名空间」为当前团队分配 Namespace。</span>
+              <span>团队 ID：<code>{{ session.team.team_id }}</code></span>
+            </div>
+            <p v-if="missing" role="status">未找到对应 UID 的 {{ kind.label }}，资源可能已删除或重建。</p>
+            <NamespaceView v-if="panorama" :items="panorama.items" :unavailable="panorama.unavailable" :groups="visibleGroups"
+              :map-view="kind.path === 'panorama'" @locate="(path, uid) => navigate(path, namespace, uid)" />
+            <component :is="group.view" v-else-if="snapshot" :key="`${namespace}/${kind.path}`" :scope="ancestors.at(-1)"
+              :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot.items" :observed="observed" @locate="navigate" />
+          </template>
+        </template>
       </div>
-      <div v-for="g in visibleGroups" :key="g.name" role="group" :aria-label="g.name">
-        <h2>{{ g.name }}</h2>
-        <button v-for="k in g.kinds" :key="k.path" :aria-current="kind === k ? 'page' : undefined"
-          :aria-label="menuLabel(k)" :title="menuLabel(k)" :data-kind="k.path"
-          :disabled="!namespace || loading === 'namespaces'" @click="navigate(k.path, namespace)">
-          <component :is="k.icon" :size="16" aria-hidden="true" />{{ k.label === 'PVC' ? 'PVC' : menuLabel(k) }}
-        </button>
-      </div>
-    </nav>
-    <div class="resource-content">
-    <ResourceCreate v-if="creating && namespace && !error" :key="`${namespace}/${kind.path}`"
-      :namespaces="namespaces" :namespace="namespace" :kind="kind" @locate="navigate" />
-    <template v-else>
-    <header v-if="!focus" class="resource-heading">
-      <h1>{{ namespace && !error ? title : '资源管理' }} <small v-if="snapshot">{{ snapshot.items.length }}</small></h1>
-      <template v-if="session.team">
-        <label v-if="namespaces.length">Namespace
-          <select :value="namespace" :disabled="loading === 'namespaces'" @change="navigate(kind.path, ($event.target as HTMLSelectElement).value)">
-            <option v-if="!namespace" disabled value="">请选择 Namespace</option>
-            <option v-for="name in namespaces" :key="name">{{ name }}</option>
-          </select>
-        </label>
-        <time v-if="observed && (panorama || kind.path === 'events')" :datetime="observed" :title="observed">
-          更新于 {{ new Date(observed).toLocaleTimeString('zh-CN') }}
-        </time>
-        <button class="button" title="刷新资源管理" aria-label="刷新资源管理" :disabled="!!loading" @click="load(true)"><RefreshCw :size="16" /></button>
-        <RouterLink v-if="session.canCreateResources && namespace && example" class="button primary resource-add"
-          :to="{query:{team:session.team.team_id, namespace, kind:kind.path, create:'1', example:'1'}}"><Plus :size="16" />新增 {{ kind.label }}</RouterLink>
-        <button v-else-if="session.canCreateResources && namespace" class="button primary resource-add" :disabled="!!loading"
-          @click="router.push({query:{team:session.team.team_id, namespace, kind:kind.path, create:'1'}})"><Plus :size="16" />新增资源</button>
-      </template>
-    </header>
-    <div v-if="!session.team" class="wb-chooser">
-      <h2>{{ session.teams.length ? '选择团队' : '暂无可用团队' }}</h2>
-      <button v-for="t in session.teams" :key="t.team_id" class="wb-choice" @click="$emit('pick', t.team_id)">
-        <span class="wb-icon"><Users /></span>{{ t.name }}<small>{{ roleText(t) }}</small><span class="wb-icon"><ChevronRight /></span>
-      </button>
-    </div>
-    <template v-else>
-      <div v-if="error" class="resource-state" role="alert">
-        <span>{{ error }}</span><button class="button primary" @click="load(true)">重试</button>
-      </div>
-      <p v-else-if="loading" class="resource-state" role="status">正在读取 {{ loading === 'namespaces' ? 'Namespace' : kind.label }}…</p>
-      <div v-else-if="!namespace" class="resource-state resource-grants" role="status">
-        <strong>当前团队暂无已授权的 Namespace。</strong>
-        <span>请联系平台管理员，在「平台管理后台 → 命名空间」为当前团队分配 Namespace。</span>
-        <span>团队 ID：<code>{{ session.team.team_id }}</code></span>
-      </div>
-      <p v-if="missing" role="status">未找到对应 UID 的 {{ kind.label }}，资源可能已删除或重建。</p>
-      <NamespaceView v-if="panorama" :items="panorama.items" :unavailable="panorama.unavailable" :groups="visibleGroups"
-        :map-view="kind.path === 'panorama'" @locate="(path, uid) => navigate(path, namespace, uid)" />
-      <component :is="group.view" v-else-if="snapshot" :key="`${namespace}/${kind.path}`" :scope="ancestors.at(-1)"
-        :kind="kind" :namespace="namespace" :focus="focus" :items="snapshot.items" :observed="observed" @locate="navigate" />
-    </template>
-    </template>
     </div>
   </section>
 </template>

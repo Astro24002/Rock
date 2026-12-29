@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+  if ($('[data-page="/releases"][data-preview]')) return;
   const el=(tag,value='',cls='')=>{
     const node=document.createElement(tag);
     node.textContent=value;

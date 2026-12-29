@@ -1,0 +1,33 @@
+{{- if .Values.pipelineTemplates.enabled }}
+{{- if or (not .Values.sourceSnapshots.enabled) (not .Values.ciStorage.enabled) (not .Values.dockerfilePilot) }}
+{{- fail "pipelineTemplates requires sourceSnapshots, ciStorage and dockerfilePilot" }}
+{{- end }}
+{{- $names := list }}
+{{- range $path, $_ := .Files.Glob "files/pipelines/*.yaml" }}
+{{- $manifest := $.Files.Get $path | fromYaml }}
+{{- $names = append $names $manifest.metadata.name }}
+{{- $_ := set $manifest.metadata "namespace" $.Release.Namespace }}
+---
+{{ $manifest | toYaml }}
+{{ end }}
+{{- if .Values.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rock-pipeline-reader, namespace: {{ .Release.Namespace | quote }}}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflowtemplates]
+    resourceNames: {{ $names | toJson }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rock-pipeline-reader, namespace: {{ .Release.Namespace | quote }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rock-pipeline-reader}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "rock.accountName" . | quote }}
+    namespace: {{ .Release.Namespace | quote }}
+{{- end }}
+{{- end }}

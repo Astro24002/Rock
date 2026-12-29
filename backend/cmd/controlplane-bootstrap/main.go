@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"rock/internal/controlplane/account"
@@ -122,7 +120,7 @@ func waitDatabase(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	db, err := sql.Open("mysql", cfg.DSN)
+	db, err := cfg.OpenSQL()
 	if err != nil {
 		return errors.New("invalid database configuration")
 	}
@@ -201,7 +199,7 @@ func applyBootstrap(ctx context.Context, db *gorm.DB, manifest bootstrap.Manifes
 }
 
 func openDatabase(cfg config.Database) (*gorm.DB, error) {
-	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	db, err := gorm.Open(cfg.Dialector(nil), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		return nil, errors.New("open control-plane database")
 	}

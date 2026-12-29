@@ -25,7 +25,7 @@ const routes = `/ /login /register /workbench /releases /applications /runtime /
   /projects/detail?team=22222222-2222-4222-8222-222222222222&project=test /workspaces
   /environments /settings/models /settings/credentials /settings/ssh-keys /settings/identity
   /system/status /system/commands /system/requests /observability /team/discovery`.split(/\s+/)
-if ([66,67,68,69].includes(expectedSchema)) routes.push('/admin/registries')
+if ([66,67,68,69,71].includes(expectedSchema)) routes.push('/admin/registries')
 if (expectedSchema === 66) routes.push('/admin/artifacts')
 const resources = new Set()
 let platformWorkspace = false
@@ -72,7 +72,7 @@ for (const path of resources) {
   assert.ok(content.length)
   if (compareWeb) compare((path.startsWith('/assets/') ? 'dist' : 'assets') + path, content)
 }
-if ([67,68,69].includes(expectedSchema)) await request('/admin/artifacts', 404)
+if ([67,68,69,71].includes(expectedSchema)) await request('/admin/artifacts', 404)
 for (const path of ['/unknown', '/v1/unknown', '/assets/missing.js', '/missing.js']) {
   assert.doesNotMatch(await (await request(path, 404)).text(), /<!doctype html>/i)
 }
@@ -96,7 +96,7 @@ assert.equal(me.email, username === 'admin' ? 'admin@rock.invalid' : username)
 const memberships = (await (await request('/v1/me/teams', 200, {headers:{cookie}})).json()).data
 assert.ok(memberships.some(t => t.team_id === teamID))
 const managed = memberships.some(t => t.is_default)
-const r5Schema = [64,65,66,67,68,69].includes(expectedSchema)
+const r5Schema = [64,65,66,67,68,69,71].includes(expectedSchema)
 if (r5Schema) assert.ok(routes.includes('/admin/reclaims'), 'Expected R5 admin routes')
 if (routes.includes('/admin/reclaims')) {
   const get = async (path, code=200) => (await (await request('/v1/'+path,code,{headers:{cookie}})).json()).data
@@ -362,7 +362,7 @@ if (mode === 'server' && process.env.ROCK_PLAYWRIGHT_MODULE) {
           const duplicate = (await again.json()).data
           assert.ok(!duplicate.plan_id && duplicate.items.every(i => i.status === 'failed'))
           await page.getByRole('button',{name:'查看资源'}).first().click()
-          await page.locator('.workload-row.expanded, .workload-detail h1').filter({hasText:'rock-create-demo'}).waitFor()
+          await page.locator('.workload-row.expanded, .workload-detail .resource-title').filter({hasText:'rock-create-demo'}).waitFor()
           console.log('Creation: JSON import, YAML, dry run, two objects, changed and reused plans rejected, duplicate denied, UID located')
         }
       }

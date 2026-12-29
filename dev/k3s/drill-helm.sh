@@ -29,7 +29,11 @@ chart_schema() {
   grep -Fxq 'name: rock' <<<"$metadata" || return 1
   version=$(awk '/^version:/ {print $2}' <<<"$metadata")
   number=$(awk '$1=="rock.dev/database-schema:" {gsub(/"/, "", $2); print $2}' <<<"$metadata")
-  if [[ $version == 0.6.0-dev.1 ]]; then
+  if [[ $version == 0.6.0-dev.3 || $version == 0.6.0-rc.1 ]]; then
+    [[ $number == 72 ]] && grep -Fxq "appVersion: $version" <<<"$metadata" || return 1
+  elif [[ $version == 0.6.0-dev.2 ]]; then
+    [[ $number == 71 ]] && grep -Fxq "appVersion: $version" <<<"$metadata" || return 1
+  elif [[ $version == 0.6.0-dev.1 ]]; then
     [[ $number == 69 ]] && grep -Fxq "appVersion: $version" <<<"$metadata" || return 1
   elif [[ $version == 0.5.* ]]; then
     [[ $version =~ ^0\.5\.[0-9]+(-(dev|rc)\.[1-9][0-9]*)?$ ]] || return 1
@@ -55,7 +59,7 @@ chart_schema() {
 # Validate both packages before touching the cluster. Never enter the generic
 # upgrade/rollback path with a different R5 image on the same database.
 schema=$(chart_schema "$chart")
-for baseline in 64 65 66 67; do
+for baseline in 64 65 66 67 68 69; do
   digestVar=ROCK_DRILL_${baseline}_DIGEST
   if [[ -n ${!digestVar:-} ]]; then
     [[ $schema == "$baseline" ]] || { echo "$digestVar does not match baseline schema $schema" >&2; exit 1; }
@@ -427,7 +431,7 @@ check() {
   fi
   local -x ROCK_DRILL_SCHEMA=$schema
   if [[ $schema != "$targetSchema" ]]; then local -x ROCK_DRILL_COMPARE_WEB=0; fi
-  if [[ $schema =~ ^6[4-9]$ && $schema == "$targetSchema" && ${ROCK_DRILL_LIFECYCLE:-0} == 1 && -z ${lifecycleDone:-} ]]; then
+  if [[ $schema =~ ^(6[4-9]|7[12])$ && $schema == "$targetSchema" && ${ROCK_DRILL_LIFECYCLE:-0} == 1 && -z ${lifecycleDone:-} ]]; then
     [[ $ROCK_DRILL_FIXTURE == 1 && $ns =~ ^rock-helm-drill-[a-z0-9]{5}$ ]]
     printf '%s' "$password" | KUBECONFIG="$config" node dev/k3s/check-lifecycle.mjs "$ns" "$uid"
     lifecycleDone=1

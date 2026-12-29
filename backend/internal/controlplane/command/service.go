@@ -167,6 +167,9 @@ func (s *Service) CreateProject(ctx context.Context, actor Actor, idempotencyKey
 			Description: command.Description, RepositoryURL: command.RepositoryURL, DefaultBranch: command.DefaultBranch,
 			Status: project.StatusActive, ConfigVersion: 1, CreatedAt: now, UpdatedAt: now,
 		}
+		if created.RepositoryURL == "" {
+			created.Source = project.SourceNone
+		}
 		if err := projectStore.CreateProject(ctx, created); err != nil {
 			switch {
 			case errors.Is(err, project.ErrTotalLimit), errors.Is(err, project.ErrDailyLimit), errors.Is(err, project.ErrMonthlyLimit), errors.Is(err, project.ErrYearLimit):
@@ -239,6 +242,9 @@ func (s *Service) CreateWorkspace(ctx context.Context, actor Actor, idempotencyK
 			}
 			if err != nil {
 				return err
+			}
+			if projectValue.SourceKind() != project.SourceGit {
+				return ErrInvalidCommand
 			}
 			owner, err := tx.FindUser(ctx, ownerID)
 			if errors.Is(err, identity.ErrUserNotFound) {

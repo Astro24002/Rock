@@ -13,6 +13,7 @@ const overview=[sample,{...sample,application:'数据服务',binding_id:'b2',run
  const browser=await chromium.launch();
  try{
   const page=await browser.newPage({viewport:{width:1440,height:900}});
+  await require('./legacy-delivery-fixture.cjs')(page);
   page.setDefaultTimeout(5500);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -149,7 +150,8 @@ const overview=[sample,{...sample,application:'数据服务',binding_id:'b2',run
     }
     data={policy_version:3,latest:joint,valid:!!policy.version,blockers:[]};
    }
-   if(p.endsWith('/delivery'))data={environments:[{id:'prod',name:'生产环境',protection:'production'},{id:'stage',name:'预发环境',protection:'staging',access_level:'approval'}],targets:[{id:'t1',name:'east-02',environment_id:'prod',kind:'kubernetes',namespace:'prod',version:2},{id:'t2',name:'stage',environment_id:'stage',kind:'kubernetes',namespace:'stage',version:1}]};
+   if(p.endsWith('/environment-types'))data={types:[]};
+   if(p.endsWith('/delivery'))data={environments:[{id:'prod',name:'生产环境',status:'active',protection:'production',access_level:'approval'},{id:'stage',name:'预发环境',status:'active',protection:'staging',access_level:'approval'}],targets:[{id:'t1',name:'east-02',environment_id:'prod',kind:'kubernetes',namespace:'prod',version:2},{id:'t2',name:'stage',environment_id:'stage',kind:'kubernetes',namespace:'stage',version:1}]};
    if(p.endsWith('/applications/portal/bindings'))data=[{target_id:'t2',protection:'staging',access_level:'approval',config:{...resources,replicas:3}}];
    if(p.endsWith('/deployments/d1'))data={deployment:{...latest,reason:'验证发布',snapshot:{revision:2,binding:{application_id:'portal'},resources,components:[{name:'portal-backend',port:8080,image}]}},events:[]};
    if(p.endsWith('/deployments/d2'))data={deployment:{...old,reason:'首次发布',snapshot:{revision:1,resources:{...resources,replicas:1},components:[{name:'portal-backend',port:8080,image:image.replace(/b{64}/,'a'.repeat(64))}]}},events:[]};
@@ -263,7 +265,7 @@ const overview=[sample,{...sample,application:'数据服务',binding_id:'b2',run
   assert.ok(!(await page.innerText('#rt-content')).includes('portal-backend'));
   await page.selectOption('#team-select','alpha',{force:true});
   await page.locator('.side-link[href="/team/environments"]').click();
-  await page.getByRole('button',{name:'生产审批'}).click();
+  await page.locator('#delivery-env-list article').filter({hasText:'生产环境'}).getByRole('button',{name:'审批授权'}).click();
   await page.selectOption('#policy-publisher','me');
   assert.equal(await page.locator('#policy-reviewer option[value=me]').evaluate(option=>option.disabled),true);
   assert.equal(await page.locator('#policy-save').isDisabled(),true);

@@ -277,7 +277,7 @@ async function loadIdentity(){
     const selected=$('#team-select').value;
     setAuthStatus('success','已连接',state.user?.display_name||state.user?.id||'身份查询成功');
     if (!new URLSearchParams(location.search).has('team') || selected) hideFeedback();
-    if(selected){await Promise.all([loadTeamContext(),loadWorkspaceOwners(),loadDevelopmentEnvironments()]);await loadProjects();}
+    if(selected){await Promise.all([loadTeamContext(),loadDevelopmentEnvironments()]);await loadProjects();}
     else{resetEnvironmentCatalogue();state.projects=[];state.workspaceOwners=[];state.workspaces=[];renderProjects([],'请选择一个有效团队。');updateWorkspaceProjectSelect();updateWorkspaceOwnerSelect();renderWorkspaces([],'请选择一个有效项目。');renderProjectDetail();}
   }else{
     resetEnvironmentCatalogue();
@@ -310,54 +310,169 @@ async function loadTeamContext(){
   context.className='context-result';const title=document.createElement('h4'),detail=document.createElement('p');title.textContent='团队上下文已解析';detail.textContent=[result.payload?.data?.name,RockRoles.labels(selectedMembership()),result.payload?.data?.membership_id].filter(Boolean).join(' / ');context.append(title,detail);
 }
 
+function directoryElement(tag,text,className=''){
+  const element=document.createElement(tag);
+  element.className=className;
+  element.textContent=text;
+  return element;
+}
+
+function directoryEmpty(body,message){
+  const cell=body.insertRow().insertCell();
+  cell.colSpan=body.closest('table').tHead.rows[0].cells.length;
+  cell.className='empty-content';
+  cell.textContent=message;
+}
+
+// Local lists know their total. Cursor-based endpoints can only report the current batch.
+function tablePager(change, sizes=[10,20,50,100]){
+  const bar=directoryElement('footer','','table-pager');
+  const summary=directoryElement('span',''), size=document.createElement('select');
+  const current=directoryElement('b','');
+  let page=0,scope;
+  bar.hidden=true;
+  summary.setAttribute('aria-live','polite');
+  bar.append(summary);
+  if(sizes.length){
+    const label=directoryElement('label','每页');
+    size.setAttribute('aria-label','每页条数');
+    for(const n of sizes)size.add(new Option(n,n));
+    size.value='20';
+    size.onchange=()=>go(0);
+    label.append(size);
+    bar.append(label);
+  }
+  function go(index){
+    page=index;
+    const surface=bar.closest('.work-surface,.oci-view');
+    change(index);
+    if(surface?.getBoundingClientRect().top<0)window.scrollTo({top:0,behavior:'instant'});
+  }
+  function arrow(direction,name){
+    const button=directoryElement('button','');
+    button.type='button';
+    button.title=name;
+    button.setAttribute('aria-label',name);
+    button.innerHTML=ROCK_ICONS.ChevronRight;
+    button.onclick=()=>go(page+direction);
+    return button;
+  }
+  const prev=arrow(-1,'上一页'),next=arrow(1,'下一页');
+  bar.append(prev,current,next);
+  function show(index,count,more,total){
+    page=index;
+    bar.hidden=false;
+    prev.disabled=!page;
+    next.disabled=!more;
+    const offset=page*Number(size.value);
+    summary.textContent=total==null?'本页 '+count+' 项':total?`第 ${offset+1}–${offset+count} 项，共 ${total} 项`:'共 0 项';
+    current.textContent=total==null?String(page+1):`${page+1} / ${Math.max(1,Math.ceil(total/Number(size.value)))}`;
+  }
+  function slice(items,key){
+    if(scope!==key){scope=key;page=0;}
+    const limit=Number(size.value);
+    page=Math.min(page,Math.max(0,Math.ceil(items.length/limit)-1));
+    const rows=items.slice(page*limit,(page+1)*limit);
+    show(page,rows.length,(page+1)*limit<items.length,items.length);
+    return rows;
+  }
+  return {bar,slice,show,get size(){return Number(size.value);}};
+}
+
+const projectPager=tablePager(()=>renderProjects(state.projects));
+$('#projects-section .work-surface').append(projectPager.bar);
+const projectSearch=$('#project-search');
+const projectTime=new Intl.DateTimeFormat('zh-CN',{
+  year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'
+});
+const integrationStates=new Map([
+  ['succeeded',['通过','success']],['running',['执行中','running']],['pending',['排队中','warning']],
+  ['failed',['失败','error']],['canceled',['已取消','neutral']],['none',['未运行','neutral']]
+]);
+function resetProjectSearch(){
+  projectSearch.value='';
+}
+$('#team-select').addEventListener('change',resetProjectSearch);
+projectSearch.addEventListener('input',()=>{
+  if(state.projects.length)renderProjects(state.projects);
+});
+
+function integrationState(project){
+  const run=project.activity?.integration;
+  return run ? run.status : 'none';
+}
+
+function hasProjectGit(project){
+  return project.source_kind ? project.source_kind==='git' : Boolean(project.repository_url);
+}
+
+function projectActivityValue(key,text=''){
+  const value=directoryElement('code',text);
+  value.title=text;
+  if(key==='deployment'){
+    const [image,digest]=text.split('@',2);
+    value.className='project-image';
+    const path=directoryElement('span','');
+    path.append(directoryElement('bdi',image));
+    value.replaceChildren(path);
+    if(digest)value.append(directoryElement('span','@'+digest,'project-digest'));
+  }
+  return value;
+}
+
 function renderProjects(values,message=''){
-  const list=$('#projects-list');list.replaceChildren();$('#projects-count').textContent=String(values.length);
-  if(message||!values.length){const empty=document.createElement('div');empty.className='empty-content';empty.textContent=message||'当前团队还没有登记项目。';list.append(empty);return;}
-  for(const project of values){
-    const card=document.createElement('a');
-    card.className='project-entry';
-    card.dataset.projectId=project.id;
-    card.href='/projects/detail?'+new URLSearchParams({team:project.team_id,project:project.id});
-    const slug=document.createElement('small');
-    slug.className='project-entry-slug mono';
-    slug.textContent=project.project_number||project.slug;
-    const name=document.createElement('h3');
-    name.textContent=project.name;
-    const repository=document.createElement('span');
-    repository.className='project-entry-url mono';
-    repository.textContent=project.repository_url;
-    const info=document.createElement('div');
-    info.className='project-entry-info';
-    info.append(name,slug,repository);
-    if(project.description?.trim()){
-      const note=document.createElement('span');
-      note.className='project-entry-note';
-      note.textContent=project.description;
-      info.append(note);
-    }
-    const activity=document.createElement('ul');
-    activity.className='project-entry-activity';
-    for(const [label,entry,empty] of [
-      ['最新代码分支',project.activity?.code,'暂无分支记录'],
-      ['最新集成分支',project.activity?.integration,'暂无集成记录'],
-      ['最新部署镜像',project.activity?.deployment,'暂无部署记录']
-    ]){
-      const row=document.createElement('li');
-      if(entry){
-        const identifier=document.createElement('span');
-        identifier.className='project-activity-value';
-        identifier.textContent=entry.value;
-        const time=document.createElement('time');
-        time.dateTime=entry.at;
-        time.textContent='（'+new Date(entry.at).toLocaleString('zh-CN',{hour12:false})+'）';
-        row.append(identifier,' '+label,time);
-      }else{
-        row.textContent=empty;
+  const list=$('#projects-list');
+  list.replaceChildren();
+  const term=projectSearch.value.trim().toLowerCase();
+  const items=values.filter(project=>{
+    return !term||[project.name,project.project_number,project.slug,project.repository_url,project.description]
+      .some(value=>value?.toLowerCase().includes(term));
+  });
+  $('#projects-count').textContent=String(items.length);
+  const rows=projectPager.slice(items,$('#team-select').value+'|'+term);
+  projectPager.bar.hidden=!!message;
+  if(message||!items.length){
+    directoryEmpty(list,message||(values.length?'没有匹配的工程项目。':'当前团队还没有登记项目。'));
+    return;
+  }
+  for(const project of rows){
+    const row=list.insertRow(),info=row.insertCell();
+    row.className='project-entry';
+    row.dataset.projectId=project.id;
+    const name=directoryElement('a',project.name,'directory-name');
+    name.href='/projects/detail?'+new URLSearchParams({team:project.team_id,project:project.id});
+    name.title=[project.name,project.description?.trim()].filter(Boolean).join('\n');
+    const number=directoryElement('code',project.project_number||project.slug,'directory-code');
+    number.title=number.textContent;
+    info.append(name,number);
+    for(const key of ['code','integration','deployment']){
+      const entry=project.activity?.[key],cell=row.insertCell();
+      if(!entry && (key!=='integration'||!hasProjectGit(project))){
+        const empty={code:hasProjectGit(project)?'暂无分支记录':'未关联仓库',integration:'-',deployment:'暂无部署记录'};
+        cell.append(directoryElement('small',empty[key]));
+        continue;
       }
-      activity.append(row);
+      const line=directoryElement('div','','directory-value');
+      cell.append(line);
+      if(entry){
+        line.append(projectActivityValue(key,entry.value));
+        const date=new Date(entry.at);
+        if(entry.at && Number.isFinite(date.getTime())){
+          const time=directoryElement('time',projectTime.format(date));
+          time.dateTime=entry.at;
+          cell.append(time);
+        }
+      }
+      if(key==='integration'){
+        const [label,tone]=integrationStates.get(integrationState(project))||['未知','neutral'];
+        line.append(directoryElement('span',label,'badge '+tone));
+      }
     }
-    card.append(info,activity);
-    list.append(card);
+    const enter=directoryElement('a','进入','text-link');
+    enter.href=name.href;
+    enter.insertAdjacentHTML('beforeend',ROCK_ICONS.ChevronRight);
+    enter.setAttribute('aria-label','进入 '+project.name);
+    row.insertCell().append(enter);
   }
 }
 
@@ -366,26 +481,61 @@ function detailProject(){
   const params=new URLSearchParams(location.search),teamID=params.get('team'),id=params.get('project');
   return teamID&&id&&teamID===$('#team-select').value?state.projects.find(project=>project.id===id&&project.team_id===teamID)||null:null;
 }
-let workspaceDataKey='',workspaceDataMessage='';
-function renderDetailWorkspaces(values,message=''){
-  const list=$('#project-workspaces-list');list.replaceChildren();
-  const project=detailProject();if(!project||$('#workspace-project-select').value!==project.id)return;
-  if(!message)message=workspaceDataKey===project.team_id+'|'+project.id?workspaceDataMessage:'正在查询开发空间…';
-  if(message||!values.length){const empty=document.createElement('div');empty.className='empty-content';empty.textContent=message||'当前项目还没有开发空间。';list.append(empty);return;}
-  const statuses={requested:'等待准备',provisioning:'准备中',ready:'已创建',failed:'失败',pausing:'暂停中',paused:'已暂停',resuming:'恢复中',recycling:'回收中',recycled:'已回收'};
-  for(const workspace of values){const row=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span');row.className='project-row-heading project-workspace-row';name.textContent=workspace.name;status.className='badge neutral';status.textContent=statuses[workspace.status]||workspace.status;row.append(name,status);list.append(row);}
+const workspacePreview=$('#workspaces-section .workspace-preview');
+workspacePreview.querySelector('.workspace-branch').innerHTML=ROCK_ICONS.GitBranch;
+workspacePreview.querySelector('.workspace-terminal').innerHTML=ROCK_ICONS.Terminal;
+$('#project-workspaces-view').append(workspacePreview.cloneNode(true));
+for(const section of document.querySelectorAll('[data-page][data-preview]')){
+  const preview=workspacePreview.cloneNode(true);
+  preview.querySelector('p').remove();
+  preview.querySelector('.workspace-terminal').innerHTML=ROCK_ICONS[section.dataset.preview];
+  const surface=section.querySelector('.work-surface');
+  surface.hidden=true;
+  surface.before(preview);
+}
+function projectViewURL(project,view,extra={}){
+  return '/projects/detail?'+new URLSearchParams({team:project.team_id,project:project.id,view,...extra});
+}
+function projectTrail(project,view,children=[]){
+  const parts=[];
+  if(project){
+    parts.push({name:project.name,href:projectViewURL(project,'overview')});
+    if(view!=='overview'){
+      const name=$('#project-tab-'+(view==='verification'?'outputs':view)).textContent;
+      parts.push({name,href:projectViewURL(project,view)},...children);
+    }
+  }
+  const current=parts.pop();
+  RockNavigation.detailTitle('/projects/detail',current?.name,undefined,parts);
 }
 function renderProjectDetail(message=''){
+  const current=detailProject();
+  const requested=new URLSearchParams(location.search).get('view');
+  const git=current && hasProjectGit(current);
+  const views=git?['repository','workspaces','integration','verification','settings','outputs']:['workspaces','settings','outputs'];
+  const view=views.includes(requested)?requested:'overview';
+  for(const name of ['overview','outputs'])document.dispatchEvent(new CustomEvent('rock-'+name+'-context',{detail:view===name?current:null}));
   if(location.pathname!=='/projects/detail'){document.dispatchEvent(new CustomEvent('rock-repository-context',{detail:null}));document.dispatchEvent(new CustomEvent('rock-ci-context',{detail:null}));return;}
-  const params=new URLSearchParams(location.search),teamID=params.get('team'),id=params.get('project'),project=detailProject(),empty=$('#project-detail-empty');
+  const params=new URLSearchParams(location.search),teamID=params.get('team'),id=params.get('project'),project=current,empty=$('#project-detail-empty');
+  projectTrail(project,view);
+  $('.project-detail-heading').hidden=!project;
   $('#project-detail-content').hidden=!project;empty.hidden=Boolean(project);
   if(!project){document.dispatchEvent(new CustomEvent('rock-repository-context',{detail:null}));document.dispatchEvent(new CustomEvent('rock-ci-context',{detail:null}));empty.textContent=!teamID||!id?'项目链接无效。':!state.user?'正在读取用户身份…':!$('#team-select').value?'请选择对应团队。':teamID!==$('#team-select').value?'项目不属于当前团队，请切换团队。':message||'项目不存在或无权访问。';return;}
   $('#project-detail-name').textContent=project.name;$('#project-detail-status').textContent=project.status==='active'?'正常':project.status;
-  $('#project-apps').href='/applications?'+new URLSearchParams({team:teamID,project:id});
-  const view=['repository','workspaces','integration','verification','settings'].includes(params.get('view'))?params.get('view'):'repository';
-  for(const button of document.querySelectorAll('[data-project-view]')){const active=button.dataset.projectView===view;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}
+  $('#project-detail-number').textContent=project.project_number||project.slug;
+  if(view==='settings'){
+    const facts=[['项目名称',project.name],['项目编号',project.project_number||project.slug],['默认分支',project.default_branch],
+      ['仓库地址',project.repository_url],['备注',project.description]];
+    $('#project-facts').replaceChildren(...facts.filter(([,value])=>value).map(([label,value])=>{
+      const group=document.createElement('div'),key=document.createElement('dt'),field=document.createElement('dd');
+      key.textContent=label;field.textContent=value;group.append(key,field);return group;
+    }));
+  }
+  for(const id of ['project-tab-repository','project-tab-integration'])$('#'+id).hidden=!git;
+  $('#project-return-outputs').href=projectViewURL(project,'outputs');
+  const tab=view==='verification'?'outputs':view;
+  for(const button of document.querySelectorAll('[data-project-view]')){const active=button.dataset.projectView===tab;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;}
   for(const panel of document.querySelectorAll('[data-project-panel]'))panel.hidden=panel.dataset.projectPanel!==view;
-  renderDetailWorkspaces(state.workspaces);
   document.dispatchEvent(new CustomEvent('rock-repository-context',{detail:view==='repository'?project:null}));
   document.dispatchEvent(new CustomEvent('rock-ci-context',{detail:view==='integration'?project:null}));
   document.dispatchEvent(new Event('rock-verification-context'));
@@ -393,9 +543,6 @@ function renderProjectDetail(message=''){
 function syncProjectDetail(){
   if(location.pathname!=='/projects/detail')return;
   const project=detailProject();renderProjectDetail();if(!project)return;
-  const workspaceChanged=$('#workspace-project-select').value!==project.id;
-  if(workspaceChanged){$('#workspace-project-select').value=project.id;$('#workspace-source-branch').value=project.default_branch;state.workspaces=[];renderWorkspaces([],'正在查询开发空间…');applyWorkspaceProjectDefault();}
-  if(workspaceChanged||new URLSearchParams(location.search).get('view')==='workspaces')loadWorkspaces();
   if($('#project-settings-select').value!==project.id){$('#project-settings-select').value=project.id;loadProjectConfiguration();}
 }
 
@@ -406,25 +553,26 @@ async function loadProjects(){
   const result=await request('团队项目','GET','/v1/teams/'+encodeURIComponent(teamID)+'/projects',{auth:true,teamID});
   if(state.projectRequest!==generation||state.authKey!==token||$('#team-select').value!==teamID)return;
   if(!result.ok){state.projects=[];state.workspaces=[];renderProjects([],authMessage(result));updateWorkspaceProjectSelect();renderWorkspaces([],authMessage(result));renderProjectDetail(authMessage(result));return;}
-  state.projects=Array.isArray(result.payload?.data)?result.payload.data:[];renderProjects(state.projects);updateWorkspaceProjectSelect();renderProjectDetail();await Promise.all([loadWorkspaces(),loadProjectConfiguration(),applyWorkspaceProjectDefault()]);
+  state.projects=Array.isArray(result.payload?.data)?result.payload.data:[];renderProjects(state.projects);updateWorkspaceProjectSelect();renderProjectDetail();await loadProjectConfiguration();
 }
 
 function updateWorkspaceProjectSelect(){
   const select=$('#workspace-project-select'),selected=select.value;select.replaceChildren();
-  const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent=state.projects.length?'选择工程项目':'当前团队没有工程项目';select.append(placeholder);
-  for(const project of state.projects){const option=document.createElement('option');option.value=project.id;option.textContent=project.name+' / '+(project.project_number||project.slug);select.append(option);}
+  const gitProjects=state.projects.filter(hasProjectGit);
+  select.append(new Option(gitProjects.length?'选择工程项目':'暂无关联 Git 仓库的项目',''));
+  for(const project of gitProjects)select.append(new Option(project.name+' / '+(project.project_number||project.slug),project.id));
   const detail=detailProject();
-  if(detail)select.value=detail.id;
-  else if(state.projects.some(project=>project.id===selected))select.value=selected;
-  else if(state.projects.length)select.value=state.projects[0].id;
-  select.disabled=!state.authKey||!state.projects.length;
+  if(detail && hasProjectGit(detail))select.value=detail.id;
+  else if(gitProjects.some(project=>project.id===selected))select.value=selected;
+  else if(gitProjects.length)select.value=gitProjects[0].id;
+  select.disabled=!state.authKey||!gitProjects.length;
   const project=state.projects.find(value=>value.id===select.value);
   if(project)$('#workspace-source-branch').value=project.default_branch;
   const settings=$('#project-settings-select'),settingsSelected=settings.value;
   settings.replaceChildren(new Option(state.projects.length?'选择工程项目':'先查询项目',''));
   for(const value of state.projects)settings.append(new Option(value.name+' / '+value.slug,value.id));
   settings.value=detail?.id||(state.projects.some(value=>value.id===settingsSelected)?settingsSelected:state.projects[0]?.id||'');
-  settings.disabled=select.disabled;
+  settings.disabled=!state.authKey||!state.projects.length;
   if(!state.projects.length)resetProjectConfiguration();
 }
 
@@ -627,7 +775,7 @@ async function loadDevelopmentEnvironments(){
   renderEnvironmentCatalogue(result.ok?'':authMessage(result));
   fillEnvironmentSelect($('#version-environment-select'),selected);fillEnvironmentSelect($('#workspace-environment-select'),workspaceSelected);
   await Promise.all([loadEnvironmentVersions(),loadEnvironmentVersions(true)]);
-  await Promise.all([loadProjectConfiguration(),applyWorkspaceProjectDefault()]);
+  await loadProjectConfiguration();
 }
 
 async function createDevelopmentEnvironment(event){
@@ -659,18 +807,8 @@ async function createDevelopmentEnvironmentVersion(event){
   }finally{submit.disabled=false;form.setAttribute('aria-busy','false');}
 }
 
-async function loadWorkspaceOwners(){
-  const teamID=$('#team-select').value;
-  if(!state.authKey||!teamID){state.workspaceOwners=[];updateWorkspaceOwnerSelect();return;}
-  state.workspaceOwners=[];updateWorkspaceOwnerSelect();
-  const result=await request('可分配 Workspace Owner','GET','/v1/teams/'+encodeURIComponent(teamID)+'/workspace-owners',{auth:true,teamID});
-  if($('#team-select').value!==teamID)return;
-  state.workspaceOwners=result.ok&&Array.isArray(result.payload?.data)?result.payload.data:[];
-  updateWorkspaceOwnerSelect();
-}
 
 function renderWorkspaces(values,message=''){
-  renderDetailWorkspaces(values,message);
   clearTimeout(state.workspacePollTimer);
   const list=$('#workspaces-list');list.replaceChildren();$('#workspaces-count').textContent=String(values.length);
   if(message||!values.length){const empty=document.createElement('div');empty.className='empty-content';empty.textContent=message||'当前项目还没有开发空间。';list.append(empty);return;}
@@ -809,12 +947,11 @@ async function changeWorkspaceLifecycle(event){
 
 async function loadWorkspaces({background=false}={}){
   const teamID=$('#team-select').value,projectID=$('#workspace-project-select').value,token=state.authKey,generation=++state.workspaceRequest;
-  if(!state.authKey||!teamID||!projectID){workspaceDataKey='';workspaceDataMessage='';state.workspaces=[];renderWorkspaces([],!state.authKey?'登录并选择团队后查询开发空间。':!teamID?'请选择一个有效团队。':'请选择一个工程项目。');return;}
+  if(!state.authKey||!teamID||!projectID){state.workspaces=[];renderWorkspaces([],!state.authKey?'登录并选择团队后查询开发空间。':!teamID?'请选择一个有效团队。':'请选择一个工程项目。');return;}
   const path='/v1/teams/'+encodeURIComponent(teamID)+'/projects/'+encodeURIComponent(projectID)+'/workspaces';
   const result=await request('项目开发空间','GET',path,{auth:true,teamID,background});
   if(state.workspaceRequest!==generation||state.authKey!==token||$('#team-select').value!==teamID||$('#workspace-project-select').value!==projectID)return;
-  workspaceDataKey=teamID+'|'+projectID;workspaceDataMessage=result.ok?'':authMessage(result);
-  if(!result.ok){state.workspaces=[];renderWorkspaces([],workspaceDataMessage);return;}
+  if(!result.ok){state.workspaces=[];renderWorkspaces([],authMessage(result));return;}
   state.workspaces=Array.isArray(result.payload?.data)?result.payload.data:[];renderWorkspaces(state.workspaces);
 }
 
@@ -858,13 +995,13 @@ async function createProject(event){
   if(!teamID)return;
   const body={
     name:data.get('name').trim(),
-    repository_url:data.get('repository_url'), description:data.get('description')
+    repository_url:data.get('repository_url').trim()||undefined, description:data.get('description')
   };
   submit.disabled=true;cancel.disabled=true;feedback.hidden=true;submit.setAttribute('aria-busy','true');
   try{
     const result=await request('创建项目','POST','/v1/teams/'+encodeURIComponent(teamID)+'/projects',{auth:true,teamID,body,command:true});
     if(state.authKey!==token||$('#team-select').value!==teamID)return;
-    if(result.ok){$('#project-create-dialog').close();form.reset();if(location.pathname==='/projects')showFeedback('项目已创建。','success');await loadProjects();}
+    if(result.ok){$('#project-create-dialog').close();form.reset();resetProjectSearch();if(location.pathname==='/projects')showFeedback('项目已创建。','success');await loadProjects();}
     else{feedback.hidden=false;feedback.className='inline-feedback error';feedback.textContent=authMessage(result);if($('#project-create-dialog').open)feedback.focus();}
   }finally{submit.disabled=false;cancel.disabled=false;submit.removeAttribute('aria-busy');}
 }
@@ -925,15 +1062,22 @@ $('#version-environment-select').addEventListener('change',()=>loadEnvironmentVe
 $('#workspace-environment-select').addEventListener('change',()=>{state.workspaceDefaultRequest++;loadEnvironmentVersions(true);});
 $('#workspace-environment-version').addEventListener('change',()=>{state.workspaceDefaultRequest++;updateWorkspaceVersionDetail();});
 for(const radio of document.querySelectorAll('[name="image_source"]'))radio.addEventListener('change',()=>{state.workspaceDefaultRequest++;updateWorkspaceImageSource();});
-$('#team-select').addEventListener('change',async()=>{if($('#project-create-dialog').open)$('#project-create-dialog').close();$('#context-result').hidden=true;state.projects=[];state.workspaces=[];renderProjects([],'正在查询团队项目…');updateWorkspaceProjectSelect();renderWorkspaces([],'请选择有效项目。');updateTeamSelects();renderProjectDetail('正在查询项目…');await Promise.all([loadTeamContext(),loadWorkspaceOwners(),loadDevelopmentEnvironments()]);await loadProjects();});
+$('#team-select').addEventListener('change',async()=>{if($('#project-create-dialog').open)$('#project-create-dialog').close();$('#context-result').hidden=true;state.projects=[];state.workspaces=[];renderProjects([],'正在查询团队项目…');updateWorkspaceProjectSelect();renderWorkspaces([],'请选择有效项目。');updateTeamSelects();renderProjectDetail('正在查询项目…');await Promise.all([loadTeamContext(),loadDevelopmentEnvironments()]);await loadProjects();});
 $('#project-create-form').addEventListener('submit',createProject);
 $('#open-project-create').addEventListener('click',()=>{if(!$('#open-project-create').disabled){$('#project-create-feedback').hidden=true;$('#project-create-dialog').showModal();}});
 $('#cancel-project-create').addEventListener('click',()=>{if(!$('#cancel-project-create').disabled)$('#project-create-dialog').close();});
 $('#project-create-dialog').addEventListener('cancel',event=>{if($('#submit-project-create').disabled)event.preventDefault();});
-document.addEventListener('rock-navigation',()=>{if(location.pathname!=='/projects'&&$('#project-create-dialog').open)$('#project-create-dialog').close();syncProjectDetail();});
-function navigateProjectView(view){const params=new URLSearchParams(location.search);params.set('view',view);window.RockNavigation.navigate('/projects/detail',{search:'?'+params.toString(),focus:false});}
+document.addEventListener('rock-navigation',()=>{
+  if(location.pathname!=='/projects'&&$('#project-create-dialog').open)$('#project-create-dialog').close();
+  if(location.pathname==='/projects/detail')syncProjectDetail();else renderProjectDetail();
+});
+function navigateProjectView(view,extra={},focus=false){
+  const project=detailProject();if(!project)return;
+  const url=new URL(projectViewURL(project,view,extra),location.origin);
+  window.RockNavigation.navigate(url.pathname,{search:url.search,focus});
+}
 for(const button of document.querySelectorAll('[data-project-view]'))button.addEventListener('click',()=>navigateProjectView(button.dataset.projectView));
-$('.project-detail-tabs').addEventListener('keydown',event=>{const tabs=[...document.querySelectorAll('[data-project-view]')],index=tabs.indexOf(document.activeElement);if(index<0)return;const next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:-1;if(next<0)return;event.preventDefault();tabs[next].focus();navigateProjectView(tabs[next].dataset.projectView);});
+$('.project-detail-tabs').addEventListener('keydown',event=>{const tabs=[...document.querySelectorAll('[data-project-view]:not([hidden])')],index=tabs.indexOf(document.activeElement);if(index<0)return;const next=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:-1;if(next<0)return;event.preventDefault();tabs[next].focus();navigateProjectView(tabs[next].dataset.projectView);});
 $('#project-settings-select').addEventListener('change',loadProjectConfiguration);
 $('#project-default-environment').addEventListener('change',()=>loadProjectDefaultVersions());
 $('#project-default-version').addEventListener('change',updateProjectDefaultDetail);

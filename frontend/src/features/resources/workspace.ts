@@ -1,6 +1,6 @@
 import { inject, type InjectionKey } from 'vue'
 
-export interface ListState { query:string; status:string; page:number; scroll:number }
+export interface ListState { query:string; status:string; page:number; scroll:number; pageSize?:number }
 interface Workspace {
   lists: Map<string, ListState>
   detail: {uid:string; tab:string}

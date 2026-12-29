@@ -70,6 +70,9 @@ func (s *Service) UpdateProjectRepositoryCredential(ctx context.Context, actor A
 		if err != nil {
 			return err
 		}
+		if p.SourceKind() != project.SourceGit {
+			return ErrInvalidCommand
+		}
 		if input.CredentialID != nil {
 			m, err := store.FindUsableProjectGitCredential(ctx, input.TeamID, *input.CredentialID, p.RepositoryURL, now)
 			if errors.Is(err, credential.ErrNotFound) || (err == nil && m.Ownership != "team" && m.OwnerUserID != actor.UserID) {

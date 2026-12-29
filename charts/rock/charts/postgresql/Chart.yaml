@@ -1,0 +1,9 @@
+apiVersion: v2
+name: postgresql
+description: Rock-maintained single-instance PostgreSQL for Rock Server
+type: application
+version: 0.1.0
+appVersion: "18.7"
+home: https://github.com/Astro24002/Rock
+sources:
+  - https://github.com/docker-library/postgres

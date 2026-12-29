@@ -15,7 +15,7 @@ func (r *Repository) SaveWorkspaceHealth(ctx context.Context, expected workspace
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row workspaceRow
 		query := tx.Where("id = ? AND version = ? AND status = ?", expected.ID.String(), expected.Version, workspace.StatusReady)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.First(&row).Error; err != nil {

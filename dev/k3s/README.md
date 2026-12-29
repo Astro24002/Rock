@@ -22,7 +22,10 @@ See [manual RC startup, checks and shutdown](environments/README.md) for
 http://localhost:18098. Different hosts isolate cookies. Never expose these
 ports to the LAN. Restart port forwards after Pod replacement.
 
-The `0.5.0` Chart uses schema 69, with separate image and Helm registry connections.
+The candidate Chart is `0.6.0-rc.1` (schema 72). Both `0.6.0-dev.1` and
+`0.5.0` use schema 69. Use matching images; never roll back the server on a
+migrated database. See [source snapshot storage](../../charts/rock/README.md#开发版源码快照)
+for the optional server-only PVC (`--set sourceSnapshots.enabled=true`).
 Smoke checks use the running version: dev.4 (schema 66), dev.5 (schema 67)
 and dev.6 check `/admin/registries` and anonymous API denial. Only dev.4
 serves `/admin/artifacts`; the disposable web drill expects 404 there on
@@ -33,6 +36,8 @@ export HELM=.local/k3s/tools/helm
 "$HELM" lint charts/rock --strict
 python3 -B dev/k3s/check-chart.py charts/rock
 python3 -B -m unittest discover -s dev/k3s/environments -v
+# Optional offline comparison: candidate first, retained baseline second.
+python3 -B dev/k3s/check-chart.py charts/rock /path/to/rock-0.6.0-dev.1.tgz
 ```
 
 On fresh schema 56+ disposable resource drills, `ROCK_DRILL_RESOURCES=1 ROCK_DRILL_WORKSPACE=1` also exercises creation. The drill temporarily grants `create` on the ten supported types within the disposable namespace. All ten Form templates must pass Kubernetes dry-run. Only ConfigMaps and a Service are persisted via Form, JSON and YAML. The drill checks missing, changed and replayed receipts, conflict handling and UID navigation. Admin and developer each create a ConfigMap; release manager and viewer must receive 403 on both endpoints. The drill removes its extra binding before revocation checks.
@@ -164,6 +169,30 @@ bash dev/k3s/drill-delivery.sh --web "$HOME/.kube/config"
 The fresh install uses a temporary `.test` host, a one-day certificate and a loopback-only Traefik middleware. Curl verifies the certificate, hostname and direct ingress rejection. Chromium pins the temporary public key and reaches the TLS endpoint via a local port-forward. The upgrade run forwards directly to the candidate Service. It deliberately references a missing ConfigMap with migrations off, checks the mount failure and Helm atomic recovery to revision 2, then restores revision 1 explicitly.
 
 Every revision replays one team creation and checks the operation ID, team and outbox row, plus the original Secret identity and version. Candidate checks compare the HTML and linked JS/CSS to the local Go embed inputs. The delivery drill runs separately on a Go test server with those inputs, not against the Helm database. Do not run additional controllers on either database.
+
+### PostgreSQL preview drill
+
+Run `bash dev/k3s/drill-postgresql.sh` with Helm 3 (`HELM` may override the binary), Docker, Go, Python 3 with PyYAML, OpenSSL, jq and curl. It uses temporary Docker databases on random loopback ports, not K3s or configured databases. It tests the chart's PostgreSQL init SQL, fresh bootstrap, failed import rollback, dry run, committed import, repeat refusal and first-login challenge. See the [import guide](../../charts/rock/charts/postgresql/README.md).
+
+### K3s storage drill
+
+`drill-storage.sh` requires the local single-node K3s context at `https://127.0.0.1:6443`, a default dynamic StorageClass, NetworkPolicy support, kubectl, Helm 3, Go, jq, OpenSSL, curl and the MinIO client `mc`. Use a trusted development host. Build the current `backend/Dockerfile.controlplane`, mirror the reviewed PostgreSQL 18 image from the subchart, and supply a compatible MinIO build with `minio` as its entrypoint. Push all three under distinct tags to **`localhost:15002/rock-dev/r8-storage`**. Use the manifest digests returned by the local registry, not local image IDs or upstream multi-platform digests.
+
+```bash
+HELM=.local/k3s/tools/helm MC=mc \
+DRILL_SERVER_DIGEST=sha256:<rock-server-digest> \
+DRILL_PG_DIGEST=sha256:<postgresql-digest> \
+DRILL_MINIO_DIGEST=sha256:<minio-digest> \
+bash dev/k3s/drill-storage.sh
+```
+
+Replace the three placeholders before running. The script packages the local Chart, creates a random `rock-storage-drill...` namespace without cluster grants, and provisions only synthetic credentials and data. It tests a developer login, snapshot candidates, restart, and an offline restore to a second release with new PVCs after uninstalling the first. It cleans up the namespace after checking its UID. On interruption, verify cleanup of that exact namespace, its volumes and temporary files. Never pass production credentials. This is not a deployment to `rock-dev` or `rock-rc`.
+
+Set `DRILL_ARGO=1` on that command to include a real two-step Workflow with a separate bucket, single-key credentials and explicit S3 artifacts. Requires the installed Argo Workflows CRDs and mirrored controller/executor images from `r8-ci.yaml`. No cluster CRDs are installed. The test uses the pinned PostgreSQL image as a shell only. Do not apply `r8-storage-workflow.yaml` separately.
+
+### Read-only development copy
+
+Operator-only, **uses actual local development data**. With `MC`, `DRILL_MINIO_DIGEST`, `DRILL_PG_DIGEST` as above, run `bash dev/k3s/drill-dev-copy.sh --read-rock-dev` on the designated local host only. Requires Docker with both the pinned PostgreSQL image and the mirrored MinIO image available, and enough space in `/dev/shm`. The script port-forwards `rock-dev/rock-mariadb-0` for a read-only consistent import, creates a short-lived non-root reader Pod with the source PVC mounted read-only, and uses the Rock keyring locally to check Git credential decryption. Only run with explicit access to these resources. It does not start Rock controllers or contact Git or Harbor. Test data lives in disposable Docker tmpfs volumes and a private `/dev/shm/rock-copy.*` directory. Check for leftovers after any interrupted run. This is a bounded check of the current small development fixture, not a cutover or an online migration tool.
 
 ### MariaDB drill
 

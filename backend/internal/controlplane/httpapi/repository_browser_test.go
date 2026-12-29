@@ -17,6 +17,22 @@ type repositorySourceFake struct {
 	actor, team, project uuid.UUID
 }
 
+func TestCandidatePermissions(t *testing.T) {
+	path := "/v1/teams/" + httpTeamID.String() + "/projects/" + uuid.NewString() + "/repository/build-candidates?branch=dev&commit=bad"
+	for _, role := range []team.Role{team.RoleViewer, team.RoleRelease, team.RoleDeveloper, team.RoleAdmin} {
+		source := &repositorySourceFake{}
+		router := newCommandTestRouter(t, commandFixture{commands: &fakeCommandService{}, membershipRole: role, repositoryBrowser: repobrowse.New(source)})
+		res := performJSONRequest(router, http.MethodGet, path, "", "Bearer valid-token", map[string][]string{"X-Active-Team-Id": {httpTeamID.String()}})
+		if role.CanDevelop() {
+			require.Equal(t, 422, res.Code)
+			require.Equal(t, 1, source.calls)
+		} else {
+			require.Equal(t, 403, res.Code)
+			require.Zero(t, source.calls)
+		}
+	}
+}
+
 func (s *repositorySourceFake) Load(_ context.Context, actor, team, project uuid.UUID) (repobrowse.Access, error) {
 	s.calls++
 	s.actor, s.team, s.project = actor, team, project

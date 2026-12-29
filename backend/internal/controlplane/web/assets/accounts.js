@@ -163,21 +163,45 @@ function accountPasswordMinimum(selector,minimum){
     }
     finally{body.current_password='';body.new_password='';button.disabled=false;}
   });
+  const usersPager=tablePager(index=>{offset=index*usersPager.size;loadUsers();},[10,20,50]);
+  $('#accounts-content .account-directory').append(usersPager.bar);
   function renderUsers(values,more){
-    const list=$('#accounts-list');list.replaceChildren();$('#accounts-count').textContent=String(values.length);$('#accounts-previous').disabled=offset===0;$('#accounts-next').disabled=!more;$('#accounts-page').textContent='第 '+(offset/50+1)+' 页';
-    if(!values.length){list.textContent='没有匹配的用户。';return;}
+    const list=$('#accounts-list');
+    list.replaceChildren();
+    // The API accepts arbitrary offsets and returns at most 50 users per request.
+    more=more||values.length>usersPager.size;
+    values=values.slice(0,usersPager.size);
+    $('#accounts-count').textContent=String(values.length);
+    usersPager.show(offset/usersPager.size,values.length,more);
+    if(!values.length)return directoryEmpty(list,'没有匹配的用户。');
     for(const value of values){
-      const row=document.createElement('article'),heading=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span'),email=document.createElement('p'),info=document.createElement('div'),link=document.createElement('a');
-      row.className='project-row team-directory-row';row.dataset.accountUser=value.id;heading.className='workspace-actions';name.textContent=value.display_name;
-      status.className='badge '+(value.can_login?'success':'neutral');
-      status.textContent=value.status==='suspended'?'已暂停':value.status!=='active'?'已停用':value.can_login?'已启用':value.locked_until?'登录已锁定':'未设置密码';
-      heading.append(name,status);email.textContent=value.email+' / '+(value.platform_admin?'平台管理员':'普通用户')+(value.has_team?'':' / 待分配团队');
-      info.append(heading,email);link.className='button';link.href='/admin/users/detail?id='+encodeURIComponent(value.id);link.textContent='查看详情';link.setAttribute('aria-label','查看 '+value.display_name+' 的详情');
-      row.append(info,link);list.append(row);
+      const row=list.insertRow(),identity=directoryElement('div','','directory-user');
+      row.dataset.accountUser=value.id;
+      const href='/admin/users/detail?id='+encodeURIComponent(value.id);
+      const profile=document.createElement('div'),name=directoryElement('a',value.display_name,'directory-name');
+      name.href=href;
+      profile.append(name,directoryElement('small',value.email));
+      const avatar=directoryElement('span',Array.from(value.display_name||value.email)[0]?.toUpperCase(),'directory-avatar');
+      avatar.setAttribute('aria-hidden','true');
+      identity.append(avatar,profile);
+      row.insertCell().append(identity);
+      const role=directoryElement('span','','directory-value');
+      role.innerHTML=value.platform_admin?ROCK_ICONS.ShieldCheck:ROCK_ICONS.UserRound;
+      role.append(value.platform_admin?'平台管理员':'普通用户');
+      row.insertCell().append(role);
+      const label=value.status==='suspended'?'已暂停':value.status!=='active'?'已停用':value.can_login?'已启用':value.locked_until?'登录已锁定':'未设置密码';
+      const tone=value.status==='disabled'?'error':value.can_login?'success':'warning';
+      row.insertCell().append(directoryElement('span',label,'badge '+tone));
+      row.insertCell().append(directoryElement('span',value.has_team?'已分配':'待分配团队',value.has_team?'':'directory-pending'));
+      const link=directoryElement('a','查看详情','text-link');
+      link.href=href;
+      link.setAttribute('aria-label','查看 '+value.display_name+' 的详情');
+      row.insertCell().append(link);
     }
   }
   async function loadUsers(){
     if(!allowed())return;const key=state.authKey,serial=++generation;
+    usersPager.bar.hidden=true;
     const params=new URLSearchParams({offset,q:query,role:$('#account-role-filter').value,status:$('#account-status-filter').value});
     const result=await request('用户目录','GET','/v1/admin/users?'+params,{auth:true,background:true});
     if(serial!==generation||key!==state.authKey||!allowed()||location.pathname!=='/admin/users')return;if(!result.ok){renderUsers([],false);feedback('#accounts-feedback',message(result),true);return;}
@@ -310,9 +334,23 @@ function accountPasswordMinimum(selector,minimum){
     event.preventDefault();const name=$('#account-team-name').value.trim(),slug=teamSlug.value||name.toLowerCase();
     await mutate($('#create-account-team'),()=>request('创建团队','POST','/v1/teams',{auth:true,command:true,body:{slug,name,note:$('#account-team-note')?.value||''}}),'团队已创建，请为团队分配成员。',async()=>{await loadTeams(slug);});
   });
-  $('#account-search-form').addEventListener('submit',event=>{event.preventDefault();offset=0;query=$('#account-search').value;loadUsers();});
+  let searchTimer;
+  const searchForm=$('#account-search-form');
+  $('#account-search').addEventListener('input',event=>{
+    clearTimeout(searchTimer);
+    if(!event.isComposing)searchTimer=setTimeout(()=>{
+      if(location.pathname==='/admin/users')searchForm.requestSubmit();
+    },250);
+  });
+  searchForm.addEventListener('reset',()=>clearTimeout(searchTimer));
+  searchForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    clearTimeout(searchTimer);
+    offset=0;
+    query=$('#account-search').value.trim();
+    loadUsers();
+  });
   for(const selector of ['#account-status-filter','#account-role-filter'])$(selector).addEventListener('change',()=>$('#account-search-form').requestSubmit());
-  $('#accounts-previous').addEventListener('click',()=>{offset=Math.max(0,offset-50);loadUsers();});$('#accounts-next').addEventListener('click',()=>{offset+=50;loadUsers();});
   $('#close-team-detail').addEventListener('click',()=>{const previous=selectedTeam;selectedTeam='';renderTeams();document.querySelector('[data-manage-team="'+previous+'"]')?.focus();loadMembers();});
   $('#account-selected-user').addEventListener('change',controls);
   $('#team-user-search-form').addEventListener('submit',event=>{event.preventDefault();loadMemberUsers();});

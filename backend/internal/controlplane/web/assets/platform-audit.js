@@ -179,14 +179,14 @@
     form.append(controls);
     const message = node('p','','audit-note');
     message.setAttribute('role','status');
-    const list = node('div'), pager = node('div','','audit-pager');
+    const list = node('div'), pager = tablePager(index=>load(index,true));
     const drawer = node('dialog','','audit-drawer'), body = node('div');
     const header = node('div','','audit-heading');
     const title = logins ? '登录详情' : '操作详情';
     drawer.setAttribute('aria-label',title);
     header.append(node('h2',title),iconButton('X','关闭详情',() => drawer.close()));
     drawer.append(header,body);
-    page.append(form,message,list,pager,drawer);
+    page.append(form,message,list,pager.bar,drawer);
 
     let pending = 0, filters, cursors;
     async function open(id) {
@@ -199,7 +199,7 @@
         drawer.close();
         body.replaceChildren();
         list.replaceChildren();
-        pager.replaceChildren();
+        pager.bar.hidden = true;
         message.hidden = false;
         message.textContent = errorText(response.status);
         return;
@@ -210,10 +210,11 @@
     async function load(index, paging = false) {
       const ticket = ++pending;
       list.replaceChildren();
-      pager.replaceChildren();
+      pager.bar.hidden = true;
       message.hidden = false;
       message.textContent = '正在读取记录…';
       const query = new URLSearchParams(filters);
+      query.set('limit',pager.size);
       if (index) query.set('cursor',cursors[index]);
       const response = await get('?' + query);
       if (!page.isConnected || ticket !== pending) return;
@@ -227,13 +228,8 @@
         message.hidden = true;
         renderRows(list,data.items,logins,open);
       }
-      const previous = iconButton('ArrowLeft','上一页',() => load(index - 1,true));
-      const next = iconButton('ChevronRight','下一页',() => load(index + 1,true));
-      previous.disabled = index === 0;
-      next.disabled = !data.next_cursor;
       cursors[index + 1] = data.next_cursor;
-      pager.append(previous,node('span','第 ' + (index + 1) + ' 页'),next);
-      pager.hidden = !index && !data.next_cursor;
+      pager.show(index,data.items.length,!!data.next_cursor);
       if (paging) {
         list.querySelector('button')?.focus({preventScroll:true});
         list.scrollIntoView({block:'start'});

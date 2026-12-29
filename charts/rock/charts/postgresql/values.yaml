@@ -1,0 +1,39 @@
+## @section PostgreSQL image
+## @param image.registry Image registry
+## @param image.repository PostgreSQL repository
+## @param image.digest Reviewed PostgreSQL 18.7 manifest digest
+## @param image.pullPolicy Image pull policy
+## @param image.pullSecrets Registry Secret names
+image:
+  registry: docker.io
+  repository: library/postgres
+  digest: sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+## @section Authentication and service
+## @param auth.existingSecret Secret containing postgres-password and password
+## @param auth.username Non-superuser application and schema owner
+## @param auth.database Dedicated Rock database
+auth:
+  existingSecret: rock-postgresql-auth
+  username: rock
+  database: rock
+## @param service.ports.postgresql Cluster-internal PostgreSQL port
+service:
+  ports:
+    postgresql: 5432
+
+## @section Storage and workload
+## @param persistence.existingClaim Existing dedicated PostgreSQL 18 PVC
+## @param persistence.storageClass StorageClass for a new claim
+## @param persistence.size Size of the dedicated RWO claim
+persistence:
+  existingClaim: ""
+  storageClass: ""
+  size: 8Gi
+## @param resources Resource requests and limits
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi

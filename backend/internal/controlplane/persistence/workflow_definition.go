@@ -46,7 +46,7 @@ func (r *Repository) UpdateWorkflowDefinition(ctx context.Context, original stri
 
 func workflowWriteError(err error) error {
 	var duplicate *mysql.MySQLError
-	if errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
 		return projectci.ErrConflict
 	}
 	return err

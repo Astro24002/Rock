@@ -15,6 +15,7 @@ const StatusActive Status = "active"
 type SourceKind string
 
 const (
+	SourceNone    SourceKind = "none"
 	SourceGit     SourceKind = "git"
 	SourceArchive SourceKind = "archive"
 )
@@ -68,9 +69,9 @@ func (p Project) Validate() error {
 		if p.RepositoryURL == "" || p.DefaultBranch == "" {
 			return errors.New("missing git project source")
 		}
-	case SourceArchive:
+	case SourceNone, SourceArchive:
 		if p.RepositoryURL != "" || p.DefaultBranch != "" || p.RepositoryCredentialID != nil {
-			return errors.New("archive project cannot reference git")
+			return errors.New("non-git project cannot reference git")
 		}
 	default:
 		return errors.New("invalid project source")

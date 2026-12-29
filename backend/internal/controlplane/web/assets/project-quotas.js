@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const form=$('#project-quota-form'), picker=$('#quota-team'), status=$('#quota-status');
-  const save=form.querySelector('button'), fields=[...form.querySelectorAll('input')];
+  const save=form.querySelector('button[type="submit"]'), fields=[...form.querySelectorAll('input')];
   let revision=0;
   const route=()=>'/v1/admin/settings/project-quotas/'+encodeURIComponent(picker.value);
   function lock(locked){

@@ -68,6 +68,14 @@ func (c *Controller) Once(ctx context.Context) error {
 
 // Check revalidates a pinned manifest without changing the original CI evidence.
 func (c *Controller) Check(ctx context.Context, claim Claim) Outcome {
+	if strings.HasPrefix(claim.RegistryKey, "platform:") {
+		if store, ok := c.Store.(interface {
+			CheckPlatformArtifact(context.Context, Claim) Outcome
+		}); ok {
+			return store.CheckPlatformArtifact(ctx, claim)
+		}
+		return Outcome{"rejected", "REGISTRY_CHANGED", false}
+	}
 	cfg, pass, err := c.Store.TeamRegistryAccess(ctx, claim.TeamID, claim.RegistryKey)
 	defer clear(pass)
 	if err != nil {

@@ -87,7 +87,7 @@ func (r *Repository) ClaimEnvironmentCheck(ctx context.Context, now time.Time, l
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row outboxRow
 		query := tx.Where("event_type = ? AND aggregate_type = ?", outbox.EventEnvironmentCheckRequested, outbox.AggregateTypeEnvironmentCheck).Scopes(runtimeAvailable(now)).Order("created_at ASC, id ASC")
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
 		}
 		if err := query.First(&row).Error; err != nil {
@@ -199,7 +199,7 @@ func (r *Repository) writeEnvironmentCheck(ctx context.Context, c environmentche
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var event outboxRow
 		query := NewRepository(tx).environmentCheckLease(ctx, c, now)
-		if tx.Dialector.Name() == "mysql" {
+		if tx.Dialector.Name() != "sqlite" {
 			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
 		if err := query.First(&event).Error; err != nil {

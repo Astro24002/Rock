@@ -10,9 +10,44 @@ import (
 	"github.com/stretchr/testify/require"
 	"rock/internal/controlplane/credential"
 	"rock/internal/controlplane/persistence"
+	"rock/internal/controlplane/project"
+	"rock/internal/controlplane/repobrowse"
 	"rock/internal/controlplane/team"
 	"rock/internal/controlplane/workspaceruntime"
 )
+
+func TestProjectWithoutGit(t *testing.T) {
+	f, ctx := newEnvironmentFixture(t), context.Background()
+	for _, name := range []string{"first", "second"} {
+		input := CreateProject{TeamID: f.teamID, Name: name}
+		op, err := f.service.CreateProject(ctx, f.owner, name, input)
+		require.NoError(t, err)
+		replay, err := f.service.CreateProject(ctx, f.owner, name, input)
+		require.NoError(t, err)
+		require.Equal(t, op.ID, replay.ID)
+	}
+	items, err := f.repo.ListProjects(ctx, f.teamID)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	require.NotEqual(t, items[0].Number, items[1].Number)
+	for _, p := range items {
+		require.NotEmpty(t, p.Number)
+		require.Equal(t, project.SourceNone, p.SourceKind())
+		require.Empty(t, p.RepositoryURL)
+		require.Empty(t, p.DefaultBranch)
+		_, err = persistence.NewRepositoryBrowserSource(f.repo, nil).SyncAccess(ctx, f.teamID, p.ID)
+		require.ErrorIs(t, err, repobrowse.ErrNotFound)
+	}
+	_, err = f.service.CreateWorkspace(ctx, f.owner, "workspace", CreateWorkspace{TeamID: f.teamID, ProjectID: items[0].ID,
+		SourceBranch: "main", SourceCommit: strings.Repeat("a", 40), WorkBranch: "work/test", ImageReference: "registry.example.com/dev@sha256:" + strings.Repeat("b", 64)})
+	require.ErrorIs(t, err, ErrInvalidCommand)
+	for _, cmd := range []CreateProject{
+		{TeamID: f.teamID, Name: "no repository", DefaultBranch: "main"},
+		{TeamID: f.teamID, Name: "invalid repository", RepositoryURL: "invalid"},
+	} {
+		require.Error(t, cmd.Normalize())
+	}
+}
 
 func TestProjectGitBindingRequiresOwnerGrantAndPinsWorkspace(t *testing.T) {
 	f, ctx := newEnvironmentFixture(t), context.Background()

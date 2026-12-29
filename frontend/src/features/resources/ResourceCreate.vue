@@ -183,7 +183,7 @@ async function submit(dry:boolean) {
   <section class="resource-create" aria-label="新增资源">
     <header class="resource-heading">
       <button class="button" title="返回资源列表" aria-label="返回资源列表" :disabled="!!busy" @click="$emit('locate',kind.path,namespace)"><ArrowLeft :size="16" /></button>
-      <h1>新增资源</h1>
+      <h2>新增资源</h2>
       <label>Namespace<select v-model="target" :disabled="!!busy"><option v-for="n in namespaces" :key="n">{{ n }}</option></select></label>
     </header>
     <div class="manifest-grid" :class="{'manifest-review': approved}">

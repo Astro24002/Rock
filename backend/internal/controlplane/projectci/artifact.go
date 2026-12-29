@@ -86,7 +86,16 @@ func (run Run) CandidateRepository(result *Result) string {
 	}
 	cfg := run.Configuration
 	reason := validateArtifact(result.ArtifactReference, result.ArtifactDigest, cfg)
-	if cfg.TeamID != run.TeamID || cfg.ProjectID != run.ProjectID || cfg.DefinitionVersion <= 0 || !ValidCIReference(cfg.Template) || !ValidCommit(run.Commit) {
+	validTemplate := ValidCIReference(cfg.Template)
+	if cfg.Dockerfile != nil {
+		d := cfg.Dockerfile
+		validTemplate = cfg.Template == DockerfileTemplate && d.PipelineTemplate == ""
+		if d.PipelineTemplate == ContainerPipeline {
+			validTemplate = cfg.Template == ContainerPipeline && artifactDigest.MatchString(d.PipelineDigest)
+		}
+		validTemplate = validTemplate && result.ArtifactReference == d.Target
+	}
+	if cfg.TeamID != run.TeamID || cfg.ProjectID != run.ProjectID || cfg.DefinitionVersion <= 0 || !validTemplate || !ValidCommit(run.Commit) {
 		reason = "INVALID_RUN_SNAPSHOT"
 	}
 	if reason != "" {

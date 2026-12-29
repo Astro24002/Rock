@@ -1,0 +1,24 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: rock-check-v1
+  annotations: {rock.dev/kind: component, rock.dev/version: '1'}
+spec:
+  templates:
+    - name: check
+      inputs:
+        parameters: [{name: helper}, {name: digest}]
+      outputs:
+        parameters:
+          - name: digest
+            valueFrom: {path: /tmp/checked.sha256}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+      container:
+        image: '{{inputs.parameters.helper}}'
+        command: [/rock-server, ci-check]
+        env: [{name: CONTEXT_SHA256, value: '{{inputs.parameters.digest}}'}]
+        securityContext: {runAsNonRoot: true, runAsUser: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        volumeMounts:
+          - {name: source, mountPath: /source, readOnly: true}
+          - {name: tmp, mountPath: /tmp}

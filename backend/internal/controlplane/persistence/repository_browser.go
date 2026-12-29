@@ -48,6 +48,9 @@ func (s *RepositoryBrowserSource) SyncAccess(ctx context.Context, teamID, projec
 	if err != nil {
 		return repobrowse.Access{}, repobrowse.ErrUnavailable
 	}
+	if p.SourceKind() != project.SourceGit {
+		return repobrowse.Access{}, repobrowse.ErrNotFound
+	}
 	result := repobrowse.Access{Project: p}
 	if p.RepositoryCredentialID == nil {
 		return result, nil

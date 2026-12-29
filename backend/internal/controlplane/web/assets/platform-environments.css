@@ -1,4 +1,4 @@
-.platform-env-table { width:100%; border-collapse:collapse; margin-top:16px; text-align:left; font-size:14px; }
+.platform-env-table { width:100%; border-collapse:collapse; margin-top:16px; text-align:left; font-size:var(--text-body); }
 .platform-env-table th { background:#f5f7fa; color:#515e70; font-weight:600; white-space:nowrap; }
 .platform-env-table :is(td,th) { padding:13px 12px; border-bottom:1px solid #e1e6ee; overflow-wrap:anywhere; }
 .platform-env-table :is(td,th):last-child { width:1%; white-space:nowrap; text-align:right; }
@@ -9,8 +9,8 @@
 .platform-env-checks label { display:flex; align-items:center; gap:8px; }
 .platform-env-checks input[type=checkbox] { flex:none; width:16px; height:16px; margin:0; accent-color:var(--accent); }
 .platform-env-teams { min-width:0; padding:0; border:0; margin:0; }
-.platform-env-teams legend { padding:0; margin-bottom:7px; font-size:13px; font-weight:600; }
-.platform-env-teams .platform-env-checks { grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); padding:10px 12px; border:1px solid var(--line); border-radius:5px; font-size:13px; }
+.platform-env-teams legend { padding:0; margin-bottom:7px; font-size:var(--text-small); font-weight:600; }
+.platform-env-teams .platform-env-checks { grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr)); padding:10px 12px; border:1px solid var(--line); border-radius:5px; font-size:var(--text-small); }
 .platform-env-teams label { cursor:pointer; padding:4px 0; }
 .platform-env-danger,.platform-env-dialog [role=alert] { color:#a72920; }
 #team-env-types { margin-top:20px; border-top:1px solid #e1e6ee; padding:16px 0; }

@@ -10,11 +10,11 @@ from dev.k3s.environments import deploy
 
 @patch.dict(os.environ, {}, clear=True)
 class ChartSettingsTest(unittest.TestCase):
-    def settings(self, previous, installed, candidate, schema):
+    def settings(self, previous, installed, candidate, schema, **overrides):
         row = {'revision': 1, 'status': 'deployed', 'app_version': previous}
         metadata = (f'annotations:\n  rock.dev/database-schema: "{schema}"\n'
                     f'appVersion: {candidate}\nversion: {candidate}')
-        values = json.dumps({'localAcceptanceSchema': installed})
+        values = json.dumps({'localAcceptanceSchema': installed, **overrides})
         with patch.object(deploy, 'output', side_effect=[metadata, values]):
             return deploy.chart_settings('rock-test', row, 'rock.tgz')
 
@@ -44,12 +44,29 @@ class ChartSettingsTest(unittest.TestCase):
             ('0.5.0-dev.7', 69, '0.6.0-dev.1', 69),
             ('0.5.0-rc.4', 69, '0.5.0', 69),
             ('0.5.0', 69, '0.6.0-dev.1', 69),
+            ('0.6.0-dev.1', 69, '0.6.0-dev.1', 69),
+            ('0.6.0-dev.1', 69, '0.6.0-dev.2', 71),
+            ('0.6.0-dev.2', 71, '0.6.0-dev.2', 71),
+            ('0.6.0-dev.2', 71, '0.6.0-dev.3', 72),
+            ('0.6.0-dev.3', 72, '0.6.0-dev.3', 72),
+            ('0.5.0-rc.4', 69, '0.6.0-rc.1', 72),
+            ('0.5.0', 69, '0.6.0-rc.1', 72),
+            ('0.6.0-dev.3', 72, '0.6.0-rc.1', 72),
         ):
             with self.subTest(previous=previous, candidate=candidate):
                 self.assertEqual(self.settings(previous, installed, candidate, schema),
                                  ['--set', f'localAcceptanceSchema={schema}'])
 
     def test_reject_downgrade_and_mismatched_schemas(self):
+        with self.assertRaisesRegex(RuntimeError, 'downgrade'):
+            self.settings('0.6.0-dev.2', 71, '0.6.0-dev.1', 69)
+        with self.assertRaisesRegex(RuntimeError, 'schema marker'):
+            self.settings('0.6.0-dev.1', 71, '0.6.0-dev.2', 71)
+        for candidate, schema in [('0.6.0-dev.1', 71), ('0.6.0-dev.2', 69), ('0.6.0-dev.2', 70)]:
+            with self.assertRaisesRegex(RuntimeError, 'Chart/schema'):
+                self.settings('0.6.0-dev.1', 69, candidate, schema)
+        with self.assertRaisesRegex(RuntimeError, 'sourceSnapshots'):
+            self.settings('0.6.0-dev.2', 71, '0.6.0-dev.2', 71, sourceSnapshots={'enabled': True})
         with self.assertRaisesRegex(RuntimeError, 'downgrade'):
             self.settings('0.5.0-rc.3', 69, '0.5.0-rc.2', 64)
         with self.assertRaisesRegex(RuntimeError, 'Chart/schema'):
@@ -92,7 +109,8 @@ class SmokeTest(unittest.TestCase):
         probes = {}
         for version, inventory in [('0.5.0-dev.4', True), ('0.5.0-dev.5', False), ('0.5.0-dev.6', False),
                                    ('0.5.0-rc.3', False), ('0.5.0-rc.4', False), ('0.5.0', False),
-                                   ('0.6.0-dev.1', False)]:
+                                   ('0.6.0-dev.1', False), ('0.6.0-dev.2', False), ('0.6.0-dev.3', False),
+                                   ('0.6.0-rc.1', False)]:
             paths = set()
             probes[version] = paths
             with self.subTest(version=version), patch.object(deploy, 'get', get), \
@@ -106,6 +124,9 @@ class SmokeTest(unittest.TestCase):
                 self.assertEqual('/admin/artifacts' in paths, inventory)
         self.assertEqual(probes['0.5.0-dev.6'], probes['0.5.0-dev.5'])
         self.assertEqual(probes['0.6.0-dev.1'], probes['0.5.0-rc.4'])
+        self.assertEqual(probes['0.6.0-dev.2'], probes['0.6.0-dev.1'])
+        self.assertEqual(probes['0.6.0-dev.3'], probes['0.6.0-dev.2'])
+        self.assertEqual(probes['0.6.0-rc.1'], probes['0.6.0-dev.3'])
         self.assertEqual(probes['0.5.0'], probes['0.5.0-rc.4'])
         self.assertEqual(probes['0.5.0-rc.4'] - probes['0.5.0-rc.3'], {
             '/admin/settings', '/admin/settings/security', '/admin/settings/retention',
