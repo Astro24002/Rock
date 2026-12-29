@@ -81,22 +81,17 @@ securityContext:
 {{- end -}}
 
 {{- define "rock.databaseMode" -}}
-{{- if .Values.postgresql.enabled -}}postgresql
-{{- else if .Values.mariadb.enabled -}}bundled
-{{- else if eq .Values.externalDatabase.engine "postgresql" -}}external-postgresql
-{{- else -}}external
-{{- end -}}
+{{- ternary "postgresql" "external-postgresql" .Values.postgresql.enabled -}}
 {{- end -}}
 
 {{- define "rock.migrationPath" -}}
-{{- ternary "/postgresql" "/migrations" (hasSuffix "postgresql" (include "rock.databaseMode" .)) -}}
+{{- print "/postgresql" -}}
 {{- end -}}
 
 {{- define "rock.databaseEnv" -}}
 {{- $root := index . 0 -}}
 {{- $migrate := index . 1 -}}
 {{- $variable := ternary "MIGRATION_URL" "ROCK_CONTROL_PLANE_DATABASE_DSN" $migrate -}}
-{{- $db := $root.Values.mariadb -}}
 {{- if $root.Values.postgresql.enabled -}}
 {{- $pg := $root.Values.postgresql -}}
 {{- $host := include "rock.postgresql.fullname" $root.Subcharts.postgresql -}}
@@ -105,16 +100,6 @@ securityContext:
     secretKeyRef: {name: {{ $pg.auth.existingSecret | quote }}, key: password}
 - name: {{ $variable }}
   value: {{ printf "postgres://%s@%s:%d/%s?sslmode=disable" $pg.auth.username $host (int $pg.service.ports.postgresql) $pg.auth.database | quote }}
-{{- else if $db.enabled -}}
-{{- $host := include "mariadb.primary.fullname" $root.Subcharts.mariadb -}}
-{{- $dsn := printf "%s:$(ROCK_DB_PASSWORD)@tcp(%s:%d)/%s" $db.auth.username $host (int $db.primary.service.ports.mysql) $db.auth.database -}}
-- name: ROCK_DB_PASSWORD
-  valueFrom:
-    secretKeyRef:
-      name: {{ $db.auth.existingSecret | quote }}
-      key: mariadb-password
-- name: {{ $variable }}
-  value: {{ ternary (printf "mysql://%s?multiStatements=true" $dsn) (printf "%s?parseTime=true&loc=UTC" $dsn) $migrate | quote }}
 {{- else -}}
 - name: {{ $variable }}
   valueFrom:

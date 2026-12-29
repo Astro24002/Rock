@@ -17,7 +17,7 @@ import (
 )
 
 func TestWaitDatabaseDoesNotBootstrap(t *testing.T) {
-	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "rock:secret@tcp(localhost:3306)/rock")
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "postgres://localhost/rock")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.EqualError(t, run(ctx, []string{"-wait-database"}), "database not ready")

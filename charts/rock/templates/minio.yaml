@@ -22,11 +22,6 @@
 {{- $name := include "rock.minio.fullname" .Subcharts.minio }}
 {{- $claim := default (printf "data-%s-0" $name) $minio.persistence.existingClaim }}
 {{- if eq $claim (include "rock.sourceClaim" .) }}{{ fail "MinIO data must use a dedicated claim" }}{{ end }}
-{{- if .Values.mariadb.enabled }}
-  {{- $db := .Subcharts.mariadb }}
-  {{- $dbClaim := default (printf "data-%s-0" (include "mariadb.primary.fullname" $db)) $db.Values.primary.persistence.existingClaim }}
-  {{- if eq $claim (tpl $dbClaim $db) }}{{ fail "MinIO and MariaDB must not share a claim" }}{{ end }}
-{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

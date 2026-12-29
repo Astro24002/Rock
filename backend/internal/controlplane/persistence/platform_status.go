@@ -2,7 +2,6 @@ package persistence
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -72,12 +71,6 @@ func (r *Repository) runtimeCounts(ctx context.Context, now time.Time) (*int64, 
 		if health == nil || success == nil {
 			unknown++
 			continue
-		}
-		// MariaDB JSON_EXTRACT returns a quoted scalar; SQLite returns text.
-		if r.db.Dialector.Name() == "mysql" {
-			if json.Unmarshal([]byte(*health), health) != nil || json.Unmarshal([]byte(*success), success) != nil {
-				return nil, nil
-			}
 		}
 		last, _ := time.Parse(time.RFC3339Nano, *success)
 		s := delivery.RuntimeState{Health: *health, LastSuccess: &last}

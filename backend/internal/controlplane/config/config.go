@@ -29,6 +29,9 @@ func LoadDatabase() (Database, error) {
 	if dsn == "" {
 		return Database{}, errors.New("ROCK_CONTROL_PLANE_DATABASE_DSN is required")
 	}
+	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
+		return Database{}, errors.New("ROCK_CONTROL_PLANE_DATABASE_DSN must be a PostgreSQL URL")
+	}
 	maxOpen, err := positiveInt("ROCK_CONTROL_PLANE_DATABASE_MAX_OPEN_CONNS", 25)
 	if err != nil {
 		return Database{}, err

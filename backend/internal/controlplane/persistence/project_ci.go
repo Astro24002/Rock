@@ -214,8 +214,6 @@ func (r *Repository) FilteredProjectCIRuns(ctx context.Context, teamID, projectI
 		switch r.db.Dialector.Name() {
 		case "postgres":
 			q = q.Where("convert_from(configuration, 'UTF8')::json -> 'dockerfile' ->> ? = ?", key, id.String())
-		case "mysql":
-			q = q.Where("JSON_UNQUOTE(JSON_EXTRACT(configuration, ?)) = ?", "$.dockerfile."+key, id.String())
 		default:
 			q = q.Where("json_extract(CAST(configuration AS TEXT), ?) = ?", "$.dockerfile."+key, id.String())
 		}

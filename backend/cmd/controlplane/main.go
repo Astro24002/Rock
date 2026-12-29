@@ -303,7 +303,7 @@ func buildRouterWithBrowser(repository *persistence.Repository, authenticator au
 	})
 }
 
-// A new Pod can start before its network policy permits connections to MariaDB.
+// A new Pod can start before its network policy permits connections to PostgreSQL.
 // Only retry the initial ping, never a migration or a controller command.
 func waitForDatabase(ctx context.Context, ping func(context.Context) error, delay time.Duration) error {
 	for {

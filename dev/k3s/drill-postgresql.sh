@@ -29,11 +29,16 @@ source_port=$(docker port "$src" 3306/tcp | cut -d: -f2)
 target_port=$(docker port "$dst" 5432/tcp | cut -d: -f2)
 export ROCK_IMPORT_MARIADB_DSN="rock:$password@tcp(127.0.0.1:$source_port)/rock?parseTime=true&loc=UTC"
 export ROCK_IMPORT_POSTGRES_URL="postgres://rock@127.0.0.1:$target_port/rock?sslmode=disable"
-export ROCK_CONTROL_PLANE_DATABASE_DSN="$ROCK_IMPORT_MARIADB_DSN"
+legacy=ghcr.io/astro24002/rock-server@sha256:9b8bdd2f86497a50f92a41a9072ccd97a55c22b48703d057d1dc23a95ef2f6ef
+if [[ $(docker image inspect rock-server:0.6.0-rc.1 --format '{{.Id}}' 2>/dev/null || true) == sha256:038704da1bbb7b268548af4f2060b42de615fcb21c83be543858c3ec131f9977 ]]; then
+  legacy=rock-server:0.6.0-rc.1
+fi
+export ROCK_CONTROL_PLANE_DATABASE_DSN="rock:$password@tcp(127.0.0.1:3306)/rock?parseTime=true&loc=UTC"
 go -C backend build -o "$tmp/" ./cmd/controlplane ./cmd/controlplane-bootstrap ./cmd/rock-pg-import
-"$tmp/controlplane-bootstrap" -wait-database
-docker run --rm --network "container:$src" -v "$PWD/backend/controlplane/migrations:/migrations:ro" migrate/migrate:v4.18.3 -path=/migrations -database "mysql://rock:$password@tcp(127.0.0.1:3306)/rock?multiStatements=true" up
-"$tmp/controlplane-bootstrap" -default-admin
+old() { docker run --rm --network "container:$src" -e ROCK_CONTROL_PLANE_DATABASE_DSN --entrypoint "$1" "$legacy" "${@:2}"; }
+old /controlplane-bootstrap -wait-database
+old /migrate -path=/migrations -database "mysql://rock:$password@tcp(127.0.0.1:3306)/rock?multiStatements=true" up
+old /controlplane-bootstrap -default-admin
 docker exec -i -e MYSQL_PWD="$password" "$src" mariadb --default-character-set=utf8mb4 -urock rock <<'SQL'
 SET @team=UUID(), @project=UUID(), @repo='https://example.org/sample.git';
 INSERT INTO teams (id,slug,name,status,created_at,updated_at) VALUES (@team,'sample','测试团队','active',NOW(6),NOW(6));

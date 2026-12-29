@@ -1,6 +1,6 @@
 # Rock
 
-**Preview:** [v0.6.0-rc.1](docs/rock/releases/v0.6.0-rc.1.md) introduces Git snapshots and project pipelines. Back up before upgrading to schema 72. The stable release remains v0.5.0.
+**Preview:** [v0.6.0-rc.2](docs/rock/releases/v0.6.0-rc.2.md) requires PostgreSQL 18. The Chart enables PostgreSQL and MinIO by default and bundles optional Argo Workflows 2.0.22. [Migrate MariaDB offline](charts/rock/charts/postgresql/README.md) before switching. The stable release remains v0.5.0.
 
 **English** | [简体中文](README.zh-CN.md)
 
@@ -25,7 +25,7 @@ For example, to update only the API in a two-component application, select its n
 
 ## Try it locally
 
-Install Git, Make, Go 1.25+, and Docker with Compose. The local setup builds the web console in Docker, starts MariaDB, runs migrations, and creates the first administrator and team. You do not need Kubernetes or Argo to explore the console.
+Install Git, Make, Go 1.25+, and Docker with Compose. The local setup builds the web console in Docker, starts PostgreSQL, runs migrations, and creates the first administrator and team. You do not need Kubernetes or Argo to explore the console.
 
 ```bash
 git clone https://github.com/Astro24002/Rock.git
@@ -49,10 +49,10 @@ Preview the manifests without modifying a cluster:
 helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.5.0 --namespace rock
 ```
 
-New installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an external database. Follow the [Helm guide](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) to prepare Secrets, storage and an HTTPS origin. Bootstrap only an empty database and restrict access until the initial administrator changes the password.
+Stable v0.5.0 installations bundle MariaDB 12.3.2. Set `mariadb.enabled=false` for an external database. Follow the [Helm guide](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) to prepare Secrets, storage and an HTTPS origin. Bootstrap only an empty database and restrict access until the initial administrator changes the password.
 
 > [!WARNING]
-> Back up the database, Helm values and credential keyring before upgrading to schema 69. Follow the [migration checklist](docs/rock/r5-acceptance.md) for legacy grants and targets. **Do not downgrade the bundled v0.3.1 MariaDB 13.1.2 volume in place.** [Restore a logical backup into a new volume](charts/rock/README.md#从-v031-内置库迁移) first.
+> Back up the database, Helm values and credential keyring before upgrading to schema 69. Follow the [migration checklist](docs/rock/r5-acceptance.md) for legacy grants and targets. **Do not downgrade the bundled v0.3.1 MariaDB 13.1.2 volume in place.** [Restore a logical backup into a new volume](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md#从-v031-内置库迁移) first.
 
 ## Kubernetes resource management
 

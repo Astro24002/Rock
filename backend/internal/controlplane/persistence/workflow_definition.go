@@ -3,7 +3,6 @@ package persistence
 import (
 	"context"
 	"errors"
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"rock/internal/controlplane/projectci"
@@ -45,8 +44,7 @@ func (r *Repository) UpdateWorkflowDefinition(ctx context.Context, original stri
 }
 
 func workflowWriteError(err error) error {
-	var duplicate *mysql.MySQLError
-	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) {
 		return projectci.ErrConflict
 	}
 	return err

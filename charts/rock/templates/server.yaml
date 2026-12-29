@@ -65,7 +65,7 @@ spec:
       serviceAccount: {{ $account | quote }}
       automountServiceAccountToken: false
       {{- $bootstrap := and .Release.IsInstall .Values.bootstrap.enabled }}
-      {{- if or .Values.mariadb.enabled .Values.postgresql.enabled }}
+      {{- if .Values.postgresql.enabled }}
       # Pre-install hooks cannot reach a database installed by the same release.
       initContainers:
         - name: wait-database

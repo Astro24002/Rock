@@ -3,7 +3,6 @@ package persistence
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,7 +37,7 @@ type Repository struct {
 
 const bootstrapLockName = "rock_control_plane_bootstrap"
 
-// The process lock covers SQLite and the named MySQL lock covers separate bootstrap processes.
+// PostgreSQL additionally serializes bootstrap across processes using a transaction-scoped lock.
 var bootstrapProcessLock sync.Mutex
 
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
@@ -214,11 +213,6 @@ func (r *Repository) RunCommand(ctx context.Context, op operation.Operation, pre
 func (r *Repository) runCommand(ctx context.Context, op operation.Operation, prepare, fn func(CommandStore) error) (operation.Operation, error) {
 	var expected *ExpectedFailureError
 	var replay operation.Operation
-	var options []*sql.TxOptions
-	// A decision must see policy or target changes committed while it waited for the environment lock.
-	if (op.Type == operation.TypePromotionApproval || op.Type == operation.TypeDeploymentRequest) && r.db.Dialector.Name() == "mysql" {
-		options = []*sql.TxOptions{{Isolation: sql.LevelReadCommitted}}
-	}
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		tr := NewRepository(tx)
 		tr.VerificationPolicies = r.VerificationPolicies
@@ -255,7 +249,7 @@ func (r *Repository) runCommand(ctx context.Context, op operation.Operation, pre
 			return err
 		}
 		return nil
-	}, options...)
+	})
 	if isOperationIdempotencyKeyError(err) {
 		existing, findErr := r.FindOperationByIdempotency(ctx, op.ActorUserID, op.IdempotencyKey)
 		if findErr != nil {
@@ -339,28 +333,7 @@ func (r *Repository) ApplyBootstrap(ctx context.Context, seed bootstrap.Seed) (b
 	}
 
 	db := r.db.WithContext(ctx)
-	var err error
-	if db.Dialector.Name() == "mysql" {
-		err = db.Connection(func(conn *gorm.DB) (err error) {
-			var acquired sql.NullInt64
-			row := conn.Raw("SELECT GET_LOCK(?, ?)", bootstrapLockName, 10).Row()
-			if err := row.Scan(&acquired); err != nil {
-				return fmt.Errorf("acquire bootstrap lock: %w", err)
-			}
-			if !acquired.Valid || acquired.Int64 != 1 {
-				return errors.New("control plane bootstrap lock is unavailable")
-			}
-			defer func() {
-				if releaseErr := conn.Exec("SELECT RELEASE_LOCK(?)", bootstrapLockName).Error; err == nil && releaseErr != nil {
-					err = fmt.Errorf("release bootstrap lock: %w", releaseErr)
-				}
-			}()
-			return apply(conn)
-		})
-	} else {
-		err = apply(db)
-	}
-	if err != nil {
+	if err := apply(db); err != nil {
 		return bootstrap.Result{}, err
 	}
 	return result, nil

@@ -5,7 +5,8 @@ x-api-build: &api-build
   dockerfile: backend/Dockerfile.controlplane-dev
 
 x-api-environment: &api-environment
-  ROCK_CONTROL_PLANE_DATABASE_DSN: "rock_dev:${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}@tcp(database:3306)/rock_control_plane?parseTime=true&loc=UTC"
+  ROCK_CONTROL_PLANE_DATABASE_DSN: "postgres://rock_dev@database:5432/rock_control_plane?sslmode=disable"
+  PGPASSWORD: ${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}
 
 services:
   git-helper:
@@ -25,16 +26,17 @@ services:
     restart: unless-stopped
 
   database:
-    image: mariadb:11.4
+    image: docker.io/library/postgres@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     environment:
-      MARIADB_DATABASE: rock_control_plane
-      MARIADB_USER: rock_dev
-      MARIADB_PASSWORD: ${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}
-      MARIADB_ROOT_PASSWORD: ${ROCK_DEV_DB_ROOT_PASSWORD:?Run make controlplane-dev-init first}
+      POSTGRES_DB: rock_control_plane
+      POSTGRES_PASSWORD: ${ROCK_DEV_DB_ROOT_PASSWORD:?Run make controlplane-dev-init first}
+      ROCK_DB_USER: rock_dev
+      ROCK_DB_PASSWORD: ${ROCK_DEV_DB_PASSWORD:?Run make controlplane-dev-init first}
     volumes:
-      - database:/var/lib/mysql
+      - postgresql:/var/lib/postgresql
+      - ./init-postgresql.sql:/docker-entrypoint-initdb.d/01-rock.sql:ro
     healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "rock_control_plane"]
       interval: 3s
       timeout: 5s
       retries: 40
@@ -43,8 +45,9 @@ services:
   migrate:
     image: migrate/migrate:v4.18.3
     volumes:
-      - ../../backend/controlplane/migrations:/migrations:ro
-    command: ["-path", "/migrations", "-database", "mysql://rock_dev:${ROCK_DEV_DB_PASSWORD}@tcp(database:3306)/rock_control_plane?multiStatements=true", "up"]
+      - ../../backend/controlplane/postgresql:/migrations:ro
+    environment: *api-environment
+    command: ["-path", "/migrations", "-database", "postgres://rock_dev@database:5432/rock_control_plane?sslmode=disable", "up"]
     depends_on:
       database:
         condition: service_healthy
@@ -148,5 +151,5 @@ services:
     stop_grace_period: 20s
 
 volumes:
-  database:
+  postgresql:
   environment-images:

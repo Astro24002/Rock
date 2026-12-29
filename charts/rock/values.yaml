@@ -57,72 +57,57 @@ ciStorage:
 ## @param minio.auth.existingSecret Separate administrator Secret (root-user and root-password)
 ## @param minio.persistence.size Capacity of the dedicated data volume
 minio:
-  enabled: false
+  enabled: true
   image:
-    registry: ""
-    repository: ""
-    digest: ""
+    registry: docker.io
+    repository: cloudpirates/image-minio
+    command: minio
+    digest: sha256:8dc02a7e509336c8bbb67962086d691bdcde20a2c9327ed68e5081a681f6dbfc
   auth:
-    existingSecret: ""
+    existingSecret: rock-minio-admin
   persistence:
     size: 10Gi
-## @section PostgreSQL (development preview)
-## @param postgresql.enabled Bundle PostgreSQL 18; disable mariadb.enabled first
+## @section PostgreSQL
+## @param postgresql.enabled Bundle PostgreSQL 18; disable for external PostgreSQL
 ## @param postgresql.auth.existingSecret Secret with postgres-password and password
 ## @param postgresql.auth.username Application account, never postgres
 ## @param postgresql.auth.database Dedicated Rock database
 ## @param postgresql.persistence.size Size of the PostgreSQL data PVC
 postgresql:
-  enabled: false
+  enabled: true
   auth:
     existingSecret: rock-postgresql-auth
     username: rock
     database: rock
   persistence:
     size: 8Gi
-## @param externalDatabase.engine Engine for an external database (both subcharts disabled)
-externalDatabase:
-  engine: mariadb
-
-# Set enabled=false for an external database, including pre-0.3.1 upgrades.
-mariadb:
-  enabled: true
-  architecture: standalone
-  image:
-    # Pin the versions declared by Bitnami 26.2.0 instead of its moving latest tags.
-    digest: sha256:a1b946eaefe2da489f518daf6b00493b873b4593f3fe650658725a0a799f5e7b # MariaDB 12.3.2
-  metrics:
-    image:
-      digest: sha256:c04cd11dc189b5e2e33f01fc39ac774b4dbbb4a5de8c943375ac15a503eb6c86 # mysqld-exporter 0.19.0
-  volumePermissions:
-    image:
-      digest: sha256:d38549182ca4924d9c55bc430d3636e0680b6a327087004c73f73b23d80f0d77 # os-shell 5
-  auth:
-    database: rock
-    username: rock
-    existingSecret: rock-mariadb-auth # mariadb-password and mariadb-root-password
-  primary:
-    extraFlags: "--character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci"
-    resources:
-      requests: {cpu: 100m, memory: 512Mi}
-      limits: {memory: 1Gi}
-    persistence:
+## @section Optional dedicated Argo Workflows controller
+## @param argo-workflows.enabled Requires compatible cluster CRDs or explicit crds.install=true
+argo-workflows:
+  enabled: false
+  singleNamespace: true
+  createAggregateRoles: false
+  crds:
+    install: false
+    keep: true
+  server:
+    enabled: false
+  controller:
+    instanceID:
       enabled: true
-      size: 8Gi
-      annotations:
-        rock.dev/mariadb-version: "{{ .Chart.AppVersion }}"
-  networkPolicy:
-    allowExternal: false
-    allowExternalEgress: false
-    extraIngress:
-      - ports:
-          - port: mysql
-            protocol: TCP
-        from:
-          - podSelector:
-              matchLabels:
-                app.kubernetes.io/name: rock
-                app.kubernetes.io/instance: "{{ .Release.Name }}"
+      useReleaseName: false
+      explicitID: rock-ci
+    clusterWorkflowTemplates:
+      enabled: false
+    rbac:
+      secretWhitelist: [rock-workflow-executor.service-account-token]
+  workflow:
+    serviceAccount:
+      create: true
+      createSecret: true
+      name: rock-workflow-executor
+    rbac:
+      create: true
 # Optional ConfigMap containing a policies.json key. Change its name on revision.
 verificationPolicyConfigMap: ""
 # Opt-in only for isolated non-production targets.

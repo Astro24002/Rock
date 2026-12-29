@@ -9,7 +9,7 @@ import (
 
 func TestLoadRuntimeRequiresIndependentConfiguration(t *testing.T) {
 	clearConfig(t)
-	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "root:pass@tcp(localhost:3306)/rock_control_plane?parseTime=true")
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "postgres://localhost/rock")
 
 	got, err := config.LoadRuntime()
 	require.NoError(t, err)
@@ -20,13 +20,13 @@ func TestLoadRuntimeRequiresIndependentConfiguration(t *testing.T) {
 
 func TestLoadDatabaseDoesNotRequireIdentityConfiguration(t *testing.T) {
 	clearConfig(t)
-	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "dsn")
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "postgresql://localhost/rock")
 	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_MAX_OPEN_CONNS", "40")
 	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_MAX_IDLE_CONNS", "8")
 
 	got, err := config.LoadDatabase()
 	require.NoError(t, err)
-	require.Equal(t, "dsn", got.DSN)
+	require.Equal(t, "postgresql://localhost/rock", got.DSN)
 	require.Equal(t, 40, got.MaxOpenConns)
 	require.Equal(t, 8, got.MaxIdleConns)
 }
@@ -42,7 +42,7 @@ func TestLoadRuntimeRejectsMissingRequiredValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clearConfig(t)
-			t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "dsn")
+			t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "postgres://localhost/rock")
 			t.Setenv(tt.unset, "")
 			_, err := config.LoadRuntime()
 			require.Error(t, err)
@@ -52,7 +52,7 @@ func TestLoadRuntimeRejectsMissingRequiredValues(t *testing.T) {
 
 func TestLoadRuntimeIgnoresRemovedIdentityTokenConfiguration(t *testing.T) {
 	clearConfig(t)
-	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "dsn")
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "postgres://localhost/rock")
 	t.Setenv("ROCK_CONTROL_PLANE_JWT_PUBLIC_KEY_FILE", "relative.pem")
 	_, err := config.LoadRuntime()
 	require.NoError(t, err)
@@ -60,10 +60,16 @@ func TestLoadRuntimeIgnoresRemovedIdentityTokenConfiguration(t *testing.T) {
 
 func TestLoadDatabaseRejectsInvalidPoolValues(t *testing.T) {
 	clearConfig(t)
-	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "dsn")
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "postgres://localhost/rock")
 	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_MAX_OPEN_CONNS", "0")
 	_, err := config.LoadDatabase()
 	require.Error(t, err)
+}
+
+func TestLoadDatabaseRejectsLegacyDSN(t *testing.T) {
+	t.Setenv("ROCK_CONTROL_PLANE_DATABASE_DSN", "rock:password@tcp(localhost:3306)/rock")
+	_, err := config.LoadDatabase()
+	require.ErrorContains(t, err, "PostgreSQL URL")
 }
 
 func TestLoadRuntimeIgnoresLegacyAuthenticationEnvironment(t *testing.T) {

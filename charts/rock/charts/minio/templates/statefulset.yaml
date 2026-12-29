@@ -32,6 +32,9 @@ spec:
         - name: minio
           image: {{ printf "%s/%s@%s" $image.registry $image.repository $image.digest | quote }}
           imagePullPolicy: {{ $image.pullPolicy }}
+          {{- if $image.command }}
+          command: [{{ $image.command | quote }}]
+          {{- end }}
           args: ["server", "/data", "--address", ":9000"]
           resources: {{- toYaml .Values.resources | nindent 12 }}
           securityContext:

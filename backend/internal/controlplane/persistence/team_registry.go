@@ -3,7 +3,6 @@ package persistence
 import (
 	"context"
 	"errors"
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"rock/internal/controlplane/credential"
@@ -84,8 +83,7 @@ func (s *ProjectCIStore) SaveTeamRegistry(ctx context.Context, c projectci.TeamR
 		return tx.Model(&projectCIConfigRow{}).Where("team_id = ? AND registry_key = ?", c.TeamID, originalKey).
 			Updates(map[string]any{"registry_key": c.RegistryKey, "version": gorm.Expr("version + 1")}).Error
 	})
-	var duplicate *mysql.MySQLError
-	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) || (errors.As(err, &duplicate) && duplicate.Number == 1062) {
+	if postgresError(err, "23505") || errors.Is(err, gorm.ErrDuplicatedKey) {
 		return projectci.ErrConflict
 	}
 	return err

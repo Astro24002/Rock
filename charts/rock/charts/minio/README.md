@@ -1,11 +1,11 @@
 # Rock MinIO
 
-Rock 维护的单实例子 Chart，随父包离线分发。它不依赖 Bitnami Chart、公共模板、Operator 或 CRD。Chart 版本与上游程序版本独立。上游社区仓库已归档；Rock 维护部署逻辑，不代表已有上游安全维护或 Rock 发布的镜像。启用前需审查构建来源和补丁，使用支持非 root 运行、入口为 `minio` 的镜像。禁止浮动标签。没有高可用或自动异地备份。
+Rock 维护的单实例子 Chart，随父包离线分发。它不依赖 Bitnami Chart、公共模板、Operator 或 CRD。Chart 版本与上游程序版本独立。上游社区仓库已归档；Rock 维护部署逻辑，不代表已有上游安全维护或 Rock 发布的镜像。启用前需审查构建来源和补丁，使用支持非 root 运行、提供 `minio` 命令 的镜像。禁止浮动标签。没有高可用或自动异地备份。
 
 ## 安装顺序
 
 1. 在目标命名空间预置管理员 Secret `rock-minio-admin`，键 `root-user`、`root-password`。单独准备应用 Secret `rock-s3-client`，键 `access-key`、`secret-key`。不要通过明文 Helm values 传密码。
-2. 使用以下父 Chart 配置，替换镜像地址和真实摘要。此时 `objectStorage.enabled=false`，可先部署存储，不切换 Rock 的快照后端。独立渲染子 Chart 时去掉 `minio` 包装层和 `enabled`。若独立部署，需另行设置网络策略。
+2. 默认已启用 `docker.io/cloudpirates/image-minio` 第三方加固镜像，固定摘要见 [values.yaml](values.yaml)。Chart 直接执行 `minio`，避免包装脚本重复添加 server。仅在使用自备且入口已经为 minio 的镜像时设置 `minio.image.command=""`。以下为可选覆盖，`objectStorage.enabled=false` 时不切换快照后端。
 
 ```yaml
 minio:

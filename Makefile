@@ -54,7 +54,7 @@ controlplane-build:
 
 controlplane-migrate:
 	@test -n "$$ROCK_CONTROL_PLANE_DATABASE_URL" || (printf '%s\n' 'ROCK_CONTROL_PLANE_DATABASE_URL is required' >&2; exit 1)
-	migrate -path $(BACKEND_DIR)/controlplane/migrations -database "$$ROCK_CONTROL_PLANE_DATABASE_URL" up
+	migrate -path $(BACKEND_DIR)/controlplane/postgresql -database "$$ROCK_CONTROL_PLANE_DATABASE_URL" up
 
 controlplane-run:
 	cd $(BACKEND_DIR) && $(GO) run ./cmd/controlplane

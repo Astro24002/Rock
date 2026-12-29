@@ -57,7 +57,7 @@ def render(path, *values, name='rock', namespace='trial', reject=False):
             assert key[0] != 'ClusterRoleBinding', key
         keep_metadata = key[0] in ('RoleBinding', 'ClusterRole', 'ClusterRoleBinding', 'ServiceAccount',
                                    'PersistentVolumeClaim')
-        objects[key] = doc if keep_metadata else doc.get('spec', {})
+        objects[key] = doc if keep_metadata or key[0] == 'ConfigMap' else doc.get('spec', {})
     return objects
 
 
@@ -179,13 +179,13 @@ def check_source_snapshots(chart, fresh):
     larger = render(chart, enabled, 'sourceSnapshots.size=10Gi')
     assert larger['PersistentVolumeClaim', generated]['spec']['resources']['requests']['storage'] == '10Gi'
     for bad in ('sourceSnapshots.size=0Gi', 'sourceSnapshots.existingClaim=bad/name',
-                'sourceSnapshots.existingClaim=data-rock-mariadb-0', 'sourceSnapshots.replicas=2',
+                'sourceSnapshots.existingClaim=data-rock-postgresql-0' if pg_only else 'sourceSnapshots.existingClaim=data-rock-mariadb-0', 'sourceSnapshots.replicas=2',
                 'databaseRestore=true,bootstrap.enabled=false'):
         render(chart, enabled, bad, reject=True)
 
 
 def check_postgresql(chart):
-    options = ['mariadb.enabled=false', 'postgresql.enabled=true']
+    options = [] if pg_only else ['mariadb.enabled=false', 'postgresql.enabled=true']
     pg = render(chart, *options, 'postgresql.service.ports.postgresql=5433')
     app = pg['Deployment', 'rock-server']['template']['spec']
     server, = app['containers']
@@ -204,7 +204,7 @@ def check_postgresql(chart):
     restore = render(chart, *options, 'bootstrap.enabled=false,databaseRestore=true,postgresql.persistence.existingClaim=pg18')
     assert restore['Deployment', 'rock-server']['replicas'] == 0
     assert 'volumeClaimTemplates' not in restore['StatefulSet', 'rock-postgresql']
-    ext = render(chart, 'mariadb.enabled=false,externalDatabase.engine=postgresql')
+    ext = render(chart, 'postgresql.enabled=false' if pg_only else 'mariadb.enabled=false,externalDatabase.engine=postgresql')
     assert ext['Job', 'rock-migrate']['template']['spec']['containers'][0]['args'][1] == '/postgresql'
     assert ('StatefulSet', 'rock-postgresql') not in ext
     for bad in ('mariadb.enabled=true', 'postgresql.auth.username=postgres', 'postgresql.image.digest=latest',
@@ -219,7 +219,7 @@ def check_object_storage(chart):
                'minio.image.registry=registry.example.org', 'minio.image.repository=rock/minio',
                'minio.image.digest=sha256:' + 'a' * 64, 'minio.service.ports.api=9090']
     endpoint = 'https://s3.example.org'
-    for options in (bundled, ['objectStorage.endpoint=' + endpoint]):
+    for options in (bundled, ['minio.enabled=false', 'objectStorage.endpoint=' + endpoint]):
         obj = render(chart, *client, *options)
         pod = obj['Deployment', 'rock-server']['template']['spec']
         assert 'rock-root' not in str(pod)
@@ -272,16 +272,41 @@ def check_object_storage(chart):
             assert task.get('dependencies', []) == ([tasks[i-1]['name']] if i else [])
             secrets = [v['secret']['secretName'] for v in component.get('volumes', []) if 'secret' in v]
             assert secrets == {0: ['{{workflow.name}}-context'], 3: ['{{workflow.name}}-push']}.get(i, [])
-    render(chart, *ci, 'ciStorage.endpoint=' + endpoint)
+    render(chart, *ci, 'minio.enabled=false', 'ciStorage.endpoint=' + endpoint)
     for bad in ('ciStorage.bucket=rock', 'ciStorage.existingSecret=rock-root', 'ciStorage.existingSecret=rock-client', 'ciStorage.existingSecret='):
         render(chart, *client, *bundled, *ci, bad, reject=True)
     restored = render(chart, *bundled, 'minio.persistence.existingClaim=restored-minio')
     assert 'volumeClaimTemplates' not in restored['StatefulSet', 'rock-minio']
     for bad in ('minio.image.digest=latest', 'minio.auth.existingSecret=rock-client',
-                'minio.persistence.existingClaim=data-rock-mariadb-0', 'objectStorage.endpoint=' + endpoint,
+                'minio.persistence.existingClaim=data-rock-postgresql-0' if pg_only else 'minio.persistence.existingClaim=data-rock-mariadb-0', 'objectStorage.endpoint=' + endpoint,
                 'sourceSnapshots.existingClaim=old', 'objectStorage.existingSecret='):
         render(chart, *client, *bundled, bad, reject=True)
-    render(chart, *client, reject=True)
+    render(chart, *client, 'minio.enabled=false', reject=True)
+
+
+def check_rc2(chart):
+    base = render(chart)
+    assert {name for kind, name in base if kind == 'StatefulSet'} == {'rock-postgresql', 'rock-minio'}
+    assert not any('argo-workflows' in name or 'workflow-executor' in name for _, name in base)
+    assert 'mariadb' not in str(base).lower()
+    assert 'rock-minio-admin' not in str(base['Deployment', 'rock-server'])
+    image = base['StatefulSet', 'rock-minio']['template']['spec']['containers'][0]['image']
+    assert base['StatefulSet', 'rock-minio']['template']['spec']['containers'][0]['command'] == ['minio']
+    assert re.fullmatch(r'docker.io/cloudpirates/image-minio@sha256:[0-9a-f]{64}', image)
+    assert {d['name']: d['version'] for d in meta['dependencies']}['argo-workflows'] == '2.0.22'
+    enabled = render(chart, 'argo-workflows.enabled=true', 'rbac.create=false')
+    controller = 'rock-argo-workflows-workflow-controller'
+    assert {name for kind, name in enabled if kind == 'Deployment'} == {'rock-server', controller}
+    assert not any(kind.startswith('Cluster') or kind == 'CustomResourceDefinition' for kind, _ in enabled)
+    assert {name for kind, name in enabled if kind == 'ServiceAccount'} == {'rock-server', controller, 'rock-workflow-executor'}
+    pod = enabled['Deployment', controller]['template']['spec']
+    assert pod['serviceAccountName'] == controller and '--namespaced' in pod['containers'][0]['args']
+    assert pod['containers'][0]['image'].endswith(':v4.1.7')
+    config = enabled['ConfigMap', controller + '-configmap']['data']['config']
+    assert yaml.safe_load(config)['instanceID'] == 'rock-ci'
+    for bad in ['argo-workflows.singleNamespace=false', 'argo-workflows.server.enabled=true',
+                'argo-workflows.controller.instanceID.enabled=false', 'externalDatabase.engine=mariadb']:
+        render(chart, 'argo-workflows.enabled=true', bad, reject=True)
 
 
 def check_r5(chart, fresh, defaults):
@@ -449,6 +474,10 @@ if candidate.startswith('0.4.'):
 repository = 'rock-server' if candidate in ('0.2.0', '0.3.0') else 'ghcr.io/astro24002/rock-server'
 server_image = repository + ':' + candidate
 external = [] if candidate in ('0.2.0', '0.3.0') else ['mariadb.enabled=false']
+pg_only = 'postgresql' in defaults and 'mariadb' not in defaults
+if pg_only:
+    external = ['postgresql.enabled=false,minio.enabled=false']
+    check_rc2(chart)
 fresh = render(chart, *external)
 if r5_schema(candidate) in (71, 72):
     check_source_snapshots(chart, fresh)
@@ -498,6 +527,7 @@ if external:
     assert 'initContainers' not in fresh['Deployment', 'rock-server']['template']['spec']
     assert 'migration-url' in str(fresh['Job', 'rock-migrate'])
     assert 'database-dsn' in str(fresh['Job', 'rock-bootstrap'])
+if external and not pg_only:
     for options, host, port, user, database, secret in [
         ([], 'rock-mariadb', 3306, 'rock', 'rock', 'rock-mariadb-auth'),
         (['mariadb.fullnameOverride=db,mariadb.primary.service.ports.mysql=3307',
@@ -613,7 +643,9 @@ for baseline in sys.argv[2:]:
         if not legacy_proxy:
             assert r5_schema(previous) <= r5_schema(candidate), 'Refusing R5 schema downgrade'
         for options in ([], external):
-            before = render(baseline, *options, ENABLE if legacy_proxy else 'bootstrap.enabled=false')
+            old_db = any(d['name'] == 'mariadb' for d in metadata(baseline).get('dependencies', []))
+            old_options = ['mariadb.enabled=false'] if options and old_db else options
+            before = render(baseline, *old_options, ENABLE if legacy_proxy else 'bootstrap.enabled=false')
             after = render(chart, *options, 'bootstrap.enabled=false')
             bindings = check_cluster_binding(after)
             if legacy_proxy:
@@ -626,8 +658,12 @@ for baseline in sys.argv[2:]:
             assert workload(before, 'rock-server', 80, 'rock-secret', repository + ':' + previous) == workload(
                 after, 'rock-server', 80, 'rock-secret', server_image)
             if not options:
-                db = ('StatefulSet', 'rock-mariadb')
-                assert before[db]['volumeClaimTemplates'] == after[db]['volumeClaimTemplates']
+                if pg_only and old_db:
+                    assert ('StatefulSet', 'rock-mariadb') not in after
+                    assert ('StatefulSet', 'rock-postgresql') not in before
+                else:
+                    db = ('StatefulSet', 'rock-postgresql' if pg_only else 'rock-mariadb')
+                    assert before[db]['volumeClaimTemplates'] == after[db]['volumeClaimTemplates']
         continue
     if previous in ('0.2.0', '0.3.0'):
         assert candidate not in ('0.2.0', previous)

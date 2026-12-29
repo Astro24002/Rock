@@ -1,4 +1,4 @@
-// Command rock-pg-import copies an offline MariaDB schema 71 into a new PostgreSQL database.
+// Command rock-pg-import copies an offline MariaDB schema 71 or 72 into a new PostgreSQL database.
 package main
 
 import (
@@ -54,8 +54,9 @@ func migrate(ctx context.Context, apply bool) error {
 	}
 	defer reader.Rollback()
 	var valid bool
-	if err := reader.QueryRowContext(ctx, `SELECT COUNT(*)=1 AND MAX(version)=71 AND MAX(dirty)=0 FROM schema_migrations`).Scan(&valid); err != nil || !valid {
-		return errors.New("source must be clean MariaDB schema 71")
+	var version int
+	if err := reader.QueryRowContext(ctx, `SELECT MAX(version), COUNT(*)=1 AND MAX(dirty)=0 FROM schema_migrations`).Scan(&version, &valid); err != nil || !valid || (version != 71 && version != 72) {
+		return errors.New("source must be clean MariaDB schema 71 or 72")
 	}
 	dst, err := pgx.Connect(ctx, uri)
 	if err != nil {
@@ -74,7 +75,11 @@ func migrate(ctx context.Context, apply bool) error {
 	}
 	// Seed rows are part of a fresh installation only. Copy the actual values
 	// from the source instead, within the same uncommitted schema transaction.
-	_, err = tx.Exec(ctx, `SET LOCAL search_path = public; `+postgresql.Baseline71+`
+	baseline := postgresql.Baseline71
+	if version == 72 {
+		baseline += "\n" + postgresql.Pipeline72
+	}
+	_, err = tx.Exec(ctx, `SET LOCAL search_path = public; `+baseline+`
 		SET CONSTRAINTS ALL DEFERRED;
 		DELETE FROM account_admin_guards; DELETE FROM namespace_policy_imports;
 		DELETE FROM environment_types; DELETE FROM history_settings;`)
@@ -104,7 +109,7 @@ func migrate(ctx context.Context, apply bool) error {
 	}
 	var count int
 	if rows.Err() != nil || len(tables) != 84 || reader.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name<>'schema_migrations'`).Scan(&count) != nil || count != len(tables) {
-		return errors.New("schema 71 table inventory mismatch; use dedicated Rock databases")
+		return errors.New("table inventory mismatch; use dedicated Rock databases")
 	}
 	if err := checkColumns(ctx, reader, tables); err != nil {
 		return err
@@ -118,8 +123,10 @@ func migrate(ctx context.Context, apply bool) error {
 		total += n
 	}
 	_, err = tx.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE;
-		CREATE TABLE schema_migrations (version bigint PRIMARY KEY, dirty boolean NOT NULL);
-		INSERT INTO schema_migrations VALUES (71,false)`)
+		CREATE TABLE schema_migrations (version bigint PRIMARY KEY, dirty boolean NOT NULL)`)
+	if err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO schema_migrations VALUES ($1,false)`, version)
+	}
 	if err != nil {
 		return errors.New("foreign key or schema verification failed")
 	}
@@ -130,7 +137,7 @@ func migrate(ctx context.Context, apply bool) error {
 	} else if err := tx.Rollback(ctx); err != nil {
 		return errors.New("dry run rollback not confirmed")
 	}
-	fmt.Printf("schema=71 tables=%d rows=%d committed=%t\n", len(tables), total, apply)
+	fmt.Printf("schema=%d tables=%d rows=%d committed=%t\n", version, len(tables), total, apply)
 	return nil
 }
 
@@ -152,12 +159,12 @@ func checkColumns(ctx context.Context, src *sql.Tx, tables []table) error {
 	for rows.Next() {
 		var c column
 		if rows.Scan(&c.table, &c.name) != nil || !expected[c] {
-			return errors.New("unexpected column in MariaDB schema 71")
+			return errors.New("unexpected column in MariaDB source")
 		}
 		delete(expected, c)
 	}
 	if rows.Err() != nil || len(expected) != 0 {
-		return errors.New("incomplete MariaDB schema 71")
+		return errors.New("incomplete MariaDB source")
 	}
 	return nil
 }

@@ -31,6 +31,8 @@
 
 [RC.1 发布范围](releases/v0.6.0-rc.1.md)：Git 快照、模板化流水线和制品追溯预览。[公开包升级检查](evidence/R8-10.md)已通过，安装版端到端构建仍待验收，R8-10 保持开放。
 
+[RC.2 发布范围](releases/v0.6.0-rc.2.md)：服务运行库切换为 PostgreSQL 18，内置 PostgreSQL、MinIO 默认开启，Argo Workflows 子 Chart 固定 2.0.22，默认关闭。MariaDB 仅保留离线迁移和历史演练用途。存储服务就绪不等于已启用 S3 业务桶或完成安装版流水线验收。
+
 [产品流程与接口设计](v0.6-design.md) · [R8 源码快照与构建方案](r8-source-ci.md)。以开发人员从源码独立获得可核验的镜像为验收终点。不自动解冻 D6、D7、D8。
 
 存储前置工作：[自维护 Chart 约定](chart-conventions.md)。PostgreSQL 已完成内置与外部配置、Schema 71 基线、离线导入和[隔离演练](evidence/R8-postgresql-local.md)。[开发环境切换](evidence/R8-storage-k3s.md)已将 `rock-dev` 迁至 PostgreSQL 18，保留旧 MariaDB 卷与原始快照卷，不改变新装默认值。[开发集群双方案验收](evidence/R8-ci-minio.md)已使用独立 CI 桶传输受控上下文，完成 Harbor 推送及制品核验。默认启用前继续验证取消、控制面重启、并发重放、过期和对象对账回收。

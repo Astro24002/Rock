@@ -1,4 +1,4 @@
-{{- if not (or .Values.mariadb.enabled .Values.postgresql.enabled) }}
+{{- if not .Values.postgresql.enabled }}
 {{- range $action := list "migrate" "bootstrap" }}
 {{- $migrate := eq $action "migrate" }}
 {{- if or (and $migrate $.Values.migrations.enabled) (and (not $migrate) $.Release.IsInstall $.Values.bootstrap.enabled) }}

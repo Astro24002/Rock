@@ -1,12 +1,12 @@
 # Rock Helm Chart
 
-本分支 [Chart.yaml](Chart.yaml) 为 [0.6.0-rc.1 预发布版](../../docs/rock/releases/v0.6.0-rc.1.md)（Schema 72）。[0.5.0 正式版](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) 使用 Schema 69。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
+本分支 [Chart.yaml](Chart.yaml) 为 [0.6.0-rc.2 预发布版](../../docs/rock/releases/v0.6.0-rc.2.md)（Schema 72）。[0.5.0 正式版](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) 使用 Schema 69。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
 
 使用历史包时按对应标签的说明安装：[v0.4.0](https://github.com/Astro24002/Rock/blob/v0.4.0/charts/rock/README.md)、[v0.4.1](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)。不要混用不同版本的 Chart、镜像和 values。
 
 历史策略默认每个资源 10 条、最多 14 天、删除后最多 7 天。从 Schema 57 升级时，仅 `5/14/7` 这一组旧值会改为 `10/14/7`。此前手动保存的同值策略无法与旧默认值区分，如需保持 5 条，请在升级后重新保存。
 
-**从 v0.3.1 内置 MariaDB 13.1.2 升级时，先按[迁移手册](#从-v031-内置库迁移)将数据恢复到新的 12.3.2 卷，禁止原地降级。** 使用外部库的实例保留 `mariadb.enabled=false`。
+**RC.2 仅支持 PostgreSQL。** 原 MariaDB 库必须先[离线导入](#原地升级)。旧版升级操作请查阅对应标签的手册。
 
 新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
@@ -20,14 +20,14 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 `telemetry.prometheusURL`、`telemetry.lokiURL`、`telemetry.alertmanagerURL`、`telemetry.jaegerURL` 为空时分别停用对应查询。填写受信任的 HTTPS 基地址，不带用户信息、凭证或查询串；身份认证交给受控网关，采集侧必须提供三个范围标签，Jaeger 另需组件标签。`runtimeLogs` 不控制 Loki。参见 [D6 接入与观测](../../docs/rock/operations.md#d6-接入与观测)。
 
-新装默认部署单实例 MariaDB，也可接入自有 MariaDB。两种模式都需要集群可拉取的镜像和预先创建的 Secret。Argo Workflows 由平台管理员另行接入。当前 Docker Workspace Worker 和 Web IDE / SSH Gateway 需要单独部署，此包不会挂载 Docker Socket 或创建用户工作区 Pod。
+默认启动独立的 PostgreSQL 和 MinIO 单实例。两者均由 Rock 维护子 Chart，分别使用 Docker 官方 PostgreSQL 镜像和 CloudPirates 加固的第三方 MinIO 镜像。默认不安装 Argo Workflows 控制器，也不创建用户工作区。
 
 ## 准备镜像
 
 以下候选版使用 **Schema 72**，正式版 v0.5.0 使用 Schema 69。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
 
 ```bash
-VERSION=0.6.0-rc.1
+VERSION=0.6.0-rc.2
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
 IMAGE=ghcr.io/astro24002/rock-server
@@ -53,8 +53,6 @@ docker push "$IMAGE:$VERSION"
 
 - 默认用集群默认 StorageClass 创建 `<release>-source-snapshots`（`ReadWriteOnce`、`5Gi`），容量可用 `--set sourceSnapshots.size=10Gi` 指定。Helm 标记 `helm.sh/resource-policy: keep`，停用或卸载后保留；该标记不防止删除命名空间，也不能代替备份。
 - 使用已有卷或重新挂载保留卷时，另加 `--set-string sourceSnapshots.existingClaim=rock-source-snapshots`。Chart 不创建、调整或管理该 PVC。确认同命名空间、专卷专用、UID/GID 65532 可写，禁止与数据库或其他实例共用。
-
-从 `0.5.0`、`0.6.0-dev.1`（Schema 69）或 `0.6.0-dev.2`（Schema 71）升级前，停止写入、排空任务、停旧服务并等待 Pod 退出，核实库版本及 `dirty=0`。成套备份数据库、密钥环、配置和已有源码卷。使用匹配的镜像与 Chart，复核 `--reset-values` 参数并设置 `bootstrap.enabled=false`，升级后核实 Schema 72 和 `dirty=0`。跨版本迁移禁止 `--atomic` 或直接回滚；失败时在隔离环境成套恢复原版本。内置库使用 `databaseRestore=true` 时先关闭快照，待导入完成后再随服务启动接入匹配的源码卷。
 
 ### 可选的 S3 快照存储（开发分支）
 
@@ -98,17 +96,17 @@ Rock 仅上传方案指定目录（压缩后上限 64 MiB）。受信初始化�
 
 `pipelineTemplates.enabled=true` 默认关闭。仅在已安装 Argo Workflows CRD、试点 Controller、执行身份和隔离策略的专用命名空间启用。需要 `sourceSnapshots.enabled=true`、`ciStorage.enabled=true`、`dockerfilePilot.project`（可信项目 UUID）、`dockerfilePilot.builder`（按 Digest 固定的兼容构建器，包含 `/busybox/sha256sum`）以及按摘要指定的开发镜像。使用现有 `rock-ci` Controller 实例，不安装 Argo Server。每个命名空间只支持一套此模板。
 
-Chart 发布[一套 DAG 和四个组件](files/pipelines)，`rbac.create=true` 时增加仅可 GET 这五个名称的 Role 和绑定。关闭时需自行提供相同的读取授权。仅可信平台管理员可写入这些资源。不要原地修改已发布版本；更改前排空运行。已保存的模板摘要不符时需重新审核并保存新版本。关闭此选项会卸载模板，先停止新投递并等待在途任务完成。
+Chart 发布[一套 DAG 和四个组件](files/pipelines)。`rbac.create=true` 时 Rock 可读取这五个模板；同时启用内置控制器时还授予本命名空间 Workflows 的 get/create/patch 和 Secrets 的 get/create/delete，仅在受控的专用命名空间启用。外部控制器或外部 RBAC 需要单独授权。只允许可信管理员写入模板，升级或关闭前先排空任务。
 
 新模板将受信下载移到单独步骤，源码压缩包和镜像分别使用每次运行独享的 128Mi、2Gi 临时卷，不挂载完整源码快照 PVC。旧版流水线仍沿用原有执行逻辑。Schema 72 不会把历史执行自动标为模板运行。
 
+## 内置 Argo Workflows
+
+随包附带官方 Chart 2.0.22。默认关闭。需要时设置 `argo-workflows.enabled=true`，使用单命名空间控制器和独立的 rock-workflow-executor 身份，不启动 Argo Server。先确认没有其他控制器同时监听该空间。复用兼容的集群 CRD；仅在尚未安装且有集群管理权限时显式设置 `argo-workflows.crds.install=true`。安装控制器并不会自动启用构建、配置凭证或安装流水线模板。
+
 ## 准备数据库和密钥
 
-| 安装场景 | `mariadb.enabled` | 必须预置的 Secret |
-| --- | --- | --- |
-| 新装，使用内置库 | `true`（默认） | `rock-secret`、`rock-mariadb-auth` |
-| 使用自有库、从 v0.3.0 及更早版本升级 | `false` | `rock-secret` 或原实例的配置 Secret |
-| 已发布的 v0.3.0 | 仅外部库，无此开关 | `rock-secret` 或原实例的配置 Secret |
+默认需预置三个独立 Secret，并提供动态存储（PostgreSQL 8Gi、MinIO 10Gi）。使用外部服务时仅省去对应的内置服务 Secret。
 
 **已有 Rock 数据库必须复用原来的 `credential-keyring.json`**，否则无法解密已保存的凭证。仅在新库首次安装时生成并安全备份密钥文件。以下 Bash 命令使用仓库外的受保护目录，命名空间已有时跳过创建。
 
@@ -123,98 +121,27 @@ if [ ! -e "$SECURE/credential-keyring.json" ]; then
 fi
 ```
 
-### PostgreSQL（开发预览）
+### 默认安装
 
-开发分支提供 [Rock 自维护 PostgreSQL 子 Chart 和离线导入手册](charts/postgresql/README.md)。内置新装设置 `mariadb.enabled=false,postgresql.enabled=true`；外部 PostgreSQL 需关闭两个子 Chart 并指定 `externalDatabase.engine=postgresql`。仅支持匹配的开发镜像。不要在现有 MariaDB Release 上直接切换引擎。
-
-### 内置 MariaDB（默认）
-
-Rock 内置的是 Bitnami 子 Chart，不要求集群预先安装数据库 Operator。[MariaDB 官方企业版 Helm 仓库](https://operator.mariadb.com/index.yaml)提供的是 [Enterprise Operator 及其 CRD](https://mariadb.com/docs/tools/enterprise/mariadb-enterprise-operator/installation/helm)，不是独立数据库 Chart。[开源 mariadb-operator 的 mariadb-cluster](https://github.com/mariadb-operator/mariadb-operator/blob/main/docs/helm.md#mariadb-cluster-helm-chart) 也依赖 Operator 处理 `MariaDB` 自定义资源。已有 Operator 的团队可独立管理数据库，按下文外部数据库模式接入 Rock。
-
-Bitnami Chart `26.2.0` 声明下列版本，原始镜像引用为 `latest`。Rock 按 [values.yaml](values.yaml) 的多架构摘要固定版本，不使用浮动标签。镜像仓库前缀为 `registry-1.docker.io/bitnami/`。
-
-| 镜像 | 版本 | 使用条件 |
-| --- | --- | --- |
-| `mariadb` | `12.3.2` | 默认启用 |
-| `mysqld-exporter` | `0.19.0` | `mariadb.metrics.enabled=true`，另需在认证 Secret 中配置 `mariadb-metrics-password` |
-| `os-shell` | `5` | `mariadb.volumePermissions.enabled=true` |
-
-使用同一源码版本的 Chart 和 `rock-server` 镜像，旧镜像不支持等待数据库的启动参数。默认申请 8Gi PVC，需要可用的默认 StorageClass，或设置 `mariadb.primary.persistence.storageClass`。可通过 `mariadb.primary.persistence.size` 指定初始容量。此模式不是高可用部署。
-
-仅为全新数据卷生成两份独立的随机密码，不带换行。使用已有 PVC 时必须恢复对应的密码、库名、用户名和密钥环。不要把密码放进 values 或 `--set`。
+在 Bash 中执行下列命令。使用安全存储备份实际密码，勿重新生成已有数据库卷的密码。
 
 ```bash
+kubectl -n rock create secret generic rock-secret --from-file=credential-keyring.json="$SECURE/credential-keyring.json"
+kubectl -n rock create secret generic rock-postgresql-auth \
+  --from-file=postgres-password=<(openssl rand -hex 24 | tr -d '\n') \
+  --from-file=password=<(openssl rand -hex 24 | tr -d '\n')
+kubectl -n rock create secret generic rock-minio-admin \
+  --from-file=root-user=<(openssl rand -hex 12 | tr -d '\n') \
+  --from-file=root-password=<(openssl rand -hex 24 | tr -d '\n')
 DB_ARGS=()
-for key in mariadb-password mariadb-root-password; do
-  if [ ! -e "$SECURE/$key" ]; then
-    openssl rand -hex 32 | tr -d '\n' > "$SECURE/$key"
-  fi
-done
-kubectl -n rock create secret generic rock-mariadb-auth \
-  --from-file="$SECURE/mariadb-password" --from-file="$SECURE/mariadb-root-password"
-kubectl -n rock create secret generic rock-secret --from-file="$SECURE/credential-keyring.json"
 ```
 
-子 Chart 创建 `rock` 库和 `rock` 用户。Rock 自动引用 Service 地址和应用密码，不读取 root 密码。默认 NetworkPolicy 允许同一发布的 Rock Pod 访问数据库，需网络插件支持。默认卸载保留 PVC；删除命名空间可能删除数据，PVC 不能替代备份。
+[PostgreSQL 18](charts/postgresql/README.md) 使用官方镜像。[MinIO](charts/minio/README.md) 默认使用 CloudPirates 加固镜像，两个镜像都按摘要固定。启动 MinIO 不等于开启 S3 客户端。管理员需为源码和 CI 分别建立私有桶和最小权限账号；不要将 root 凭证提供给 Rock。
 
-### 从 v0.3.1 内置库迁移
+### 外部服务
 
-**本段为历史迁移步骤，必须使用已核对的 v0.4.x Chart 和对应镜像，在 Schema 58 停下复核，不要用 R5 包直接启动旧库。** 下例的 `CHART` 指历史包。完成后再按照下文 R5 原地升级流程选择目标 Chart。
-
-**禁止让 MariaDB 12.3.2 直接打开 13.1.2 的数据目录。** 外部库无需此步骤，继续设置 `mariadb.enabled=false`。联机 Helm 渲染检查目标 PVC 的 `rock.dev/mariadb-version`，拒绝接管旧版未标记或版本不符的卷。需要读取 PVC 的权限；离线 `helm template`、直接应用 YAML 和 `helm rollback` 不执行联机保护。不要手工改卷标记、复用旧库镜像覆盖项或使用 `--reuse-values`。
-
-以下为默认库名、账号、发布名和命名空间的示例。先在隔离环境演练。保存旧包、密钥环、Secret 和备份，暂停入口、所有写入及后台任务。为新发布保留独立 PVC；同命名空间示例沿用原 Secret，**不要重新生成密钥环**。核对自定义设置，目标发布先不开放 Ingress，禁用 bootstrap。
-
-```bash
-set -euo pipefail
-umask 077
-kubectl -n rock scale deploy/rock-server --replicas=0
-kubectl -n rock wait --for=delete pod -l app.kubernetes.io/instance=rock,app.kubernetes.io/name=rock --timeout=120s
-backup=$(mktemp "$SECURE/rock-13.XXXXXXXX.sql")
-dump() {
-  kubectl -n rock exec "$1" -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb-dump -h 127.0.0.1 -u rock --single-transaction --hex-blob --skip-comments --order-by-primary "$@" rock' sh "${@:2}"
-}
-dump rock-mariadb-0 --skip-add-drop-table > "$backup"
-helm install restored "$CHART" -n rock --set databaseRestore=true,bootstrap.enabled=false --wait --timeout 10m
-target() {
-  kubectl -n rock exec -i restored-mariadb-0 -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -N -h 127.0.0.1 -u rock rock'
-}
-test "$(target <<< 'SELECT VERSION()' | cut -d- -f1)" = 12.3.2
-empty=$(target <<< 'SHOW TABLES')
-test -z "$empty"
-target < "$backup"
-read_db() {
-  kubectl -n rock exec -i "$1" -c mariadb -- sh -c 'MYSQL_PWD=$(cat "$MARIADB_PASSWORD_FILE") mariadb -B --quick -h 127.0.0.1 -u rock rock'
-}
-tables=$(read_db rock-mariadb-0 <<< 'SHOW TABLES' | tail -n +2 | LC_ALL=C sort)
-target_tables=$(target <<< 'SHOW TABLES' | LC_ALL=C sort)
-test -n "$tables"
-test "$tables" = "$target_tables"
-queries=$(awk '!/^[a-zA-Z0-9_]+$/ {exit 1} {printf "SELECT \047%s\047, t.* FROM `%s` t;\n", $0, $0}' <<< "$tables")
-before=$(read_db rock-mariadb-0 <<< "$queries" | LC_ALL=C sort | sha256sum)
-after=$(read_db restored-mariadb-0 <<< "$queries" | LC_ALL=C sort | sha256sum)
-test "$before" = "$after"
-helm upgrade restored "$CHART" -n rock --set databaseRestore=false --wait --timeout 10m
-```
-
-`databaseRestore=true` 将 Rock 副本数设为 0，仅启动内置数据库，不会自动导入数据。只迁移应用库，不复制系统表。核对 `schema_migrations` 版本与 Chart 的 `rock.dev/database-schema` 一致，核验登录、团队和凭证，确认后才将流量切到 `restored-server:80`。导入或校验失败时，保持目标停止，排查后换空卷重试。新库未接受写入前可停止目标并恢复 `rock-server` 为 1 副本；已有新写入时先停写并对账，不可直接切回旧库。不要同时运行两套控制器。
-
-### 外部 MariaDB
-
-预先创建专用数据库，迁移账号需有建表和修改表结构的权限。将实际连接串分别存入 `$SECURE` 下两个无尾随换行的文件。旧实例继续使用原 Secret，不要重新创建。
-
-| 文件 | 内容示例 |
-| --- | --- |
-| `database-dsn` | `rock:password@tcp(mariadb.db.svc:3306)/rock?parseTime=true&loc=UTC` |
-| `migration-url` | `mysql://rock:password@tcp(mariadb.db.svc:3306)/rock?multiStatements=true` |
-
-```bash
-DB_ARGS=(--set mariadb.enabled=false) # 使用已发布的 v0.3.0 包时可改为 DB_ARGS=()
-kubectl -n rock create secret generic rock-secret \
-  --from-file="$SECURE/database-dsn" \
-  --from-file="$SECURE/migration-url" \
-  --from-file="$SECURE/credential-keyring.json"
-```
+- 外部 PostgreSQL 18：在创建 rock-secret 时同时提供 database-dsn 和 migration-url 文件（指向同一数据库的 PostgreSQL URI，使用可信 TLS），安装参数改为 `DB_ARGS=(--set postgresql.enabled=false)`。
+- 外部 S3：追加 `DB_ARGS+=(--set minio.enabled=false)`，按上文分别指定 HTTPS 地址、桶和应用 Secret。
 
 ## 首次安装
 
@@ -232,46 +159,15 @@ kubectl -n rock port-forward --address 127.0.0.1 svc/rock-server 8090:80
 
 ## 原地升级
 
-**先停写、备份并验证恢复，不要直接复用旧 values。** 详情见 [R5 升级手册](../../docs/rock/r5-acceptance.md)。在恢复副本演练后再处理原实例。
+先停写、排空任务，备份数据库、密钥环、配置和源码并演练恢复。不复用旧 values，不使用自动回滚。MariaDB 用户先按[导入指南](charts/postgresql/README.md#mariadb-离线导入)将干净的 Schema 71 或 72 导入新 PostgreSQL 18 空库。旧版本在隔离副本上使用对应版本工具逐步升级，不能直接用本版处理 Schema 69。
 
-**从 Schema 64、65、66、67 或 68 升至 69 只允许前进。** 确认 `schema_migrations` 与当前 Chart 一致、`dirty=0`，核对 `namespace_grants` 的团队、Namespace、UID、环境和 `revision`，遇到重复 `revision` 先停下核查。保存数据库、密钥环、配置、Chart 和镜像摘要。先停止所有旧服务和控制器并等待 Pod 退出，尤其外部库的迁移 Job 会在替换 Deployment **之前**运行。用同一版本的服务镜像和 Chart，按下文复核 `migrated.yaml` 并禁用 bootstrap。完成后检查版本 `69`、`dirty=0`、授权记录、环境绑定和平台镜像仓库同步范围，再恢复写入。不要使用 `--atomic`、自动降级或跨版本 `helm rollback`；迁移一旦开始，禁止旧二进制访问该库。需要退回时，只能在隔离库恢复升级前的完整备份并核验后，配套使用旧版本。
+本版仅为内置 MariaDB → 内置 PostgreSQL 18 提供停写切换入口。先排空任务，将 Server 缩至 0，确认无剩余写入，备份数据库、密钥及源码，按子 Chart 手册导入新卷并校验。仅在验证通过后，由操作人给旧 Server Deployment 加 `rock.dev/verified-postgresql-pvc-uid` 注解，值为已校验且 Bound 的目标 PVC UID。禁用初始化与恢复任务，用 `--reset-values` 和完整目标配置先 `--dry-run=server`，再升级。切换后移除注解，检查就绪、连接和历史记录。注解是人工确认，不会复制或校验数据。保留旧卷；新库开始写入后不能用 Helm 回滚替代数据恢复。
 
-`0.5.0-rc.3`（Schema 69）将平台和团队仓库分为容器镜像和 Helm Charts（仅 OCI）两种独立连接。旧平台仓库保留原镜像授权和凭证；本地未分类的 Tag 缓存会清空并重新同步，不触及远端。使用 Helm Charts 时需另建连接并单独授权。
-
-`0.5.0-dev.6`（Schema 68）新增平台镜像仓库同步范围，页面路由与 `0.5.0-dev.5`（Schema 67）一致：保留仓库管理页 `/admin/registries`，访问 `/admin/artifacts` 返回 404。从 `0.5.0-dev.4`（Schema 66）升级时，请同步更新书签和探测路径。
-
-以下四步针对 **Schema 58** 实例，更早版本先按历史发布手册分段迁移。Schema 65 的多团队授权不改变旧数据的离线审查要求。
-
-1. 在受保护位置保存 `helm get values rock -n rock --all`、旧 manifest、Chart、镜像摘要、数据库逻辑备份、密钥环及 SA、Secret、PVC UID。核查旧 RoleBinding 和 ClusterRoleBinding，特别是手工绑定的 `cluster-admin`。外部授权由其所有者处置，不能依赖旧高权限通过验收。
-2. 先只读盘点团队、成员、授权、环境和部署目标，按[旧团队离线切换](../../docs/rock/r5-acceptance.md#r5-02-旧团队离线切换)运行 `/controlplane-bootstrap -review-platform-team`。确认停写、排空或登记在途操作后才按报告执行切换。多授权、UID 缺失、归属不明或外部目标未解决时阻止切换。历史授权不是创建证明，legacy 空间不能自动回收。
-3. 只把核实过的配置写入受保护的 `migrated.yaml`，设置 `bootstrap.enabled=false`。移除整个 `headlamp`、`resourcePolicyConfigMap` 和 `serviceAccountName`，即使旧值为 false 或空串也会拒绝渲染。原外部账号改用 `serviceAccount.create=false` 和 `serviceAccount.name`，外部管理授权还要设 `rbac.create=false`。原 `namespaces.json` 导入应在旧版完成，先核对数据库授权。不要复制整个子 Chart 默认值。
-4. 关闭旧 Headlamp 入口和代理，只清理本 release 持有的 Deployment、Service、NetworkPolicy、旧绑定和挂载。**保留外部 Token Secret**，由凭证所有者处理旧令牌。用 `--reset-values` 升级，不用 `--reuse-values`。切换后核对 Secret UID、绑定、数据及授权，确认 `/runtime/headlamp`、`/headlamp/` 不再提供旧功能，再开放写入。
-
-**从 v0.3.0 及更早版本升级或继续使用外部库时，必须在 `migrated.yaml` 保留以下配置：**
-
-```yaml
-mariadb:
-  enabled: false
-```
-
-原地升级会拒绝在内置库和外部库之间切换。若需迁移数据，请另行备份、恢复到目标库并验证后切换发布。内置库升级保留原发布名、存储配置、数据库身份和 Secret。
-
-开发分支仅为内置 MariaDB → 内置 PostgreSQL 18 提供停写切换入口。先排空任务，将 Server 缩至 0，确认无剩余写入，备份数据库、密钥及源码，按子 Chart 手册导入新卷并校验。仅在验证通过后，由操作人给旧 Server Deployment 加 `rock.dev/verified-postgresql-pvc-uid` 注解，值为已校验且 Bound 的目标 PVC UID。禁用初始化与恢复任务，用 `--reset-values` 和完整目标配置先 `--dry-run=server`，再升级。切换后移除注解，检查就绪、连接和历史记录。注解是人工确认，不会复制或校验数据。保留旧卷；新库开始写入后不能用 Helm 回滚替代数据恢复。
-
-历史兼容项：从 v0.2.0 迁移的实例保留原 Service、`compatibility.legacyApi`、数据库、密钥及业务设置，更新 Rock 镜像版本或摘要。从 v0.1.0 迁移的实例需移除 `nginx`，保留原 `publicOrigin`、运行开关和外部 Secret。以下是**需要合并**的兼容项，后续升级也须保留：
-
-```yaml
-compatibility: {legacyApi: true}
-service: {port: 8090}
-existingSecret: rock-config # 替换成旧实例实际引用
-bootstrap: {enabled: false}
-```
-
-如旧版由 Chart 管理 Ingress，开启下文 Ingress 并用 `ingress.name` 保留旧对象名（默认 `rock-nginx`），复核域名、证书和注解。自管入口先切到 `rock-api:8090` 并复测。自定义代理规则、多个主机或其他无法直接映射的配置应先迁移到外部网关。暂停写入并安排单副本维护窗口。使用有权读取原 Deployment、Service 和 Ingress 的账号执行联机预检，离线渲染不能验证资源归属。
+准备 migrated.yaml，保留原有访问地址、权限、存储配置和密钥环，显式设置 `bootstrap.enabled=false` 和 `databaseRestore=false`。数据库模式变化不符合上述条件时请用独立 Release 迁移。
 
 ```bash
-helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string image.repository="$IMAGE" --dry-run=server
-# 复核预检结果后执行
+helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string image.repository="$IMAGE" --dry-run=server --hide-secret
+# 确认检查结果和目标卷后执行
 helm upgrade rock "$CHART" -n rock --reset-values -f migrated.yaml --set-string image.repository="$IMAGE" --wait --timeout 10m
 ```
 
@@ -390,4 +286,4 @@ python3 -B dev/k3s/check-chart.py "$PKG" charts/rock-0.3.0.tgz charts/rock-0.2.0
 
 可追加已校验的历史包作为基线，如 `python3 -B dev/k3s/check-chart.py "$PKG" /path/to/rock-0.5.0-rc.2.tgz /path/to/rock-0.4.0.tgz`。检查会比较内置库及外部库的服务选择器、RBAC、镜像及内置库 PVC 模板，并核对旧代理配置退出。离线渲染不执行迁移或联机归属检查，也不能证明实际升级会保留外部 Secret 或运行时拒绝越权访问。
 
-[Bitnami MariaDB](https://artifacthub.io/packages/helm/bitnami/mariadb) 子 Chart 26.2.0 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。仅重建依赖时执行 `helm dependency build charts/rock`，核对 `mariadb-26.2.0.tgz` 的 SHA-256 为 `7dd53457aac52a904793ff77eb83afc1c002e12d40de0f2d953b7c89d6749afe`。离线部署仍需另行准备 [values.yaml](values.yaml) 指定摘要的数据库镜像。验证步骤见 [K3s 演练](../../dev/k3s/README.md#mariadb-drill)。
+[Argo Workflows](https://argoproj.github.io/argo-helm) 2.0.22 随包分发，见 [Chart.lock](Chart.lock) 和 [Apache 2.0 许可](THIRD-PARTY-LICENSES.txt)。常规打包无需联网拉取依赖。重建时执行 `helm dependency build charts/rock`，核对 `argo-workflows-2.0.22.tgz` 的 SHA-256 为 `2698b0df4f9092f01147a2be6f781fbf35cd423ce181b5a381cd88930313c76d`。离线部署需另备各组件镜像。

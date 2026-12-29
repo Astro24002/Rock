@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -14,8 +13,7 @@ import (
 )
 
 func deploymentWriteError(err error) error {
-	var sqlErr *mysql.MySQLError
-	if postgresError(err, "23505") || postgresError(err, "23503") || errors.Is(err, gorm.ErrDuplicatedKey) || errors.As(err, &sqlErr) && (sqlErr.Number == 1062 || sqlErr.Number == 1451 || sqlErr.Number == 1452) {
+	if postgresError(err, "23505") || postgresError(err, "23503") || errors.Is(err, gorm.ErrDuplicatedKey) {
 		return credential.ErrDeploymentConflict
 	}
 	return err

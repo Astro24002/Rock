@@ -176,9 +176,6 @@ func (s auditSource) query(db *gorm.DB, f AuditFilter, pos auditPosition, detail
 		action := s.action
 		if s.name == "team" {
 			action = "('team.' || e.action)"
-			if db.Dialector.Name() == "mysql" {
-				action = "concat('team.',e.action)"
-			}
 		}
 		q = q.Where("instr("+action+",?)>0", f.Type)
 	}

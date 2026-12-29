@@ -5,16 +5,18 @@
 ## @param image.pullPolicy Kubernetes image pull policy
 ## @param image.pullSecrets Existing registry Secret names
 image:
-  registry: ""
-  repository: ""
-  digest: ""
+  registry: docker.io
+  repository: cloudpirates/image-minio
+  digest: sha256:8dc02a7e509336c8bbb67962086d691bdcde20a2c9327ed68e5081a681f6dbfc
+  # Empty uses the image entrypoint. The CloudPirates wrapper expects a different argument order.
+  command: minio
   pullPolicy: IfNotPresent
   pullSecrets: []
 
 ## @section Authentication and service parameters
 ## @param auth.existingSecret Existing administrator Secret with root-user and root-password
 auth:
-  existingSecret: ""
+  existingSecret: rock-minio-admin
 ## @param region S3 signing region
 region: us-east-1
 ## @param service.ports.api Internal S3 service port

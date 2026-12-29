@@ -73,12 +73,12 @@ MINIO_DRILL_PASSWORD=$admin_password jq -n 'def secret($name;$data): {apiVersion
     secret("rock-s3-client";{"access-key":env.ROCK_S3_ACCESS_KEY,"secret-key":env.ROCK_S3_SECRET_KEY})]}' | k create -f -
 unset DRILL_KEY DRILL_IDEM DRILL_PG_ROOT
 values=(--kube-context "$context" -n "$ns" --wait --timeout 150s
-  --set rbac.create=false,mariadb.enabled=false,postgresql.enabled=true,minio.enabled=true
+  --set rbac.create=false,postgresql.enabled=true,minio.enabled=true
   --set-string "image.repository=$registry/$repo,image.digest=$DRILL_SERVER_DIGEST"
   --set-string "postgresql.image.registry=$registry,postgresql.image.repository=$repo,postgresql.image.digest=$DRILL_PG_DIGEST"
   --set-string postgresql.persistence.size=1Gi
   --set-string "minio.image.registry=$registry,minio.image.repository=$repo,minio.image.digest=$DRILL_MINIO_DIGEST"
-  --set-string minio.auth.existingSecret=rock-minio-admin,minio.persistence.size=1Gi)
+  --set-string minio.image.command=,minio.auth.existingSecret=rock-minio-admin,minio.persistence.size=1Gi)
 forward() {
   local name=$1 port=$2 target=$3
   kubectl --context "$context" -n "$ns" port-forward --address=127.0.0.1 "svc/$release-$name" ":$port" >"$tmp/$name.log" 2>&1 &

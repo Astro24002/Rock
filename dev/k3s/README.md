@@ -22,7 +22,7 @@ See [manual RC startup, checks and shutdown](environments/README.md) for
 http://localhost:18098. Different hosts isolate cookies. Never expose these
 ports to the LAN. Restart port forwards after Pod replacement.
 
-The candidate Chart is `0.6.0-rc.1` (schema 72). Both `0.6.0-dev.1` and
+The candidate Chart is `0.6.0-rc.2` (schema 72). Use the [PostgreSQL cutover guide](../../charts/rock/README.md#原地升级) before upgrading from MariaDB; the old reset runner is not supported. Both `0.6.0-dev.1` and
 `0.5.0` use schema 69. Use matching images; never roll back the server on a
 migrated database. See [source snapshot storage](../../charts/rock/README.md#开发版源码快照)
 for the optional server-only PVC (`--set sourceSnapshots.enabled=true`).
@@ -92,7 +92,7 @@ For a dedicated Worker process use the same runtime configuration and `--workspa
 
 ## Packaged Helm release drill
 
-Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums. The following historical commands require the v0.2.0 source checkout. For the current candidate use the [MariaDB drill](#mariadb-drill) or [Headlamp drill](#headlamp-drill).
+Use Linux/amd64, Helm 3, Docker, Node 24, OpenSSL, jq and the local K3s registry from the Delivery setup below. Run from the repository root. For the v0.1.0 baseline and upgrade path only, load the published image and chart as described in the [release notes](../../docs/rock/releases/v0.1.0.md). Use **registry manifest digests**, not archive checksums. The following historical commands require the v0.2.0 source checkout. For RC.2 use the [PostgreSQL drill](#postgresql-preview-drill).
 
 ```bash
 repo=localhost:15002/rock-dev
@@ -195,6 +195,8 @@ Set `DRILL_ARGO=1` on that command to include a real two-step Workflow with a se
 Operator-only, **uses actual local development data**. With `MC`, `DRILL_MINIO_DIGEST`, `DRILL_PG_DIGEST` as above, run `bash dev/k3s/drill-dev-copy.sh --read-rock-dev` on the designated local host only. Requires Docker with both the pinned PostgreSQL image and the mirrored MinIO image available, and enough space in `/dev/shm`. The script port-forwards `rock-dev/rock-mariadb-0` for a read-only consistent import, creates a short-lived non-root reader Pod with the source PVC mounted read-only, and uses the Rock keyring locally to check Git credential decryption. Only run with explicit access to these resources. It does not start Rock controllers or contact Git or Harbor. Test data lives in disposable Docker tmpfs volumes and a private `/dev/shm/rock-copy.*` directory. Check for leftovers after any interrupted run. This is a bounded check of the current small development fixture, not a cutover or an online migration tool.
 
 ### MariaDB drill
+
+Historical only. Use the matching older checkout.
 
 Use a disposable development K3s with a default StorageClass, enforced NetworkPolicy and direct host access to ClusterIPs. Mirror the database image pinned in [values.yaml](../../charts/rock/values.yaml) into the local registry. Never point this drill at a team database. Use an isolated tag for the candidate image.
 

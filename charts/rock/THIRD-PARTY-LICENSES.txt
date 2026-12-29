@@ -1,6 +1,6 @@
-Bitnami MariaDB 26.2.0 and its common 2.41.0 library chart
-Copyright Broadcom, Inc. All Rights Reserved.
-Source: oci://registry-1.docker.io/bitnamicharts/mariadb:26.2.0
+Argo Workflows Helm chart 2.0.22
+Copyright The Argo Authors
+Source: https://github.com/argoproj/argo-helm/tree/argo-workflows-2.0.22/charts/argo-workflows
 Packaged without source changes, under Apache-2.0:
 
                                  Apache License

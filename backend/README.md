@@ -35,7 +35,7 @@ The backend has no legacy server entrypoint, legacy business models, legacy migr
 
 See [controlplane/README.md](controlplane/README.md) for database setup, bootstrap, runtime configuration, and curl examples.
 
-For local development, run `make controlplane-dev-up` from the repository root. The [development setup](../dev/controlplane/README.md) provides an isolated MariaDB database, SQL migrations and an initial administrator with email/password login.
+For local development, run `make controlplane-dev-up` from the repository root. The [development setup](../dev/controlplane/README.md) provides an isolated PostgreSQL 18 database, SQL migrations and an initial administrator with email/password login.
 
 After the API starts, open `http://127.0.0.1:8090/login` for email/password login or `/register` for registration. Administrators assign users to teams. Environment versions store immutable digests and IDE/SSH settings. Enable the Docker Worker and IDE gateway with `make controlplane-dev-worker-up` to prepare public Git code, persistent volumes and service checks, then open Web IDE from the Workspace list. The console supports pause, resume, recycle, progress and retry of the last failed action. Resume preserves the original instance and files; recycle retains the persistent volume and database note. Public-key SSH access is available for environment versions with an explicit `ssh_user` and the supported image contract. Users manage their keys in the console and download SSH configuration with pinned host keys.
 

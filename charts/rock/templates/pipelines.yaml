@@ -20,6 +20,14 @@ rules:
     resources: [workflowtemplates]
     resourceNames: {{ $names | toJson }}
     verbs: [get]
+{{- if (index .Values "argo-workflows").enabled }}
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [get, create, patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, delete]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

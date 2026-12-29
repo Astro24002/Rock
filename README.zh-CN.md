@@ -1,6 +1,6 @@
 # Rock
 
-**预发布版**：[v0.6.0-rc.1](docs/rock/releases/v0.6.0-rc.1.md) 开放 Git 快照与项目流水线预览。升级至 Schema 72 前须备份，正式版仍为 v0.5.0。
+**预发布版**：[v0.6.0-rc.2](docs/rock/releases/v0.6.0-rc.2.md) 仅支持 PostgreSQL 18，默认启用 PostgreSQL、MinIO，可选启用 Argo Workflows Chart 2.0.22。旧库须先[离线迁移](charts/rock/charts/postgresql/README.md)。正式版仍为 v0.5.0。
 
 [English](README.md) | **简体中文**
 
@@ -25,7 +25,7 @@ Rock 接入团队已有的 Git 仓库、Argo Workflows 和镜像仓库。一个 
 
 ## 本地快速体验
 
-准备 Git、Make、Go 1.25+ 和带 Compose 的 Docker。本地启动命令会在 Docker 中构建前端，启动 MariaDB，执行数据库迁移，并创建初始管理员和团队。体验控制台不需要 Kubernetes 或 Argo。
+准备 Git、Make、Go 1.25+ 和带 Compose 的 Docker。本地启动命令会在 Docker 中构建前端，启动 PostgreSQL，执行数据库迁移，并创建初始管理员和团队。体验控制台不需要 Kubernetes 或 Argo。
 
 ```bash
 git clone https://github.com/Astro24002/Rock.git
@@ -49,10 +49,10 @@ make controlplane-dev-up
 helm template rock oci://ghcr.io/astro24002/charts/rock --version 0.5.0 --namespace rock
 ```
 
-新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
+正式版 v0.5.0 新装默认内置 MariaDB 12.3.2，外部库设置 `mariadb.enabled=false`。按 [Helm 手册](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md)准备 Secret、存储及 HTTPS 访问地址。仅在空库初始化管理员，首次改密前限制访问。
 
 > [!WARNING]
-> 升级到 Schema 69 前备份数据库、Helm 配置和凭证密钥环，按[升级手册](docs/rock/r5-acceptance.md)核对历史授权和部署目标。**禁止在 v0.3.1 内置 MariaDB 13.1.2 原卷上降级。** 请先[将逻辑备份恢复到新卷](charts/rock/README.md#从-v031-内置库迁移)。
+> 升级到 Schema 69 前备份数据库、Helm 配置和凭证密钥环，按[升级手册](docs/rock/r5-acceptance.md)核对历史授权和部署目标。**禁止在 v0.3.1 内置 MariaDB 13.1.2 原卷上降级。** 请先[将逻辑备份恢复到新卷](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md#从-v031-内置库迁移)。
 
 ## Kubernetes 资源管理
 

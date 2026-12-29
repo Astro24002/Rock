@@ -27,9 +27,6 @@ func (r *Repository) ProjectActivity(ctx context.Context, teamID uuid.UUID, proj
 	}
 	branchesExpr, deploymentExpr := "JSON_EXTRACT(data, '$.overview.branches')", "JSON_EXTRACT(result,'$.deployment')"
 	headExpr := "JSON_EXTRACT(data, '$.overview.default_branch')"
-	if db.Dialector.Name() == "mysql" {
-		headExpr = "JSON_UNQUOTE(" + headExpr + ")"
-	}
 	if db.Dialector.Name() == "postgres" {
 		headExpr = "convert_from(data, 'UTF8')::json->'overview'->>'default_branch'"
 		branchesExpr = "convert_from(data, 'UTF8')::json->'overview'->'branches'"
