@@ -24,7 +24,7 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 ## 准备镜像
 
-正式版使用 **Schema 69**。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
+以下候选版使用 **Schema 72**，正式版 v0.5.0 使用 Schema 69。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
 
 ```bash
 VERSION=0.6.0-rc.1
