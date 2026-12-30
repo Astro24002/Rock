@@ -15,25 +15,26 @@ a release.
 
 ## Manual release acceptance
 
-The RC installation stays stopped between checks. Use its own PVC,
-`rock-secret`, `rock-mariadb-auth`, `rbac.create=false` and
+The RC installation stays stopped between checks. Use its own PVCs,
+`rock-secret`, `rock-postgresql-auth`, `rock-minio-admin`, `rbac.create=false` and
 `publicOrigin=http://localhost:18098`. To start an existing installation:
 
 ```bash
-kubectl -n rock-rc scale statefulset/rock-mariadb --replicas=1
-kubectl -n rock-rc rollout status statefulset/rock-mariadb --timeout=180s
+kubectl -n rock-rc scale statefulset/rock-postgresql statefulset/rock-minio --replicas=1
+kubectl -n rock-rc rollout status statefulset/rock-postgresql --timeout=180s
+kubectl -n rock-rc rollout status statefulset/rock-minio --timeout=180s
 kubectl -n rock-rc scale deployment/rock-server --replicas=1
 bash dev/k3s/environments/run.sh rc
 kubectl -n rock-rc port-forward --address 127.0.0.1 svc/rock-server 18098:80
 ```
 
 After checking the release, stop the port forward, then stop the application
-before MariaDB. Keep the data unless an explicit reset is requested.
+before PostgreSQL and MinIO. Keep the data unless an explicit reset is requested.
 
 ```bash
 kubectl -n rock-rc scale deployment/rock-server --replicas=0
 kubectl -n rock-rc wait --for=delete pod -l app.kubernetes.io/name=rock --timeout=120s
-kubectl -n rock-rc scale statefulset/rock-mariadb --replicas=0
+kubectl -n rock-rc scale statefulset/rock-postgresql statefulset/rock-minio --replicas=0
 ```
 
 ## Historical Argo migration notes

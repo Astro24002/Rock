@@ -107,7 +107,7 @@ func (r *Repository) accountUsers(ctx context.Context, now time.Time) *gorm.DB {
 	admin := adminBinding(r.db.WithContext(ctx), now).Where("user_id = u.id")
 	return r.db.WithContext(ctx).Table("users u").Select(`u.id,u.email,u.display_name,u.resource_username,u.status,u.profile_version AS version,
  l.user_id IS NOT NULL AND u.status='active' AND (l.locked_until IS NULL OR l.locked_until<=?) AS can_login,
- l.locked_until,EXISTS (?) AS has_team,EXISTS (?) AS platform_admin`, now, active, admin).Joins("LEFT JOIN login_accounts l ON l.user_id = u.id")
+ l.locked_until,l.protected_until,EXISTS (?) AS has_team,EXISTS (?) AS platform_admin`, now, active, admin).Joins("LEFT JOIN login_accounts l ON l.user_id = u.id")
 }
 
 type AccountTeam struct {
@@ -224,6 +224,22 @@ func (r *Repository) UpdateAccount(ctx context.Context, actor, target uuid.UUID,
 				}
 			case "user.reset_password":
 				passwordHash = account.DefaultInitialHash
+			case "user.end_protection":
+				if actor == target || user.Status != "active" {
+					return account.ErrInvalidInput
+				}
+				var operator loginAccountRow
+				err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("user_id", "protected_until").
+					Where("user_id=?", actor.String()).Take(&operator).Error
+				if err != nil {
+					return err
+				}
+				if operator.ProtectedUntil != nil && operator.ProtectedUntil.After(now) {
+					return team.ErrPlatformRoleRequired
+				}
+				if err := endProtection(tx, user.ID, now); err != nil {
+					return err
+				}
 			case "user.revoke_sessions":
 			default:
 				return account.ErrInvalidInput
@@ -240,7 +256,7 @@ func (r *Repository) UpdateAccount(ctx context.Context, actor, target uuid.UUID,
 					return ErrLastAdmin
 				}
 			}
-			if user.Status != "active" || action != "user.update" {
+			if user.Status != "active" || action == "user.reset_password" || action == "user.revoke_sessions" {
 				if err := invalidateLogins(tx, user.ID, passwordHash, now); err != nil {
 					return err
 				}
@@ -256,6 +272,41 @@ func (r *Repository) UpdateAccount(ctx context.Context, actor, target uuid.UUID,
 		return AccountResult{}, err
 	}
 	return AccountResult{OperationID: event.ID, Version: event.Version}, nil
+}
+
+func endProtection(tx *gorm.DB, id string, now time.Time) error {
+	result := tx.Model(&loginAccountRow{}).Where("user_id = ? AND protected_until > ?", id, now).
+		Updates(map[string]any{"protected_until": nil, "updated_at": now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrAccountVersion
+	}
+	return nil
+}
+
+// UnlockInitialAdmin is local to the server CLI. It cannot reset a password,
+// bypass the initial challenge, grant a role, or clear a failed-login lock.
+func (r *Repository) UnlockInitialAdmin(ctx context.Context, now time.Time) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockAccountAdmins(tx); err != nil {
+			return err
+		}
+		var user userRow
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("email=? AND resource_username=? AND status='active' AND id IN (?)", account.DefaultAdminEmail, "admin", adminBinding(tx, now).Select("user_id")).
+			Take(&user).Error; err != nil {
+			return err
+		}
+		if err := endProtection(tx, user.ID, now); err != nil {
+			return err
+		}
+		if err := tx.Model(&user).Updates(map[string]any{"profile_version": gorm.Expr("profile_version+1"), "updated_at": now}).Error; err != nil {
+			return err
+		}
+		return tx.Create(newAccountEvent(ctx, user.ID, user.ID, "user.admin_unlock", "succeeded", now)).Error
+	})
 }
 
 func setAccountAdmin(tx *gorm.DB, id string, grant bool, operationID string, now time.Time) error {
@@ -275,6 +326,7 @@ func invalidateLogins(tx *gorm.DB, id, passwordHash string, now time.Time) error
 	updates := map[string]any{"version": gorm.Expr("version+1"), "updated_at": now}
 	if passwordHash != "" {
 		updates["password_hash"] = passwordHash
+		updates["protected_until"] = nil
 		updates["locked_until"] = nil
 		updates["failed_attempts"] = 0
 	}

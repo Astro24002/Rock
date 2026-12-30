@@ -85,6 +85,8 @@ postgresql:
 ## @param argo-workflows.enabled Requires compatible cluster CRDs or explicit crds.install=true
 argo-workflows:
   enabled: false
+  # Reuse the rock release prefix instead of adding "argo-workflows" to it.
+  nameOverride: rock
   singleNamespace: true
   createAggregateRoles: false
   crds:

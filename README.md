@@ -1,6 +1,6 @@
 # Rock
 
-**Preview:** [v0.6.0-rc.2](docs/rock/releases/v0.6.0-rc.2.md) requires PostgreSQL 18. The Chart enables PostgreSQL and MinIO by default and bundles optional Argo Workflows 2.0.22. [Migrate MariaDB offline](charts/rock/charts/postgresql/README.md) before switching. The stable release remains v0.5.0.
+**Preview:** [v0.6.0-rc.3](docs/rock/releases/v0.6.0-rc.3.md) fixes PostgreSQL namespace grants and adds 24-hour read-only protection after mandatory password changes. The Chart enables PostgreSQL 18 and MinIO by default and bundles optional Argo Workflows 2.0.22. [Migrate MariaDB offline](charts/rock/charts/postgresql/README.md) before switching. The stable release remains v0.5.0.
 
 **English** | [简体中文](README.zh-CN.md)
 

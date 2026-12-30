@@ -109,7 +109,7 @@ func lockEnvType(tx *gorm.DB, id uuid.UUID) (EnvironmentType, error) {
 }
 
 func envTypeUnusedOutside(tx *gorm.DB, id uuid.UUID, allowed []uuid.UUID) error {
-	q := tx.Clauses(envLock).Model(&credential.DeliveryEnvironment{}).Where("type_id=? AND deleted_at IS NULL", id)
+	q := tx.Model(&credential.DeliveryEnvironment{}).Where("type_id=? AND deleted_at IS NULL", id)
 	if len(allowed) > 0 {
 		q = q.Where("team_id NOT IN ?", allowed)
 	}
@@ -117,11 +117,12 @@ func envTypeUnusedOutside(tx *gorm.DB, id uuid.UUID, allowed []uuid.UUID) error 
 }
 
 func rejectEnvironmentReferences(q *gorm.DB) error {
-	var count int64
-	if err := q.Clauses(envLock).Count(&count).Error; err != nil {
+	// Lock the first conflicting row, not an aggregate (invalid on PostgreSQL).
+	var matches []int
+	if err := q.Clauses(envLock).Select("1").Limit(1).Find(&matches).Error; err != nil {
 		return err
 	}
-	if count > 0 {
+	if len(matches) > 0 {
 		return ErrEnvironmentConflict
 	}
 	return nil

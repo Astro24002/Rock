@@ -59,6 +59,15 @@ func TestBuildExecutorLifecycle(t *testing.T) {
 	require.Equal(t, []string{"ensure", "observe", "observe", "observe", "observe", "cancel:original"}, client.calls)
 }
 
+func TestInputReadFailurePreservesPinnedExecution(t *testing.T) {
+	store := &controllerStore{err: context.DeadlineExceeded, result: Result{Status: "running", WorkflowUID: "original", ContextPending: true}}
+	c := Controller{Store: store}
+	require.ErrorIs(t, c.Once(t.Context()), context.DeadlineExceeded)
+	require.Equal(t, "original", store.result.WorkflowUID)
+	require.True(t, store.result.ContextPending)
+	require.Zero(t, store.next)
+}
+
 type verificationFixture struct {
 	v      verification.Record
 	in     Input

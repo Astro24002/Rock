@@ -59,7 +59,12 @@ docker exec "$dst" createdb -U postgres -O rock fresh
 migrate_pg() {
   docker run --rm --network "container:$dst" -e PGPASSWORD -v "$PWD/backend/controlplane/postgresql:/migrations:ro" migrate/migrate:v4.18.3 -path=/migrations -database "postgres://rock@127.0.0.1:5432/$1?sslmode=disable" up
 }
+check_namespace_access() {
+  ROCK_TEST_POSTGRES_URL="postgres://rock@127.0.0.1:$target_port/$1?sslmode=disable" \
+    go -C backend test -count=1 -run '^TestPostgresNamespaceAccess$' ./internal/controlplane/persistence
+}
 migrate_pg fresh
+check_namespace_access fresh
 ROCK_CONTROL_PLANE_DATABASE_DSN="postgres://rock@127.0.0.1:$target_port/fresh?sslmode=disable" "$tmp/controlplane-bootstrap" -default-admin
 [[ $(docker exec -e PGPASSWORD "$dst" psql -h 127.0.0.1 -U rock -d fresh -Atc 'SELECT count(*) FROM users') == 1 ]]
 docker exec -e MYSQL_PWD="$password" "$src" mariadb -urock rock -e 'ALTER TABLE teams ADD extra_note text'
@@ -82,7 +87,10 @@ grep -q 'uk_teams_slug' "$tmp/duplicate-error"
 [[ $(pg 'SELECT active_membership_marker FROM team_memberships') == 1 ]]
 [[ $(pg "SELECT branch FROM git_snapshots WHERE encode(manifest_hash,'hex')=repeat('ff',32)") == Dev ]]
 [[ $(pg "SELECT nextval('resource_snapshots_id_seq') FROM resource_snapshots WHERE encode(ciphertext,'hex')='00ff10'") == 44 ]]
+check_namespace_access rock
 migrate_pg rock
+[[ $(pg "SELECT count(*) FROM login_accounts WHERE protected_until IS NULL") == 1 ]]
+if "$tmp/controlplane" admin unlock; then exit 1; fi
 export ROCK_CONTROL_PLANE_HTTP_ADDRESS=127.0.0.1:0
 "$tmp/controlplane" >"$tmp/server.log" 2>&1 &
 server=$!
@@ -94,5 +102,12 @@ done
 [[ $addr == 127.0.0.1:* ]]
 curl -fsS "http://$addr/readyz" >/dev/null
 curl -sS -H 'Content-Type: application/json' -H "Origin: http://$addr" -H 'X-Rock-CSRF: 1' --data '{"email":"admin","password":"Rock@1234"}' "http://$addr/v1/auth/login" | jq -e '.error.code=="PASSWORD_CHANGE_REQUIRED"' >/dev/null
+# Simulate an already completed challenge in this disposable database only.
+pg "UPDATE login_accounts SET password_hash=substr(password_hash,9), protected_until=now()+interval '24 hours' WHERE password_hash LIKE 'initial:%'" >/dev/null
+curl -fsS -c "$tmp/cookies" -H 'Content-Type: application/json' -H "Origin: http://$addr" -H 'X-Rock-CSRF: 1' --data '{"email":"admin","password":"Rock@1234"}' "http://$addr/v1/auth/login" >/dev/null
+curl -fsS -b "$tmp/cookies" "http://$addr/v1/me" | jq -e '.data.platform_admin and .data.protected_until' >/dev/null
+"$tmp/controlplane" admin unlock
+curl -fsS -b "$tmp/cookies" "http://$addr/v1/me" | jq -e '.data.platform_admin and (.data.protected_until == null)' >/dev/null
+[[ $(pg "SELECT count(*) FROM account_events WHERE action='user.admin_unlock'") == 1 ]]
 if grep -q 'database query failed' "$tmp/server.log"; then echo 'PostgreSQL query failure' >&2; exit 1; fi
-echo 'PostgreSQL fresh install, rollback, import, identity and login OK'
+echo 'PostgreSQL fresh install, rollback, import, namespace access, identity, login and admin protection OK'

@@ -7,6 +7,7 @@ type Role = keyof typeof labels
 export interface Membership { role?: Role; roles?: Role[] }
 interface Team extends Membership { team_id: string; name: string; is_default?: boolean; platform?: boolean }
 interface User {
+  protected_until?: string
   id: string; display_name: string; email: string; platform_admin: boolean
   native_resources?: boolean
   platform_version?: string
@@ -86,6 +87,16 @@ export const useSession = defineStore('session', () => {
     }
     if (linked !== undefined || !team.value) select(noTeams.value ? undefined : linked)
   }
+  async function refreshProtection() {
+    const active = signal.value
+    const me = await request<User>('/v1/me', {signal:active})
+    if (active.aborted || me.id !== user.value?.id || me.protected_until === user.value.protected_until) return
+    const memberships = await request<Team[]>('/v1/me/teams', {signal:active})
+    if (active.aborted || !Array.isArray(memberships)) return
+    user.value = me
+    teams.value = memberships
+    if (team.value) select(team.value.team_id)
+  }
   function login(expired = false) {
     try {
       sessionStorage.removeItem(key())
@@ -107,5 +118,5 @@ export const useSession = defineStore('session', () => {
     if (!active.aborted) projects.value = result || []
   }
   return {user, teams, noTeams, team, error, denied, admin, publisher, canCreateResources:canDevelop, canReadSecrets:canDevelop, canReadConfiguration, projects, generation, signal, resourceView,
-    initialize, select, login, api, loadProjects, reset}
+    initialize, refreshProtection, select, login, api, loadProjects, reset}
 })

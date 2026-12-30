@@ -22,6 +22,7 @@ import (
 type Native struct {
 	Transfers *objectstore.Transfers
 	Store     interface {
+		AuthorizeBuild(context.Context, Run) error
 		BuildSource(context.Context, Run) ([]byte, error)
 		BuildAccess(context.Context, Run) (oci.Access, error)
 	}
@@ -249,6 +250,7 @@ func (k kubeAPI) secret(ctx context.Context, r Run, uid, suffix string, data map
 
 func buildFailure(res Result, message string) (Result, error) {
 	now := time.Now().UTC()
+	res.ContextPending = false
 	res.FinishedAt = &now
 	res.Status = "failed"
 	res.ErrorCode = "CI_EXECUTION_FAILED"
@@ -270,15 +272,6 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 	if useS3 && d.ContextBucket != n.Transfers.Bucket() {
 		return Result{}, ErrNotConfigured
 	}
-	cleanup := func() {
-		if useS3 {
-			cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			if err := n.Transfers.Remove(cleanupCtx, transferKey(r)); err != nil {
-				slog.Warn("CI context cleanup deferred to bucket expiry", "run_id", r.ID)
-			}
-		}
-	}
 	cfg, token, err := credential.PlatformKubeConnection(ns)
 	if err != nil {
 		return Result{}, ErrRemote
@@ -289,18 +282,37 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 		return Result{}, ErrRemote
 	}
 	defer client.CloseIdleConnections()
-	k := kubeAPI{client, token, cfg.Endpoint}
+	return n.reconcileWorkflow(ctx, in, kubeAPI{client, token, cfg.Endpoint})
+}
+
+func (n Native) reconcileWorkflow(ctx context.Context, in Input, k kubeAPI) (Result, error) {
+	r := in.Run
+	ns := r.Configuration.Namespace
+	d := r.Configuration.Dockerfile
+	useS3 := d.ContextBucket != ""
+	canDispatch := func() bool {
+		return ctx.Err() == nil && (in.CanDispatch == nil || in.CanDispatch(ctx))
+	}
+	cleanup := func() {
+		if useS3 {
+			cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			if err := n.Transfers.Remove(cleanupCtx, transferKey(r)); err != nil {
+				slog.Warn("CI context cleanup deferred to bucket expiry", "run_id", r.ID)
+			}
+		}
+	}
 	base := "/apis/argoproj.io/v1alpha1/namespaces/" + ns + "/workflows"
 	path := base + "/" + r.WorkflowName
 	raw, code, err := k.request(ctx, "GET", path, nil)
-	var src []byte
 	if code == 404 {
 		if r.WorkflowUID != "" {
 			cleanup()
 			return buildFailure(r.Result, "已绑定的 Workflow 不存在。")
 		}
 		if r.CancelRequested {
-			return Result{Status: "canceled", Steps: []Step{}}, nil
+			now := time.Now().UTC()
+			return Result{Status: "canceled", Steps: []Step{}, FinishedAt: &now}, nil
 		}
 		if d.PipelineTemplate != "" {
 			if e := k.checkPipeline(ctx, r); e == ErrPlanChanged {
@@ -309,12 +321,24 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 				return Result{}, e
 			}
 		}
-		src, err = n.Store.BuildSource(ctx, r)
-		defer clear(src)
-		if err != nil || len(src) == 0 || len(src) > d.MaxCompressedBytes() {
-			return buildFailure(r.Result, "源码、目录或授权已失效，或压缩上下文超过试点限制。")
+		chunks := 0
+		if useS3 {
+			// Only the legacy projected volume needs the chunk count at creation.
+			if n.Store.AuthorizeBuild(ctx, r) != nil {
+				return buildFailure(r.Result, "构建授权已失效。")
+			}
+		} else {
+			src, e := n.Store.BuildSource(ctx, r)
+			defer clear(src)
+			if e != nil || len(src) == 0 || len(src) > d.MaxCompressedBytes() {
+				return buildFailure(r.Result, "源码、目录或授权已失效，或压缩上下文超过试点限制。")
+			}
+			chunks = (len(src) + chunkSize - 1) / chunkSize
 		}
-		raw, code, err = k.request(ctx, "POST", base, buildWorkflow(r, (len(src)+chunkSize-1)/chunkSize))
+		if !canDispatch() {
+			return r.Result, nil
+		}
+		raw, code, err = k.request(ctx, "POST", base, buildWorkflow(r, chunks))
 		if code == 422 || code == 403 {
 			return buildFailure(r.Result, "Kubernetes 拒绝创建构建工作流。")
 		}
@@ -322,32 +346,57 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	res, err := decodeWorkflow(raw, r)
-	if err != nil || res.WorkflowUID == "" {
-		return Result{}, ErrRemote
-	}
 	var wf argoWorkflow
-	if json.Unmarshal(raw, &wf) != nil {
+	if json.Unmarshal(raw, &wf) != nil || wf.Metadata.UID == "" {
 		return Result{}, ErrRemote
 	}
-	if !matchesWorkflow(wf, r) {
+	if r.WorkflowUID != "" && r.WorkflowUID != wf.Metadata.UID {
+		cleanup()
+		return buildFailure(r.Result, "已绑定的 Workflow 已被替换，停止跟踪同名任务。")
+	}
+	res, err := decodeWorkflow(raw, r)
+	if err != nil || !matchesWorkflow(wf, r) {
 		return Result{}, ErrRemote
 	}
 	terminal := (Run{Result: res}).Terminal()
+	if !terminal && r.WorkflowUID == "" {
+		// Commit the UID through the leased outbox before handing any input
+		// to this Workflow. Older pinned runs have already received theirs.
+		res.ContextPending = true
+		return res, nil
+	}
+	if !terminal && !canDispatch() {
+		return r.Result, nil
+	}
 	stop := func() error {
+		if string(wf.Spec["shutdown"]) == `"Terminate"` {
+			return nil
+		}
+		if wf.Metadata.ResourceVersion == "" {
+			return ErrRemote
+		}
 		_, _, err := k.request(ctx, "PATCH", path, object{"metadata": object{"resourceVersion": wf.Metadata.ResourceVersion, "uid": res.WorkflowUID}, "spec": object{"shutdown": "Terminate"}})
 		return err
 	}
 	if !terminal && r.CancelRequested {
 		return res, stop()
 	}
-	if !terminal && in.CanDispatch != nil && !in.CanDispatch(ctx) {
-		return Result{}, ErrNoWork
-	}
-	if !terminal && r.WorkflowUID == "" {
-		if len(src) == 0 {
-			src, err = n.Store.BuildSource(ctx, r)
-			defer clear(src)
+	if !terminal && r.ContextPending {
+		if d.PipelineTemplate != "" {
+			if e := k.checkPipeline(ctx, r); e == ErrPlanChanged {
+				if err := stop(); err != nil {
+					return Result{}, err
+				}
+				cleanup()
+				return buildFailure(res, "流水线模板已变更，停止交付构建上下文。")
+			} else if e != nil {
+				return Result{}, e
+			}
+		}
+		src, err := n.Store.BuildSource(ctx, r)
+		defer clear(src)
+		if !canDispatch() {
+			return r.Result, nil
 		}
 		if err != nil || len(src) == 0 || len(src) > d.MaxCompressedBytes() {
 			if err = stop(); err != nil {
@@ -371,6 +420,9 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 			if e != nil {
 				return Result{}, ErrTransfer
 			}
+			if !canDispatch() {
+				return r.Result, nil
+			}
 			err = k.secret(ctx, r, res.WorkflowUID, "-context", map[string][]byte{"url": []byte(url), "sha256": fmt.Appendf(nil, "%x", sha256.Sum256(src))})
 			if err != nil {
 				return Result{}, err
@@ -378,6 +430,9 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 			return res, nil
 		}
 		for i := 0; len(src) > 0; i++ {
+			if !canDispatch() {
+				return r.Result, nil
+			}
 			size := min(len(src), chunkSize)
 			if err = k.secret(ctx, r, res.WorkflowUID, fmt.Sprintf("-src-%02d", i), map[string][]byte{fmt.Sprintf("part%02d", i): src[:size]}); err != nil {
 				return Result{}, err
@@ -394,10 +449,14 @@ func (n Native) Reconcile(ctx context.Context, in Input) (Result, error) {
 	if !terminal && built {
 		a, err := n.Store.BuildAccess(ctx, r)
 		defer clear(a.Password)
+		if !canDispatch() {
+			return r.Result, nil
+		}
 		if err != nil {
 			if err = stop(); err != nil {
 				return Result{}, err
 			}
+			cleanup()
 			return buildFailure(res, "推送授权失效。")
 		}
 		if err = k.secret(ctx, r, res.WorkflowUID, "-push", map[string][]byte{"username": []byte(a.Username), "password": a.Password}); err != nil {

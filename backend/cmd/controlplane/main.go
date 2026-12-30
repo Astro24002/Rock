@@ -46,6 +46,18 @@ type systemClock struct{}
 func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		if len(os.Args) != 3 || os.Args[2] != "unlock" {
+			slog.Error("Usage: rock-server admin unlock")
+			os.Exit(2)
+		}
+		if err := unlockInitialAdmin(); err != nil {
+			slog.Error("Cannot end protection: check database access and that the built-in admin is active and under protection")
+			os.Exit(1)
+		}
+		slog.Info("Built-in admin protection ended")
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "ci-prepare" {
 		if projectci.PrepareContext(context.Background()) != nil {
 			slog.Error("Source download or integrity check failed")
@@ -83,6 +95,25 @@ func main() {
 		os.Exit(1)
 	}
 	slog.Info("server stopped")
+}
+
+func unlockInitialAdmin() error {
+	cfg, err := config.LoadDatabase()
+	if err != nil {
+		return err
+	}
+	db, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return persistence.NewRepository(db).UnlockInitialAdmin(ctx, time.Now().UTC())
 }
 
 func publishBuild() bool {

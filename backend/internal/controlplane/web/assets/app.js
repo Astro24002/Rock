@@ -81,6 +81,7 @@ function setAuthStatus(status,label,detail){
 function authMessage(result){
   const code=result.payload?.error?.code||'API_UNREACHABLE';
   const guidance={
+    ACCOUNT_PROTECTED:'账号处于安全保护期，当前仅可读取。',
     AUTHENTICATION_REQUIRED:'请使用邮箱和密码登录后重试。',
     IDENTITY_INACTIVE:'当前用户已停用。',
     TEAM_CONTEXT_REQUIRED:'此操作需要有效团队上下文，请先选择团队。',
@@ -183,7 +184,26 @@ $('#team-switch-list').addEventListener('keydown',event=>{
 $('.team-switcher').addEventListener('focusout',event=>{if(!event.currentTarget.contains(event.relatedTarget))closeTeamList();});
 document.addEventListener('pointerdown',event=>{if(!$('.team-switcher').contains(event.target))closeTeamList();});
 
+let protectionTimer;
+function renderProtection(){
+  clearTimeout(protectionTimer);
+  const user=state.user, until=user?.protected_until;
+  const notice=$('#account-protection'), label=$('#account-protection-label');
+  notice.hidden=label.hidden=!until;
+  if(!until)return;
+  const minutes=Math.max(1,Math.ceil((Date.parse(until)-Date.now())/60000));
+  label.textContent='只读保护 · 剩余 '+Math.floor(minutes/60)+' 小时 '+minutes%60+' 分钟';
+  notice.textContent='账号处于只读保护期，将于 '+new Date(until).toLocaleString('zh-CN',{hour12:false})+' 恢复原有权限。';
+  protectionTimer=setTimeout(async()=>{
+    const me=await request('账号保护状态','GET','/v1/me',{auth:true,background:true});
+    if(user!==state.user)return;
+    if(me.ok&&me.payload.data.protected_until!==until)return loadIdentity();
+    renderProtection();
+  },60000);
+}
+
 function renderIdentity(){
+  renderProtection();
   const name=state.user?.display_name||state.user?.email||(state.authKey?'身份与团队':'登录');
   $('#account-display-name').textContent=name;$('#account-menu-name').textContent=name;$('#account-avatar').textContent=Array.from(name)[0]?.toUpperCase()||'R';
   $('#identity-link').href=state.authKey?'/settings/identity':'/login';
@@ -207,7 +227,7 @@ function renderIdentity(){
     row.className='team-row';summary.append(name,id);name.textContent=team.name;id.textContent=team.slug;role.className='badge neutral';role.textContent=team.platform?'平台管理员':RockRoles.labels(team);row.append(summary,role);list.append(row);
     const action=document.createElement(team.is_default?'span':'button');
     action.className=team.is_default?'team-default-tag':'button';action.textContent=team.is_default?'默认团队':'设为默认';row.append(action);
-    if(!team.is_default){action.type='button';action.addEventListener('click',()=>setDefaultTeam(team));}
+    if(!team.is_default){action.type='button';action.disabled=!!state.user?.protected_until;action.addEventListener('click',()=>setDefaultTeam(team));}
   }
   updateTeamSelects();
 }

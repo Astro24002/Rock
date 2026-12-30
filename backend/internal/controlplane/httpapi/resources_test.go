@@ -519,14 +519,44 @@ func TestResourceEventRequests(t *testing.T) {
 
 type resourceSessions struct {
 	account.Store
-	revoked bool
+	revoked        bool
+	protectedUntil *time.Time
 }
 
 func (s *resourceSessions) FindBrowserSession(context.Context, [32]byte, time.Time) (account.Session, error) {
 	if s.revoked {
 		return account.Session{}, account.ErrInvalidSession
 	}
-	return account.Session{UserID: httpUserID, ExpiresAt: httpNow.Add(time.Hour)}, nil
+	return account.Session{UserID: httpUserID, ExpiresAt: httpNow.Add(time.Hour), ProtectedUntil: s.protectedUntil}, nil
+}
+
+func TestProtectedAdminResourceReads(t *testing.T) {
+	until := httpNow.Add(time.Hour)
+	sessions := &resourceSessions{protectedUntil: &until}
+	stub := &resourceStub{t: t, uid: uuid.New()}
+	r := newTestRouter(t, fixture{configure: func(reader *fakeReader, d *httpapi.Dependencies) {
+		reader.membership.Membership.Role = team.RoleAdmin
+		d.Accounts = &account.Service{Store: sessions, Clock: testkit.FixedClock{Time: httpNow}}
+		d.Resources, d.ResourceStore = stub, stub
+	}})
+	path := "/v1/teams/" + httpTeamID.String() + "/resources/namespaces/dev/"
+	headers := map[string][]string{
+		"Cookie": {"rock_session=" + base64.RawURLEncoding.EncodeToString(make([]byte, 32))}, "X-Active-Team-Id": {httpTeamID.String()},
+	}
+	for _, kind := range []string{"secrets", "configmaps"} {
+		for _, suffix := range []string{"", "/test/" + stub.uid.String() + "/details", "/test/" + stub.uid.String() + "/yaml"} {
+			require.Equal(t, 403, performRequest(r, "GET", path+kind+suffix, "", headers).Code)
+		}
+	}
+	require.Zero(t, stub.calls)
+	graph := performRequest(r, "GET", path+"panorama", "", headers)
+	require.Equal(t, 200, graph.Code)
+	require.NotContains(t, graph.Body.String(), "secrets")
+	require.NotContains(t, graph.Body.String(), "configmaps")
+	require.Equal(t, 200, performRequest(r, "GET", path+"pods/test/"+stub.uid.String()+"/logs/demo", "", headers).Code)
+	require.Equal(t, []bool{true}, stub.finished)
+	sessions.protectedUntil = nil
+	require.Equal(t, 200, performRequest(r, "GET", path+"secrets", "", headers).Code)
 }
 
 func TestResourceEventsSessionRevokedDuringRead(t *testing.T) {

@@ -29,6 +29,7 @@ var (
 )
 
 const SessionLifetime = 24 * time.Hour
+const ProtectionPeriod = 24 * time.Hour
 const MinPasswordBytes = 6
 const MaxPasswordBytes = 72
 
@@ -69,6 +70,7 @@ type Credential struct {
 }
 
 type Session struct {
+	ProtectedUntil    *time.Time
 	ID                uuid.UUID
 	UserID            uuid.UUID
 	Hash              [32]byte `json:"-"`
@@ -235,7 +237,7 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (authn.Principal
 	if err != nil {
 		return authn.Principal{}, err
 	}
-	return authn.Principal{Subject: value.UserID, AuthenticatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt}, nil
+	return authn.Principal{Subject: value.UserID, AuthenticatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt, ProtectedUntil: value.ProtectedUntil}, nil
 }
 
 func (s *Service) VerifyPassword(ctx context.Context, user identity.User, current string) (int, error) {

@@ -11,6 +11,7 @@
   const refresh = $('#account-devices-refresh');
   let generation = 0, selected = null, saving = false;
   const actions = {
+    'user.end_protection':'解除只读保护', 'user.admin_unlock':'运维命令解除管理员保护',
     login:'登录', logout:'退出登录', 'password.change':'修改密码', 'user.create':'创建用户',
     'user.update':'修改用户', 'user.reset_password':'重置密码', 'user.revoke_sessions':'强制下线',
     'session.revoke':'退出设备', 'session.revoke_others':'退出其他设备'
@@ -65,13 +66,17 @@
     if (!result.ok) return feedback('devices', errorText(result), true);
     const items = result.payload.data.items;
     accountPasswordMinimum('#password-next', result.payload.data.min_password_length);
-    others.disabled = !items.some(item => !item.current);
+    others.disabled = !!state.user?.protected_until || !items.some(item => !item.current);
     if (!items.length) list.textContent = '没有有效的登录设备。';
     for (const item of items) {
       const line = row(item.device || '未知设备', (item.ip || '地址未知') + ' / 登录 ' + date(item.created_at) + ' / 最近活动 ' + date(item.last_active_at), item.current ? '当前设备' : '', true);
       const button = element('button', item.current ? '退出当前设备' : '退出设备', 'button');
       button.type = 'button';
-      button.addEventListener('click', () => revoke(item));
+      button.disabled = !!state.user?.protected_until && !item.current;
+      button.addEventListener('click', () => {
+        if (state.user?.protected_until && item.current) $('#logout-button').click();
+        else revoke(item);
+      });
       line.append(button);
       list.append(line);
     }
@@ -121,8 +126,24 @@
     const badges = $('#account-detail-badges');
     badges.replaceChildren(element('span', active ? '已启用' : selected.status === 'disabled' ? '已停用' : '已暂停', 'badge ' + (active ? 'success' : 'neutral')));
     if (selected.locked_until && Date.parse(selected.locked_until) > Date.now()) badges.append(element('span', '登录锁定至 ' + date(selected.locked_until), 'badge neutral'));
+    const readOnly = !!state.user.protected_until;
+    if (Date.parse(selected.protected_until) > Date.now()) {
+      badges.append(element('span', '只读保护至 ' + date(selected.protected_until), 'badge warning'));
+      if (active && !readOnly && id !== state.user.id) {
+        const unlock = element('button', '解除保护', 'button');
+        unlock.type = 'button';
+        unlock.addEventListener('click', () => {
+          if (confirm('确认已核实 ' + selected.email + ' 的身份，立即恢复该账号的原有权限？')) {
+            change('/end-protection', {confirm:true}, '已解除只读保护。');
+          }
+        });
+        badges.append(unlock);
+      }
+    }
+    $('#account-edit-form').inert = readOnly;
+    $('#account-force-logout').disabled = $('#account-open-reset').disabled = readOnly;
     const toggle = $('#account-toggle-status');
-    toggle.disabled = id === state.user.id;
+    toggle.disabled = readOnly || id === state.user.id;
     toggle.textContent = active ? '停用账号' : '启用账号';
     toggle.className = active ? 'button danger' : 'button';
     const teams = $('#account-detail-teams');

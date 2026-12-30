@@ -105,7 +105,7 @@ def smoke(ns, version, base=None):
             private.append('/v1/admin/platform-registries')
         if schema == 66:
             pages.append('/admin/artifacts')
-        if version in ('0.5.0-rc.4', '0.5.0', '0.6.0-dev.1', '0.6.0-dev.2', '0.6.0-dev.3', '0.6.0-rc.1', '0.6.0-rc.2'):
+        if version in ('0.5.0-rc.4', '0.5.0', '0.6.0-dev.1', '0.6.0-dev.2', '0.6.0-dev.3', '0.6.0-rc.1', '0.6.0-rc.2', '0.6.0-rc.3'):
             pages.extend(['/admin/settings', '/admin/settings/security',
                           '/admin/settings/retention', '/admin/settings/integrations'])
             private.append('/v1/admin/settings/security')
@@ -136,6 +136,8 @@ def smoke(ns, version, base=None):
 
 
 def r5_schema(version):
+    if version == '0.6.0-rc.3':
+        return 73
     if version in ('0.6.0-dev.3', '0.6.0-rc.1', '0.6.0-rc.2'):
         return 72
     if version == '0.6.0-dev.2':
@@ -163,7 +165,7 @@ def chart_settings(ns, row, chart, expected_version=None):
     check(version and (not expected_version or version[1] == expected_version) and
           f'appVersion: {version[1]}' in metadata.splitlines(), 'Unexpected Chart or app version')
     version = version[1]
-    check(version != '0.6.0-rc.2', 'Use the PostgreSQL installation procedure, not the legacy MariaDB reset runner')
+    check(version not in ('0.6.0-rc.2', '0.6.0-rc.3'), 'Use the PostgreSQL installation procedure, not the legacy MariaDB reset runner')
     match = re.search(r'^  rock\.dev/database-schema: "?(\d+)"?$', metadata, re.M)
     schema = int(match[1]) if match else 0
     check(schema == r5_schema(version) or

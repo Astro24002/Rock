@@ -15,6 +15,7 @@ import (
 )
 
 type loginAccountRow struct {
+	ProtectedUntil *time.Time
 	FailedAttempts int `gorm:"not null;default:0"`
 	LockedUntil    *time.Time
 	UserID         string    `gorm:"type:char(36);primaryKey"`
@@ -99,11 +100,15 @@ func (r *Repository) SaveBrowserSession(ctx context.Context, value account.Sessi
 }
 
 func (r *Repository) FindBrowserSession(ctx context.Context, hash [32]byte, now time.Time) (account.Session, error) {
-	var row browserSessionRow
+	var result struct {
+		Session        browserSessionRow `gorm:"embedded"`
+		ProtectedUntil *time.Time
+	}
 	db := r.db.WithContext(ctx)
-	err := db.Joins("JOIN login_accounts ON login_accounts.user_id = browser_sessions.user_id AND login_accounts.version = browser_sessions.credential_version").
+	err := db.Model(&browserSessionRow{}).Select("browser_sessions.*, login_accounts.protected_until").Joins("JOIN login_accounts ON login_accounts.user_id = browser_sessions.user_id AND login_accounts.version = browser_sessions.credential_version").
 		Joins("JOIN users u ON u.id = browser_sessions.user_id AND u.status = ?", identity.UserStatusActive).
-		Where("browser_sessions.token_hash = ? AND browser_sessions.expires_at > ?", hash[:], now).Take(&row).Error
+		Where("browser_sessions.token_hash = ? AND browser_sessions.expires_at > ?", hash[:], now).Take(&result).Error
+	row := result.Session
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return account.Session{}, account.ErrInvalidSession
 	}
@@ -116,7 +121,10 @@ func (r *Repository) FindBrowserSession(ctx context.Context, hash [32]byte, now 
 			return account.Session{}, err
 		}
 	}
-	return account.Session{ID: uuid.MustParse(row.ID), UserID: uuid.MustParse(row.UserID), Hash: hash, CredentialVersion: row.CredentialVersion, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt}, nil
+	if result.ProtectedUntil != nil && !result.ProtectedUntil.After(now) {
+		result.ProtectedUntil = nil
+	}
+	return account.Session{ID: uuid.MustParse(row.ID), UserID: uuid.MustParse(row.UserID), Hash: hash, CredentialVersion: row.CredentialVersion, CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, ProtectedUntil: result.ProtectedUntil}, nil
 }
 
 func (r *Repository) DeleteBrowserSession(ctx context.Context, hash [32]byte) error {
@@ -187,6 +195,7 @@ func (r *Repository) PlatformOverview(ctx context.Context, now time.Time) (Platf
 }
 
 type AccountUser struct {
+	ProtectedUntil   *time.Time `json:"protected_until,omitempty"`
 	Version          int        `json:"version"`
 	PlatformAdmin    bool       `json:"platform_admin"`
 	LockedUntil      *time.Time `json:"locked_until,omitempty"`

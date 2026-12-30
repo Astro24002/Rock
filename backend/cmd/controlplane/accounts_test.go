@@ -55,6 +55,9 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 		r := httptest.NewRequest(method, path, bytes.NewReader(data))
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-Rock-CSRF", "1")
+		if method == "GET" && strings.HasPrefix(path, "/v1/teams/") {
+			r.Header.Set("X-Active-Team-Id", strings.Split(path, "/")[3])
+		}
 		r.Header.Set("X-Forwarded-For", "203.0.113.99")
 		r.Header.Set("User-Agent", "SENTINEL Linux Firefox/100")
 		if origin != "" {
@@ -189,6 +192,18 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	require.Equal(t, 403, setDefault(other).Code)
 	grant := request("POST", "/v1/teams/"+other+"/memberships", map[string]string{"user_id": userID, "role": "developer"}, admin, "http://example.com")
 	require.Equal(t, 200, grant.Code, grant.Body.String())
+	require.Contains(t, setDefault(other).Body.String(), "ACCOUNT_PROTECTED")
+	require.Contains(t, request("GET", "/v1/me", nil, user, "").Body.String(), "protected_until")
+	require.NotContains(t, request("GET", "/v1/me/teams", nil, user, "").Body.String(), "developer")
+	require.Contains(t, request("GET", "/v1/teams/"+other+"/context", nil, user, "").Body.String(), `"role":"viewer"`)
+	unlock := "/v1/admin/users/" + userID + "/end-protection"
+	require.Equal(t, 422, request("POST", unlock, map[string]int{"expected_version": 1}, admin, "http://example.com").Code)
+	approval := map[string]any{"expected_version": 1, "confirm": true}
+	for range 2 {
+		require.Equal(t, 200, request("POST", unlock, approval, admin, "http://example.com", "unlock-test").Code)
+	}
+	require.NotContains(t, request("GET", "/v1/me", nil, user, "").Body.String(), "protected_until")
+	require.Contains(t, request("GET", "/v1/me/teams", nil, user, "").Body.String(), "developer")
 	require.Equal(t, 200, setDefault(other).Code)
 	list := decode(request("GET", "/v1/me/teams", nil, user, ""))["data"].([]any)
 	require.Len(t, list, 2)
@@ -295,31 +310,33 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	require.Equal(t, []any{}, decode(request("GET", "/v1/me/teams", nil, standaloneCookie, ""))["data"])
 	require.Equal(t, 200, request("PATCH", standalonePath, map[string]any{"expected_version": 2, "platform_admin": true}, admin, origin).Code)
 	require.Equal(t, 200, request("GET", path, nil, standaloneCookie, "").Code)
+	require.Contains(t, request("POST", standalonePath+"/end-protection", approval, standaloneCookie, origin).Body.String(), "ACCOUNT_PROTECTED")
+	require.Contains(t, request("PATCH", path, approval, standaloneCookie, origin).Body.String(), "ACCOUNT_PROTECTED")
 	require.Equal(t, 200, request("PATCH", standalonePath, map[string]any{"expected_version": 3, "platform_admin": false}, admin, origin).Code)
 	require.Equal(t, 403, request("GET", path, nil, standaloneCookie, "").Code)
-	force := request("POST", path+"/revoke-sessions", map[string]int{"expected_version": 1}, admin, origin, "force-test")
+	force := request("POST", path+"/revoke-sessions", map[string]int{"expected_version": 2}, admin, origin, "force-test")
 	require.Equal(t, 200, force.Code, force.Body.String())
-	require.Equal(t, decode(force)["data"], decode(request("POST", path+"/revoke-sessions", map[string]int{"expected_version": 1}, admin, origin, "force-test"))["data"])
+	require.Equal(t, decode(force)["data"], decode(request("POST", path+"/revoke-sessions", map[string]int{"expected_version": 2}, admin, origin, "force-test"))["data"])
 	require.Equal(t, 401, request("GET", "/v1/me", nil, rotated, "").Code)
 	_, raw, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
 	require.NoError(t, err)
 	user.Value = raw
-	require.Equal(t, 409, request("PATCH", path, map[string]any{"expected_version": 1, "status": "disabled"}, admin, origin).Code)
-	require.Equal(t, 200, request("PATCH", path, map[string]any{"expected_version": 2, "status": "disabled"}, admin, origin).Code)
+	require.Equal(t, 409, request("PATCH", path, map[string]any{"expected_version": 2, "status": "disabled"}, admin, origin).Code)
+	require.Equal(t, 200, request("PATCH", path, map[string]any{"expected_version": 3, "status": "disabled"}, admin, origin).Code)
 	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
 	_, _, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
 	require.ErrorIs(t, err, account.ErrInvalidCredentials)
-	require.Equal(t, 200, request("PATCH", path, map[string]any{"expected_version": 3, "status": "active", "display_name": "Renamed"}, admin, origin).Code)
+	require.Equal(t, 200, request("PATCH", path, map[string]any{"expected_version": 4, "status": "active", "display_name": "Renamed"}, admin, origin).Code)
 	_, raw, err = service.Login(t.Context(), create["email"], "changed-user-password-8821")
 	require.NoError(t, err)
 	user.Value = raw
 	clock.Time = now.Add(time.Minute)
-	confirm := map[string]any{"expected_version": 4, "confirm": true}
+	confirm := map[string]any{"expected_version": 5, "confirm": true}
 	require.Equal(t, 403, request("POST", path+"/reset-password", confirm, user, origin).Code)
 	for _, invalid := range []map[string]any{
-		{"expected_version": 4},
-		{"expected_version": 4, "confirm": false},
-		{"expected_version": 4, "confirm": true, "password": "temporary-123"},
+		{"expected_version": 5},
+		{"expected_version": 5, "confirm": false},
+		{"expected_version": 5, "confirm": true, "password": "temporary-123"},
 	} {
 		require.Equal(t, 422, request("POST", path+"/reset-password", invalid, admin, origin).Code)
 	}
@@ -343,14 +360,40 @@ func TestAccountLoginAdministrationAndTeamIsolation(t *testing.T) {
 	}
 	_, _, err = service.CompleteInitialLogin(t.Context(), proof, "updated-test-234")
 	require.NoError(t, err)
-	current, currentRaw, err := service.Login(t.Context(), create["email"], "updated-test-234")
+	// A second reset during protection revokes the active session. The next
+	// window must be measured from completion, not the time of the reset.
+	_, previousRaw, err := service.Login(t.Context(), create["email"], "updated-test-234")
+	require.NoError(t, err)
+	clock.Time = clock.Time.Add(time.Hour)
+	again := map[string]any{"expected_version": 6, "confirm": true}
+	require.Equal(t, 200, request("POST", path+"/reset-password", again, admin, origin).Code)
+	_, err = service.Resolve(t.Context(), previousRaw)
+	require.ErrorIs(t, err, account.ErrInvalidSession)
+	clock.Time = clock.Time.Add(time.Hour)
+	_, _, err = service.Login(t.Context(), create["email"], initial)
+	require.ErrorAs(t, err, &proof)
+	_, _, err = service.CompleteInitialLogin(t.Context(), proof, "updated-test-236")
+	require.NoError(t, err)
+	until := clock.Time.Add(24 * time.Hour)
+	clock.Time = clock.Time.Add(time.Hour)
+	_, currentRaw, err := service.Login(t.Context(), create["email"], "updated-test-236")
 	require.NoError(t, err)
 	user.Value = currentRaw
+	require.Contains(t, setDefault(other).Body.String(), "ACCOUNT_PROTECTED")
+	change := request("POST", "/v1/me/password", map[string]string{"current_password": "updated-test-236", "new_password": "chosen-test-235"}, user, origin)
+	require.Equal(t, 200, change.Code, change.Body.String())
+	user = change.Result().Cookies()[0]
+	clock.Time = until.Add(-time.Second)
+	current, err := service.Resolve(t.Context(), user.Value)
+	require.NoError(t, err)
+	require.NotNil(t, current.ProtectedUntil)
+	require.True(t, current.ProtectedUntil.Equal(until))
+	clock.Time = until
+	require.NotContains(t, request("GET", "/v1/me", nil, user, "").Body.String(), "protected_until")
 	selfExit := request("DELETE", "/v1/me/sessions/"+current.ID.String(), nil, user, origin)
 	require.Equal(t, 200, selfExit.Code, selfExit.Body.String())
 	require.Equal(t, -1, selfExit.Result().Cookies()[0].MaxAge)
 	require.Equal(t, 401, request("GET", "/v1/me", nil, user, "").Code)
-	clock.Time = now.Add(24 * time.Hour)
 	require.Equal(t, 401, request("GET", "/v1/me", nil, admin, "").Code)
 	var payloads []struct{ CommandPayload string }
 	require.NoError(t, db.Table("operations").Select("command_payload").Find(&payloads).Error)

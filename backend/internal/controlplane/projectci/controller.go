@@ -79,6 +79,11 @@ func (c *Controller) Once(ctx context.Context) error {
 	defer cancel()
 	in, err := c.Store.LoadProjectCIInput(workCtx, claim.RunID)
 	defer clear(in.Token)
+	if err != nil && in.Run.Status == "" {
+		// Leave the lease to expire. An empty input cannot safely replace a
+		// prior observation (in particular a previously pinned Workflow UID).
+		return err
+	}
 	var result Result
 	delay := 5 * time.Second
 	if err == nil {
@@ -86,6 +91,9 @@ func (c *Controller) Once(ctx context.Context) error {
 	}
 	if errors.Is(err, ErrNoWork) {
 		return err
+	}
+	if err == nil && result.ContextPending && in.Run.WorkflowUID == "" {
+		delay = 0
 	}
 	if err != nil {
 		result = in.Run.Result

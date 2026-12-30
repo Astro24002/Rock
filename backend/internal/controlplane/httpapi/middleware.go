@@ -214,6 +214,31 @@ func authenticationMiddleware(authenticator authn.Authenticator, users IdentityQ
 	}
 }
 
+func accountProtection(c *gin.Context) {
+	if sessionFrom(c).Principal.ProtectedUntil == nil {
+		return
+	}
+	switch c.Request.Method {
+	case http.MethodGet, http.MethodHead:
+		if !strings.HasSuffix(c.FullPath(), "/ssh-connection") {
+			return
+		}
+	case http.MethodPost:
+		if c.FullPath() == "/v1/me/password" {
+			return
+		}
+	}
+	writeError(c, http.StatusForbidden, "ACCOUNT_PROTECTED", "账号处于安全保护期，当前仅可读取。")
+	c.Abort()
+}
+
+func limitTeamScope(s *controlscope.RequestScope, protected bool) {
+	if protected && s.MembershipRole != nil {
+		viewer := team.RoleViewer
+		s.MembershipRole = &viewer
+	}
+}
+
 func teamScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		values := c.Request.Header.Values(headerTeamID)
@@ -241,6 +266,7 @@ func teamScopeMiddleware(resolver TeamScopeResolver) gin.HandlerFunc {
 		case err != nil:
 			writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 		default:
+			limitTeamScope(&resolved, currentSession.Principal.ProtectedUntil != nil)
 			c.Set(contextScope, resolved)
 			c.Next()
 			return

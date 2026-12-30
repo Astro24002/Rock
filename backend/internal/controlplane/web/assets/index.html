@@ -94,7 +94,7 @@
       <details id="account-menu" class="account-menu">
         <summary id="account-menu-toggle"><span id="account-avatar" class="account-avatar" aria-hidden="true">R</span><span id="account-display-name">登录</span><span data-icon="ChevronDown"></span></summary>
         <div class="account-dropdown">
-          <div class="account-dropdown-profile"><strong id="account-menu-name"></strong><span id="account-email-label"></span></div>
+          <div class="account-dropdown-profile"><strong id="account-menu-name"></strong><span id="account-email-label"></span><span id="account-protection-label" hidden></span></div>
           <a id="identity-link" href="/settings/identity" data-icon="UserRound">个人设置</a>
           <a id="debug-link" href="/system/requests" data-icon="Code2">API 调试</a>
           <a id="admin-entry" href="/admin" data-icon="ShieldCheck" data-platform-admin hidden>平台管理</a>
@@ -185,6 +185,7 @@
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">
+        <div id="account-protection" class="platform-notice warning" role="status" hidden></div>
         <div id="auth-error" class="inline-feedback" role="status" hidden></div>
         <section data-page="/releases" class="content-section fill-workspace" data-preview="Rocket" hidden>
           <div class="section-heading"><h1>发布管理</h1></div>
@@ -591,7 +592,7 @@
             <h2 id="account-reset-title">重置密码</h2>
             <form id="account-reset-form" class="project-form">
               <p>确定要重置 <strong id="account-reset-email"></strong> 的密码吗？</p>
-              <p class="field-help">所有设备将立即下线。用户下次使用默认初始密码登录后，必须设置新密码。</p>
+              <p class="field-help">所有设备将立即下线。用户下次使用默认初始密码登录后，必须设置新密码，随后进入 24 小时只读保护期。</p>
               <div id="account-reset-feedback" class="inline-feedback" role="status" tabindex="-1" hidden></div>
               <div class="dialog-actions"><button class="button" id="account-reset-cancel" type="button" autofocus>取消</button><button class="button danger" type="submit">确认重置</button></div>
             </form>

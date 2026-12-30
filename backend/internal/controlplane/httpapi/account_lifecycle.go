@@ -90,6 +90,7 @@ func registerAccountLifecycle(admin, authenticated *gin.RouterGroup, h handlers)
 	users.GET("", a.detail)
 	users.PATCH("", idempotencyKeyMiddleware(), a.update("user.update"))
 	users.POST("/reset-password", idempotencyKeyMiddleware(), a.update("user.reset_password"))
+	users.POST("/end-protection", idempotencyKeyMiddleware(), a.update("user.end_protection"))
 	users.POST("/revoke-sessions", idempotencyKeyMiddleware(), a.update("user.revoke_sessions"))
 	sessions := authenticated.Group("/me/sessions", ready)
 	sessions.GET("", a.devices)
@@ -136,7 +137,7 @@ func (a accountLifecycle) update(action string) gin.HandlerFunc {
 				}
 				patch.DisplayName = &name
 			}
-		case "user.reset_password":
+		case "user.reset_password", "user.end_protection":
 			var input struct {
 				ExpectedVersion int  `json:"expected_version"`
 				Confirm         bool `json:"confirm"`

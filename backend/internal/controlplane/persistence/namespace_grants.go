@@ -76,11 +76,11 @@ func rejectLifecycleGrant(tx *gorm.DB, name string, env *uuid.UUID) error {
 		return err
 	}
 	// Legacy transfer/bind commands cannot address one of several grants.
-	var count int64
-	if err := tx.Model(&namespaceGrant{}).Clauses(envLock).Where("namespace=?", name).Count(&count).Error; err != nil {
+	var teams []string
+	if err := tx.Model(&namespaceGrant{}).Clauses(envLock).Where("namespace=?", name).Limit(2).Pluck("team_id", &teams).Error; err != nil {
 		return err
 	}
-	if count > 1 {
+	if len(teams) > 1 {
 		return resources.ErrDenied
 	}
 	q := tx.Model(&namespaceLifecycle{}).Where("name=?", name)

@@ -142,6 +142,7 @@ async function send(fields: Record<string, unknown>) {
         <input id="login-password" ref="password" type="password" name="password" required maxlength="72" autocomplete="current-password">
       </div>
       <template v-if="changing">
+        <p class="field-help">设置新密码后，账号将进入 24 小时只读保护期。</p>
         <div class="field">
           <label for="login-new-password">新密码</label>
           <input id="login-new-password" ref="newPassword" type="password" name="new_password" required maxlength="72" autocomplete="new-password" aria-describedby="login-password-help">

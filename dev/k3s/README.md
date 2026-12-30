@@ -22,7 +22,7 @@ See [manual RC startup, checks and shutdown](environments/README.md) for
 http://localhost:18098. Different hosts isolate cookies. Never expose these
 ports to the LAN. Restart port forwards after Pod replacement.
 
-The candidate Chart is `0.6.0-rc.2` (schema 72). Use the [PostgreSQL cutover guide](../../charts/rock/README.md#原地升级) before upgrading from MariaDB; the old reset runner is not supported. Both `0.6.0-dev.1` and
+The candidate Chart is `0.6.0-rc.3` (schema 73). Use the [PostgreSQL cutover guide](../../charts/rock/README.md#原地升级) before upgrading from MariaDB; the old reset runner is not supported. Both `0.6.0-dev.1` and
 `0.5.0` use schema 69. Use matching images; never roll back the server on a
 migrated database. See [source snapshot storage](../../charts/rock/README.md#开发版源码快照)
 for the optional server-only PVC (`--set sourceSnapshots.enabled=true`).
@@ -171,6 +171,8 @@ The fresh install uses a temporary `.test` host, a one-day certificate and a loo
 Every revision replays one team creation and checks the operation ID, team and outbox row, plus the original Secret identity and version. Candidate checks compare the HTML and linked JS/CSS to the local Go embed inputs. The delivery drill runs separately on a Go test server with those inputs, not against the Helm database. Do not run additional controllers on either database.
 
 ### PostgreSQL preview drill
+
+The drill runs the namespace authorization and environment lifecycle tests on both the fresh and imported PostgreSQL schemas. Each case rolls back its fixtures and uses simulated Kubernetes responses. These checks exercise row locking that SQLite omits.
 
 Run `bash dev/k3s/drill-postgresql.sh` with Helm 3 (`HELM` may override the binary), Docker, Go, Python 3 with PyYAML, OpenSSL, jq and curl. It uses temporary Docker databases on random loopback ports, not K3s or configured databases. It tests the chart's PostgreSQL init SQL, fresh bootstrap, failed import rollback, dry run, committed import, repeat refusal and first-login challenge. See the [import guide](../../charts/rock/charts/postgresql/README.md).
 

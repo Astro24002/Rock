@@ -2,10 +2,13 @@ package persistence
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
 	"rock/internal/controlplane/resources"
 	"rock/internal/controlplane/team"
 )
@@ -25,7 +28,35 @@ func (f namespaceFixture) DiscoverNamespaces(_ context.Context, name string) ([]
 }
 
 func TestIndependentNamespaceGrant(t *testing.T) {
-	s := envTest(t)
+	checkIndependentNamespaceGrant(t, envTest(t))
+}
+
+// SQLite drops FOR UPDATE. Exercise the same commands against the migrated
+// PostgreSQL schema in the disposable database from drill-postgresql.sh.
+func TestPostgresNamespaceAccess(t *testing.T) {
+	dsn := os.Getenv("ROCK_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("requires dev/k3s/drill-postgresql.sh")
+	}
+	db, err := gorm.Open(postgres.Open(dsn))
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { pool.Close() })
+	for name, check := range map[string]func(*testing.T, envFixture){
+		"independent": checkIndependentNamespaceGrant,
+		"managed":     checkManagedNamespace,
+	} {
+		t.Run(name, func(t *testing.T) {
+			tx := db.Begin()
+			require.NoError(t, tx.Error)
+			defer tx.Rollback()
+			check(t, seedEnvironmentFixture(t, tx))
+		})
+	}
+}
+
+func checkIndependentNamespaceGrant(t *testing.T, s envFixture) {
 	ctx := t.Context()
 	other := uuid.MustParse(seedTeam(t, s.db, "other", team.TeamStatusActive).ID)
 	uid := uuid.New()
@@ -108,7 +139,10 @@ func TestIndependentNamespaceGrant(t *testing.T) {
 }
 
 func TestIndependentNamespaceExcludesManaged(t *testing.T) {
-	s := envTest(t)
+	checkManagedNamespace(t, envTest(t))
+}
+
+func checkManagedNamespace(t *testing.T, s envFixture) {
 	ctx := t.Context()
 	api := namespaceFixture{{Name: "demo-dev", UID: s.f.uid}}
 	env, err := s.Create(ctx, actorEnv(s.member), s.tid, s.dev, "")
@@ -139,5 +173,11 @@ func TestIndependentNamespaceExcludesManaged(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
+	pending, err := s.Reclaims(ctx, s.admin, s.tid, "pending")
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	plan, err := s.Preflight(ctx, actorEnv(s.admin), pending[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, "demo-dev", plan.Name)
 	require.Zero(t, s.f.deletes)
 }

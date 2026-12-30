@@ -156,6 +156,7 @@ type Result struct {
 	ErrorCode         string                 `json:"error_code,omitempty"`
 	Steps             []Step                 `json:"steps"`
 	WorkflowUID       string                 `json:"workflow_uid,omitempty"`
+	ContextPending    bool                   `json:"context_pending,omitempty"`
 	TemplateVersion   string                 `json:"template_version,omitempty"`
 	StartedAt         *time.Time             `json:"started_at,omitempty"`
 	FinishedAt        *time.Time             `json:"finished_at,omitempty"`

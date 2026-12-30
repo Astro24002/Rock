@@ -1,6 +1,6 @@
 # Rock
 
-**预发布版**：[v0.6.0-rc.2](docs/rock/releases/v0.6.0-rc.2.md) 仅支持 PostgreSQL 18，默认启用 PostgreSQL、MinIO，可选启用 Argo Workflows Chart 2.0.22。旧库须先[离线迁移](charts/rock/charts/postgresql/README.md)。正式版仍为 v0.5.0。
+**预发布版**：[v0.6.0-rc.3](docs/rock/releases/v0.6.0-rc.3.md) 修复 PostgreSQL 命名空间授权，新增强制改密后 24 小时只读保护。默认启用 PostgreSQL 18 和 MinIO，可选启用 Argo Workflows Chart 2.0.22。MariaDB 旧库须先[离线迁移](charts/rock/charts/postgresql/README.md)。正式版仍为 v0.5.0。
 
 [English](README.md) | **简体中文**
 

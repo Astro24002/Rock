@@ -1,12 +1,12 @@
 # Rock Helm Chart
 
-本分支 [Chart.yaml](Chart.yaml) 为 [0.6.0-rc.2 预发布版](../../docs/rock/releases/v0.6.0-rc.2.md)（Schema 72）。[0.5.0 正式版](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) 使用 Schema 69。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
+本分支 [Chart.yaml](Chart.yaml) 为 [0.6.0-rc.3](../../docs/rock/releases/v0.6.0-rc.3.md)（Schema 73）；[RC.2](../../docs/rock/releases/v0.6.0-rc.2.md) 使用 Schema 72。[0.5.0 正式版](https://github.com/Astro24002/Rock/blob/v0.5.0/charts/rock/README.md) 使用 Schema 69。使用单集群 InCluster 身份，**默认创建 ClusterRole 和 ClusterRoleBinding**，包含集群范围的 Namespace 删除和工作负载写权限。只适用于受控集群。安装前先读[服务账号和权限](#服务账号和权限)；从 Schema 58 升级必须先完成[离线检查和迁移](../../docs/rock/r5-acceptance.md#从-040-升级)。
 
 使用历史包时按对应标签的说明安装：[v0.4.0](https://github.com/Astro24002/Rock/blob/v0.4.0/charts/rock/README.md)、[v0.4.1](https://github.com/Astro24002/Rock/blob/v0.4.1/charts/rock/README.md)。不要混用不同版本的 Chart、镜像和 values。
 
 历史策略默认每个资源 10 条、最多 14 天、删除后最多 7 天。从 Schema 57 升级时，仅 `5/14/7` 这一组旧值会改为 `10/14/7`。此前手动保存的同值策略无法与旧默认值区分，如需保持 5 条，请在升级后重新保存。
 
-**RC.2 仅支持 PostgreSQL。** 原 MariaDB 库必须先[离线导入](#原地升级)。旧版升级操作请查阅对应标签的手册。
+**自 RC.2 起仅支持 PostgreSQL。** 原 MariaDB 库必须先[离线导入](#原地升级)。旧版升级操作请查阅对应标签的手册。
 
 新装由 `rock-server:80` Service 直连 Go 进程的 8090 端口。一个单副本 Deployment 提供 Web、API、项目 CI、制品核验、联合验证、部署与观测控制器，无内置 NGINX。以下示例的发布名和命名空间均为 `rock`。
 
@@ -24,16 +24,16 @@ Pod 通过 `kubectl.kubernetes.io/default-container` 指定主容器。`kubectl 
 
 ## 准备镜像
 
-以下候选版使用 **Schema 72**，正式版 v0.5.0 使用 Schema 69。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
+以下候选版使用 **Schema 73**，正式版 v0.5.0 使用 Schema 69。请配套使用同版本 Chart 和服务镜像，升级前阅读[原地升级](#原地升级)：
 
 ```bash
-VERSION=0.6.0-rc.2
+VERSION=0.6.0-rc.3
 helm pull oci://ghcr.io/astro24002/charts/rock --version "$VERSION"
 CHART=./rock-$VERSION.tgz
 IMAGE=ghcr.io/astro24002/rock-server
 ```
 
-如需从源码构建，从包含迁移 72 的同一源码版本构建开发镜像，使用本地 Chart，将 `IMAGE` 换成集群可达的仓库：
+如需从源码构建，从包含迁移 73 的同一源码版本构建开发镜像，使用本地 Chart，将 `IMAGE` 换成集群可达的仓库：
 
 ```bash
 CHART=./charts/rock
@@ -102,6 +102,8 @@ Chart 发布[一套 DAG 和四个组件](files/pipelines)。`rbac.create=true` �
 
 ## 内置 Argo Workflows
 
+发布名为 `rock` 时，控制器 Deployment 为 `rock-workflow-controller`，Pod 名称为 `rock-workflow-controller-<hash>-<suffix>`。已发布的 RC.2 可传 `--set-string argo-workflows.nameOverride=rock` 使用相同命名。旧长名称实例升级前先排空任务、停止旧控制器，检查命名空间中没有同名的独立控制器或 RBAC 资源。名称变化会替换 Deployment 和相关资源，不要手工重命名 Pod。
+
 随包附带官方 Chart 2.0.22。默认关闭。需要时设置 `argo-workflows.enabled=true`，使用单命名空间控制器和独立的 rock-workflow-executor 身份，不启动 Argo Server。先确认没有其他控制器同时监听该空间。复用兼容的集群 CRD；仅在尚未安装且有集群管理权限时显式设置 `argo-workflows.crds.install=true`。安装控制器并不会自动启用构建、配置凭证或安装流水线模板。
 
 ## 准备数据库和密钥
@@ -156,6 +158,20 @@ kubectl -n rock port-forward --address 127.0.0.1 svc/rock-server 8090:80
 打开 `http://127.0.0.1:8090/login`，以 `admin` 输入初始密码。服务返回 `PASSWORD_CHANGE_REQUIRED`，不签发会话。按页面提示设置新密码，成功后进入工作台。内置库使用 init containers，外部库使用安装前 Job。已有账号时跳过初始化，Pod 重建、升级和回滚不会重置密码。使用已有数据库或恢复备份时显式设置 `bootstrap.enabled=false`。旧版邮箱账号沿用原登录方式。
 
 第二步填写新密码、确认新密码和图形验证码。验证码不能确认安装者身份，首次改密前仍须限制访问。
+
+### 账号只读保护（Schema 73 起）
+
+内置 `admin`、新成员、被平台管理员重置密码的成员，在完成强制改密后进入 **24 小时只读保护**。重置会立即注销所有会话，计时从下次强制改密成功开始。自行改密不触发或缩短保护。升级不追溯已完成改密的用户。
+
+保护期间保留原授权范围内的只读入口和 Pod 日志，不允许查看 Secret、ConfigMap 或提交业务变更。可以修改自己的密码和退出登录。写请求返回 `403 ACCOUNT_PROTECTED`。到期自动恢复届时的有效权限；会话如已到期需重新登录。已发布的 RC.2 不具备此机制。
+
+核实本人身份后，未受保护的平台管理员可在“用户管理 → 用户详情 → 解除保护”二次确认，不能解除自己的保护。只有内置管理员需要提前恢复时，可由具备 Pod exec 权限的运维人员执行：
+
+```bash
+kubectl -n rock exec deploy/rock-server -- /rock-server admin unlock
+```
+
+命令仅解除有效内置管理员的只读保护，不跳过首次改密，不解除登录失败锁定。两种解除方式分别记录 `user.end_protection` 和 `user.admin_unlock`。有生效中的保护时禁止降级 Schema。**保护期不能阻止他人抢先改密或到期后使用账号**，请在安装者完成改密前限制域名入口，重置成员密码时也应通过可信渠道通知本人并及时完成改密。
 
 ## 原地升级
 

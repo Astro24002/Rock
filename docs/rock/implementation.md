@@ -17,6 +17,8 @@
 
 后续按需求评估包仓库、供应链、Sandbox 和 AI 工作流审查，不进入当前调度。
 
+[RC.3 发布范围](releases/v0.6.0-rc.3.md)（Schema 73）：修复 PostgreSQL 命名空间授权，改进流水线中断恢复。[账号只读保护](../../charts/rock/README.md#账号只读保护schema-73-起)在强制改密成功后生效 24 小时，覆盖内置管理员、新用户和重置密码的成员。服务端按请求计算有效权限，不改写角色。验收包含重复重置、主动改密、受保护管理员、Kubernetes 只读边界、到期和提前解除。首次改密前仍须限制安装入口。
+
 ## v0.5.0 平台管理
 
 [产品与功能范围](r5-platform.md) · [API、数据与一致性](r5-contracts.md) · [Helm、迁移与验收](r5-acceptance.md)
@@ -29,25 +31,27 @@
 
 ## v0.6.0 研发中心
 
+2026-12-30 范围调整：仅验收 Git + 已有 Dockerfile。R8-03 压缩包接入暂缓；R8-08 多语言模板待重新讨论，两者均不阻塞 R8-09、10。先补齐 CI 取消、恢复、重放与隔离，再验证普通开发人员通过 Web 操作安装版的完整路径。
+
 [RC.1 发布范围](releases/v0.6.0-rc.1.md)：Git 快照、模板化流水线和制品追溯预览。[公开包升级检查](evidence/R8-10.md)已通过，安装版端到端构建仍待验收，R8-10 保持开放。
 
 [RC.2 发布范围](releases/v0.6.0-rc.2.md)：服务运行库切换为 PostgreSQL 18，内置 PostgreSQL、MinIO 默认开启，Argo Workflows 子 Chart 固定 2.0.22，默认关闭。MariaDB 仅保留离线迁移和历史演练用途。[公开包升级、对象读写和临时 Workflow 验证](evidence/R8-10.md)通过。尚未启用验收环境的 S3 业务桶或完成安装版流水线验收。
 
 [产品流程与接口设计](v0.6-design.md) · [R8 源码快照与构建方案](r8-source-ci.md)。以开发人员从源码独立获得可核验的镜像为验收终点。不自动解冻 D6、D7、D8。
 
-存储前置工作：[自维护 Chart 约定](chart-conventions.md)。PostgreSQL 已完成内置与外部配置、Schema 71 基线、离线导入和[隔离演练](evidence/R8-postgresql-local.md)。[开发环境切换](evidence/R8-storage-k3s.md)已将 `rock-dev` 迁至 PostgreSQL 18，保留旧 MariaDB 卷与原始快照卷，不改变新装默认值。[开发集群双方案验收](evidence/R8-ci-minio.md)已使用独立 CI 桶传输受控上下文，完成 Harbor 推送及制品核验。默认启用前继续验证取消、控制面重启、并发重放、过期和对象对账回收。
+存储前置工作：[自维护 Chart 约定](chart-conventions.md)。PostgreSQL 已完成内置与外部配置、Schema 71 基线、离线导入和[隔离演练](evidence/R8-postgresql-local.md)。[开发环境切换](evidence/R8-storage-k3s.md)已将 `rock-dev` 迁至 PostgreSQL 18，保留旧 MariaDB 卷与原始快照卷，RC.2 起新装也默认使用 PostgreSQL。[开发集群双方案验收](evidence/R8-ci-minio.md)已使用独立 CI 桶传输受控上下文，完成 Harbor 推送及制品核验。默认启用前继续验证取消、控制面重启、并发重放、过期和对象对账回收。
 
 | 批次 | 任务 | 交付结果 |
 | --- | --- | --- |
 | A | R8-01 | 冻结项目来源、方案版本、批次和历史兼容契约，盘点迁移风险 |
-| B | R8-02、04、05 可并行 | Git 快照与存储、方案与预检、Argo Helm 与隔离；02 后可启动 03 压缩包导入 |
+| B | R8-02、04、05 可并行 | Git 快照与存储、方案与预检、Argo Helm 与隔离 |
 | C | R8-06 → 07 | 用 Git + Dockerfile 跑通第一条真实 CI：集群提交、观察、受信推送、Digest 核验和回查 |
-| D | R8-08、09 可并行 | 压缩包与多语言模板，研发中心多方案执行与逐项重跑；浏览器先对齐契约，真实确认后才验收 |
-| E | R8-10 | 安装版双来源、多方案、跨团队、升级与恢复实测，候选版公开包复测 |
+| D | R8-09 | 研发中心多方案执行与逐项重跑；浏览器先对齐契约，真实确认后才验收 |
+| E | R8-10 | 安装版 Git 工程、多方案、跨团队、升级与恢复实测，候选版公开包复测 |
 
 R8 实施期间每次最多并行四项，数据库迁移、入口路由和 Chart 版本指定单一修改方。开发回归使用 rock-dev，公开 RC 手动在 rock-rc 验收。未取得证据不得把设计、开发测试或候选版记作正式完成。
 
-开发环境顺序（2026-12-28）：版本化构建方案 → Git 快照 → 批量构建与预检 → 执行详情与日志 → 制品验证与追溯 → Helm 执行器与隔离 → 压缩包与模板 → 真实用户全流程。[双方案与快照复用](evidence/R8-04-local.md)、[真实 Argo 推送](evidence/R8-06-local.md)、[PostgreSQL 批量运行](evidence/R8-ci-minio.md#postgresql-批量运行)及[节点日志读取](evidence/R8-ci-minio.md#执行详情与节点日志)已在开发环境验证。[制品核验与来源追溯](evidence/R8-ci-minio.md#制品核验与来源追溯)已接入执行详情，样板项目尚未运行项目验证。待补验真实授权撤销、部分失败后单独重跑及浏览器登录后的完整提交。
+开发环境顺序（2026-12-28）：版本化构建方案 → Git 快照 → 批量构建与预检 → 执行详情与日志 → 制品验证与追溯 → Helm 执行器与隔离 → 真实用户全流程。[双方案与快照复用](evidence/R8-04-local.md)、[真实 Argo 推送](evidence/R8-06-local.md)、[PostgreSQL 批量运行](evidence/R8-ci-minio.md#postgresql-批量运行)及[节点日志读取](evidence/R8-ci-minio.md#执行详情与节点日志)已在开发环境验证。[制品核验与来源追溯](evidence/R8-ci-minio.md#制品核验与来源追溯)已接入执行详情，样板项目尚未运行项目验证。待补验真实授权撤销、部分失败后单独重跑及浏览器登录后的完整提交。
 
 [nano-app 模板化流水线](evidence/R8-ci-minio.md#nano-app-模板化流水线)：开发版已跑通四个组件、两条流水线、独立步骤日志、Harbor 摘要及清单回查。当前由 Helm 交付受控模板。平台管理员的组件与模板管理、版本发布和团队授权仍待实现；不计入安装版验收。
 

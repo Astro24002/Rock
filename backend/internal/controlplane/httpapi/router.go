@@ -198,7 +198,7 @@ func NewRouter(dependencies Dependencies) *gin.Engine {
 	router.GET("/v1/auth/session", h.browserSession)
 	router.POST("/v1/auth/logout", h.logout)
 
-	authenticated := router.Group("/v1", authenticationMiddleware(dependencies.Authenticator, dependencies.Identity, dependencies.Accounts, dependencies.PublicOrigin))
+	authenticated := router.Group("/v1", authenticationMiddleware(dependencies.Authenticator, dependencies.Identity, dependencies.Accounts, dependencies.PublicOrigin), accountProtection)
 	authenticated.POST("/me/password", h.changePassword)
 	authenticated.PUT("/me/default-team", h.setDefaultTeam)
 	admin := authenticated.Group("/admin", h.requirePlatformAdmin)

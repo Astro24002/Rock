@@ -338,6 +338,14 @@ func (s *ProjectCIStore) LoadProjectCIInput(ctx context.Context, id uuid.UUID) (
 		in.Run.CancelRequested = false
 	}
 	if run.Configuration.Dockerfile != nil {
+		in.CanDispatch = func(ctx context.Context) bool {
+			var n int64
+			err := s.db.WithContext(ctx).Table("project_ci_runs w").
+				Joins("JOIN teams t ON t.id=w.team_id LEFT JOIN team_dispatch_holds h ON h.operation_id=w.id").
+				Where("w.id=? AND w.team_id=? AND w.status IN ('pending','running') AND w.cancel_requested=? AND "+dispatchEnabled,
+					id.String(), run.TeamID.String(), run.CancelRequested).Count(&n).Error
+			return err == nil && n == 1
+		}
 		return in, nil
 	}
 	p, err := s.FindProject(ctx, run.ProjectID)

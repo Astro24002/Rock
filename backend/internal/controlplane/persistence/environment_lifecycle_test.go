@@ -69,6 +69,11 @@ func envTest(t *testing.T) envFixture {
 	if !db.Migrator().HasTable(&EnvironmentType{}) {
 		require.NoError(t, MigrateEnvironmentLifecycle(db))
 	}
+	return seedEnvironmentFixture(t, db)
+}
+
+func seedEnvironmentFixture(t *testing.T, db *gorm.DB) envFixture {
+	t.Helper()
 	admin := seedUser(t, db, identity.UserStatusActive, "platform@example.org")
 	member := seedUser(t, db, identity.UserStatusActive, "member@example.org")
 	seedPlatformRole(t, db, admin.ID, team.PlatformRoleAdmin)

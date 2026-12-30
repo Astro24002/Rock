@@ -60,6 +60,8 @@ class ChartSettingsTest(unittest.TestCase):
     def test_reject_downgrade_and_mismatched_schemas(self):
         with self.assertRaisesRegex(RuntimeError, 'PostgreSQL installation'):
             self.settings('0.6.0-rc.1', 72, '0.6.0-rc.2', 72)
+        with self.assertRaisesRegex(RuntimeError, 'PostgreSQL installation'):
+            self.settings('0.6.0-rc.2', 72, '0.6.0-rc.3', 73)
         with self.assertRaisesRegex(RuntimeError, 'downgrade'):
             self.settings('0.6.0-dev.2', 71, '0.6.0-dev.1', 69)
         with self.assertRaisesRegex(RuntimeError, 'schema marker'):
@@ -112,7 +114,7 @@ class SmokeTest(unittest.TestCase):
         for version, inventory in [('0.5.0-dev.4', True), ('0.5.0-dev.5', False), ('0.5.0-dev.6', False),
                                    ('0.5.0-rc.3', False), ('0.5.0-rc.4', False), ('0.5.0', False),
                                    ('0.6.0-dev.1', False), ('0.6.0-dev.2', False), ('0.6.0-dev.3', False),
-                                   ('0.6.0-rc.1', False), ('0.6.0-rc.2', False)]:
+                                   ('0.6.0-rc.1', False), ('0.6.0-rc.2', False), ('0.6.0-rc.3', False)]:
             paths = set()
             probes[version] = paths
             with self.subTest(version=version), patch.object(deploy, 'get', get), \
@@ -130,6 +132,7 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(probes['0.6.0-dev.3'], probes['0.6.0-dev.2'])
         self.assertEqual(probes['0.6.0-rc.1'], probes['0.6.0-dev.3'])
         self.assertEqual(probes['0.6.0-rc.2'], probes['0.6.0-rc.1'])
+        self.assertEqual(probes['0.6.0-rc.3'], probes['0.6.0-rc.2'])
         self.assertEqual(probes['0.5.0'], probes['0.5.0-rc.4'])
         self.assertEqual(probes['0.5.0-rc.4'] - probes['0.5.0-rc.3'], {
             '/admin/settings', '/admin/settings/security', '/admin/settings/retention',

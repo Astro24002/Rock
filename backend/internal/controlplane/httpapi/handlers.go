@@ -73,14 +73,15 @@ type handlers struct {
 }
 
 type userDTO struct {
-	PlatformVersion  string `json:"platform_version,omitempty"`
-	NativeResources  bool   `json:"native_resources,omitempty"`
-	PlatformAdmin    bool   `json:"platform_admin"`
-	ID               string `json:"id"`
-	Email            string `json:"email"`
-	DisplayName      string `json:"display_name"`
-	ResourceUsername string `json:"resource_username"`
-	Status           string `json:"status"`
+	ProtectedUntil   *time.Time `json:"protected_until,omitempty"`
+	PlatformVersion  string     `json:"platform_version,omitempty"`
+	NativeResources  bool       `json:"native_resources,omitempty"`
+	PlatformAdmin    bool       `json:"platform_admin"`
+	ID               string     `json:"id"`
+	Email            string     `json:"email"`
+	DisplayName      string     `json:"display_name"`
+	ResourceUsername string     `json:"resource_username"`
+	Status           string     `json:"status"`
 }
 
 type teamMembershipDTO struct {
@@ -125,6 +126,7 @@ func (h handlers) me(c *gin.Context) {
 	}
 	version, _ := platformBuild()["version"].(string)
 	writeSuccess(c, http.StatusOK, userDTO{
+		ProtectedUntil:  sessionFrom(c).Principal.ProtectedUntil,
 		PlatformVersion: version,
 		NativeResources: h.nativeResources,
 		PlatformAdmin:   admin,
@@ -143,7 +145,11 @@ func (h handlers) myTeams(c *gin.Context) {
 	preferred := currentSession.User.DefaultMembershipID
 	selected := 0
 	for i := range contexts {
-		result = append(result, membershipDTO(contexts[i]))
+		membership := contexts[i]
+		if currentSession.Principal.ProtectedUntil != nil {
+			membership.Membership.Role = team.RoleViewer
+		}
+		result = append(result, membershipDTO(membership))
 		if contexts[i].Membership.CreatedAt.Before(contexts[selected].Membership.CreatedAt) {
 			selected = i
 		}
@@ -174,6 +180,9 @@ func (h handlers) teamContext(c *gin.Context) {
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "internal server error")
 		return
+	}
+	if sessionFrom(c).Principal.ProtectedUntil != nil {
+		context.Membership.Role = team.RoleViewer
 	}
 	if context.Membership.ID != *resolvedScope.MembershipID || context.Membership.Role != *resolvedScope.MembershipRole {
 		writeError(c, http.StatusForbidden, "TEAM_ACCESS_DENIED", "team access is denied")

@@ -82,6 +82,11 @@ func (s *ProjectCIStore) buildRegistry(ctx context.Context, run projectci.Run) (
 	return reg, nil
 }
 
+func (s *ProjectCIStore) AuthorizeBuild(ctx context.Context, run projectci.Run) error {
+	_, err := s.buildRegistry(ctx, run)
+	return err
+}
+
 func (s *ProjectCIStore) BuildAccess(ctx context.Context, run projectci.Run) (oci.Access, error) {
 	reg, err := s.buildRegistry(ctx, run)
 	if err != nil {

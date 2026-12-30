@@ -397,14 +397,19 @@ func readResource(c *gin.Context, d Dependencies, s scope.RequestScope) (data an
 // A paginated Kubernetes read can outlive a logout or membership change.
 func recheckResourceScope(c *gin.Context, d Dependencies, s scope.RequestScope) error {
 	ctx := c.Request.Context()
+	protected := false
 	if d.Accounts != nil {
 		raw, _ := c.Cookie(browserCookie)
 		principal, err := d.Accounts.Authenticate(ctx, raw)
 		if err != nil || principal.Subject != s.ActorUserID {
 			return errResourceLogin
 		}
+		protected = principal.ProtectedUntil != nil
+	} else if _, ok := c.Get(contextSession); ok {
+		protected = sessionFrom(c).Principal.ProtectedUntil != nil
 	}
 	current, err := d.Scope.ResolveTeam(ctx, scope.TeamRequest{ActorUserID: s.ActorUserID, HeaderTeamID: s.ActiveTeamID.String(), PathTeamID: c.Param("team_id"), AuthenticatedAt: s.AuthenticatedAt})
+	limitTeamScope(&current, protected)
 	if err != nil || current.MembershipID == nil || *current.MembershipID != *s.MembershipID || current.MembershipRole == nil || *current.MembershipRole != *s.MembershipRole {
 		return errResourceRole
 	}

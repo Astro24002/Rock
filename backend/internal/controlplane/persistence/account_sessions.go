@@ -86,7 +86,12 @@ func (r *Repository) RotatePassword(ctx context.Context, next account.Session, h
 				return err
 			}
 		}
-		if err := tx.Model(&loginAccountRow{}).Where("user_id = ?", id).Updates(map[string]any{"password_hash": hash, "version": next.CredentialVersion, "failed_attempts": 0, "locked_until": nil, "updated_at": next.CreatedAt}).Error; err != nil {
+		updates := map[string]any{"password_hash": hash, "version": next.CredentialVersion, "failed_attempts": 0, "locked_until": nil, "updated_at": next.CreatedAt}
+		if current == nil {
+			// Only a completed initial-password challenge starts a new window.
+			updates["protected_until"] = next.CreatedAt.Add(account.ProtectionPeriod)
+		}
+		if err := tx.Model(&loginAccountRow{}).Where("user_id = ?", id).Updates(updates).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&browserSessionRow{}).Error; err != nil {

@@ -16,6 +16,21 @@ import TeamPicker from './TeamPicker.vue'
 const icons: Record<string, typeof Activity> = {Activity, Box, Building2, Clock3, Cloud, Database, FolderGit2,
   HeartPulse, KeyRound, Layers, LayoutDashboard, LayoutGrid, Link2, Monitor, Package, Rocket, Server, Settings2, Terminal, Users, Workflow}
 const session = useSession()
+const protection = computed(() => session.user?.protected_until)
+const protectionTime = computed(() => protection.value && new Date(protection.value).toLocaleString('zh-CN', {hour12:false}))
+const minutesLeft = ref(0)
+watch(protection, (until, _, cleanup) => {
+  if (!until) return
+  const tick = () => { minutesLeft.value = Math.max(1, Math.ceil((Date.parse(until) - Date.now()) / 60000)) }
+  tick()
+  const timer = window.setInterval(async () => {
+    tick()
+    try {
+      await session.refreshProtection()
+    } catch { /* Keep the read-only view until the server confirms the change. */ }
+  }, 60000)
+  cleanup(() => clearInterval(timer))
+}, {immediate:true})
 const { announcement, dismiss } = useAnnouncement(() => session.user?.id)
 const route = useRoute()
 const router = useRouter()
@@ -147,7 +162,9 @@ watch([() => route.path, collapsed, sidebar], () => {
         <summary id="account-menu-toggle"><span id="account-avatar" class="account-avatar" aria-hidden="true">{{ session.user?.display_name?.[0] || 'R' }}</span>
           <span id="account-display-name">{{ session.user?.display_name }}</span><span data-icon="ChevronDown"><ChevronDown /></span></summary>
         <div class="account-dropdown">
-          <div class="account-dropdown-profile"><strong id="account-menu-name">{{ session.user?.display_name }}</strong><span id="account-email-label">{{ session.user?.email }}</span></div>
+          <div class="account-dropdown-profile"><strong id="account-menu-name">{{ session.user?.display_name }}</strong><span id="account-email-label">{{ session.user?.email }}</span>
+            <span v-if="protection">只读保护 · 剩余 {{ Math.floor(minutesLeft / 60) }} 小时 {{ minutesLeft % 60 }} 分钟</span>
+          </div>
           <a id="identity-link" href="/settings/identity"><UserRound />个人设置</a>
           <a v-if="!session.noTeams" id="debug-link" href="/system/requests"><CodeXml />API 调试</a>
           <a v-if="session.user?.platform_admin" id="admin-entry" href="/admin" @click="rememberBusiness"><ShieldCheck />平台管理</a>
@@ -185,6 +202,7 @@ watch([() => route.path, collapsed, sidebar], () => {
     </aside>
     <div class="main-column">
       <main id="main" tabindex="-1">
+        <div v-if="protection" class="platform-notice warning" role="status">账号处于只读保护期，将于 {{ protectionTime }} 恢复原有权限。</div>
         <div v-if="announcement" class="platform-notice" :class="announcement.level" role="status">
           <span>{{ announcement.text }}</span>
           <button v-if="announcement.dismissible" type="button" aria-label="关闭公告" title="关闭公告" @click="dismiss"><X :size="18" /></button>

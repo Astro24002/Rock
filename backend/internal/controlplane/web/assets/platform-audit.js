@@ -6,6 +6,7 @@
   const actions = {
     login:'登录', logout:'退出登录', 'password.change':'修改密码', 'session.revoke':'退出设备',
     'session.revoke_others':'退出其他设备', 'user.create':'创建用户', 'user.update':'更新用户', 'user.reset_password':'重置密码',
+    'user.end_protection':'解除只读保护', 'user.admin_unlock':'运维命令解除管理员保护',
     'user.revoke_sessions':'强制下线', 'membership.grant':'授予成员角色', 'membership.revoke':'撤销成员角色',
     'team.create':'创建团队', 'team.update':'更新团队', 'team.disable':'禁用团队', 'team.enable':'启用团队',
     'team.delete':'删除团队', 'team.resume':'恢复投递', 'settings.general':'常规设置',

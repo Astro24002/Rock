@@ -295,12 +295,20 @@ def check_rc2(chart):
     assert re.fullmatch(r'docker.io/cloudpirates/image-minio@sha256:[0-9a-f]{64}', image)
     assert {d['name']: d['version'] for d in meta['dependencies']}['argo-workflows'] == '2.0.22'
     enabled = render(chart, 'argo-workflows.enabled=true', 'rbac.create=false')
-    controller = 'rock-argo-workflows-workflow-controller'
+    legacy = candidate == '0.6.0-rc.2' and chart.endswith('.tgz') and 'nameOverride' not in defaults['argo-workflows']
+    controller = 'rock-argo-workflows-workflow-controller' if legacy else 'rock-workflow-controller'
     assert {name for kind, name in enabled if kind == 'Deployment'} == {'rock-server', controller}
     assert not any(kind.startswith('Cluster') or kind == 'CustomResourceDefinition' for kind, _ in enabled)
     assert {name for kind, name in enabled if kind == 'ServiceAccount'} == {'rock-server', controller, 'rock-workflow-executor'}
     pod = enabled['Deployment', controller]['template']['spec']
     assert pod['serviceAccountName'] == controller and '--namespaced' in pod['containers'][0]['args']
+    assert controller + '-configmap' in pod['containers'][0]['args']
+    binding = enabled['RoleBinding', controller]
+    assert binding['roleRef']['name'] == controller and binding['subjects'][0]['name'] == controller
+    if not legacy:
+        assert defaults['argo-workflows']['nameOverride'] == 'rock'
+        alternate = render(chart, 'argo-workflows.enabled=true', 'rbac.create=false', name='rock-dev')
+        assert ('Deployment', 'rock-dev-workflow-controller') in alternate
     assert pod['containers'][0]['image'].endswith(':v4.1.7')
     config = enabled['ConfigMap', controller + '-configmap']['data']['config']
     assert yaml.safe_load(config)['instanceID'] == 'rock-ci'
@@ -479,7 +487,7 @@ if pg_only:
     external = ['postgresql.enabled=false,minio.enabled=false']
     check_rc2(chart)
 fresh = render(chart, *external)
-if r5_schema(candidate) in (71, 72):
+if r5_schema(candidate) in (71, 72, 73):
     check_source_snapshots(chart, fresh)
 if 'objectStorage' in defaults:
     check_object_storage(chart)
